@@ -99,7 +99,7 @@
   }
 }
 /* The first thing said starts clear of it. */
-.chat-door ~ .talk > .talk-view {
+.chat-door + .chat-body > .talk > .talk-view {
   padding-top: 52px;
 }
 
@@ -179,6 +179,21 @@
 }
 .talk-row:first-child > .talk-day {
   padding-top: 4px;
+}
+/* From here on nothing was read yet. */
+.talk-day[data-new] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--t2);
+
+  &::before,
+  &::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--line);
+  }
 }
 
 /* The message a chat was opened at, for as long as it takes to find it. Without motion the tone is there, whole, and then it is not. */
@@ -342,23 +357,32 @@
   text-align: left;
   color: var(--t2);
 }
-/* A light goes over its word: a band of what it is on, moved as a whole, which is no work for the window's thread. */
+/* A light goes through its word: its letters thin out as it passes, whatever is behind them. A mask that moves is drawn again on every
+   frame; here a still one, three words wide, slides, and the word inside slides back as much. Nothing is drawn again, at any rate. */
 .talk-light {
-  position: relative;
   overflow: hidden;
 
-  &::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(90deg, transparent, var(--surface) 50%, transparent);
-    opacity: 0.8;
-    transform: translateX(-100%);
+  > span {
+    display: block;
+    margin-inline: -100%;
+    padding-inline: 100%;
+    mask: linear-gradient(90deg, #000 33.33%, rgb(0 0 0 / 0.2) 50%, #000 66.67%);
+    transform: translateX(33.3333%);
     animation: talk-light 1.6s linear infinite;
+  }
+  > span > span {
+    display: block;
+    transform: translateX(-100%);
+    animation: talk-light-back 1.6s linear infinite;
   }
 }
 @keyframes talk-light {
-  to {
+  from {
+    transform: translateX(-33.3333%);
+  }
+}
+@keyframes talk-light-back {
+  from {
     transform: translateX(100%);
   }
 }
@@ -405,7 +429,7 @@ button.talk-work:hover {
 .swap[data-moves] > :not([data-was]) {
   animation: swap-in 220ms var(--ease);
 }
-.talk-light > .swap > [data-was] {
+.talk-light .swap > [data-was] {
   width: 0;
   min-width: 100%;
 }
@@ -606,6 +630,29 @@ button.chat-line {
 .talk-end[data-on] {
   opacity: 1;
   translate: none;
+}
+
+/* Asks about what is selected. On a phone it is over the composer, and never under the system's menu. */
+.talk-ask {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: var(--radius-r2);
+  background: var(--pop);
+  box-shadow: var(--float);
+  transition: opacity 120ms var(--ease);
+
+  > button {
+    background: none;
+    box-shadow: none;
+
+    &:hover {
+      background: var(--on);
+    }
+  }
+  @starting-style {
+    opacity: 0;
+  }
 }
 
 .chat-off {

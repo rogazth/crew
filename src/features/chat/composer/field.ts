@@ -1,9 +1,13 @@
 import type { Asked, Mention } from "../../../lib/composing";
+import type { Extra } from "../../../lib/extras";
 import type { ProjectFile } from "../../../lib/types";
 import { plainField } from "./plainField";
 import type { RichField } from "./rich/richField";
 
 type Who = { id: string; name: string };
+
+/** What goes with the words is this from now on. `words`: typed at the caret with it, as one thing to undo. */
+export type Hold = (extras: readonly Extra[], words?: string) => void;
 
 export type Field = {
   /** What has the keys. */
@@ -18,6 +22,7 @@ export type Field = {
   file: (file: ProjectFile, from: number, to: number) => void;
   /** At the caret, as a word of its own. */
   typeWord: (word: string) => void;
+  hold: Hold;
   /** What is asked at the caret is left as the words it is. */
   leave: () => void;
   hint: (hint: string) => void;
@@ -91,6 +96,7 @@ export function openField(place: HTMLElement, sessionId: string, hint: string, h
     mention: now((field, who: Who, from: number, to: number) => field.mention(who, from, to)),
     file: now((field, file: ProjectFile, from: number, to: number) => field.file(file, from, to)),
     typeWord: now((field, word: string) => field.typeWord(word)),
+    hold: now((field, extras: readonly Extra[], words?: string) => field.hold(extras, words)),
     leave: now((field) => field.leave()),
     hint: (hint) => {
       said = hint;

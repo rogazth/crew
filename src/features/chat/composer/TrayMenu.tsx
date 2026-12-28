@@ -1,6 +1,7 @@
 import { Popover } from "@base-ui/react/popover";
 import type { ReactNode } from "react";
 import { Chip } from "../../../kit/Chip";
+import { DrawerHead } from "../../../kit/DrawerHead";
 import { POPUP } from "../../../kit/popup";
 
 type TrayMenuProps = {
@@ -21,6 +22,7 @@ export function TrayMenu({ label, picture, said, onOpen, children }: TrayMenuPro
       <Popover.Portal>
         <Popover.Positioner side="top" align="start" sideOffset={6} collisionPadding={8} className="no-drag z-40">
           <Popover.Popup aria-label={label} className={`${POPUP} max-w-80 min-w-56`}>
+            <DrawerHead />
             {children}
           </Popover.Popup>
         </Popover.Positioner>

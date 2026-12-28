@@ -2,6 +2,7 @@ import type { Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import type { Marked } from "../../../../lib/marks";
 import { goesOut, openLink } from "../../../../lib/links";
+import { byMouse } from "../../../../lib/media";
 import { linkAt } from "./looks";
 
 /** How long the pointer rests on a link, or the caret in it, before its card opens; and how long the pointer has to get to the card. */
@@ -75,7 +76,7 @@ export class Links {
   }
 
   extension(): Extension {
-    const over = ({ target }: MouseEvent, view: EditorView) => {
+    const over = ({ target }: PointerEvent, view: EditorView) => {
       const link = (target as Element).closest?.(".write-link");
       if (link) {
         const place = view.posAtDOM(link);
@@ -85,8 +86,8 @@ export class Links {
     };
     return [
       EditorView.domEventHandlers({
-        mouseover: (event, view) => void over(event, view),
-        mouseleave: () => void (this.near?.by !== "caret" && !this.held && this.later(LEAVE_MS, () => this.set(null))),
+        pointerover: (event, view) => void (byMouse(event) && over(event, view)),
+        pointerleave: (event) => void (byMouse(event) && this.near?.by !== "caret" && !this.held && this.later(LEAVE_MS, () => this.set(null))),
         mousedown: (event, view) => {
           const link = goesOut(event) && (event.target as Element).closest(".write-link");
           const found = link && linkAt(view.state, view.posAtDOM(link));

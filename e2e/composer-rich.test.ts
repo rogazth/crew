@@ -119,8 +119,8 @@ test("Enter sends from wherever one writes, with the list whole; Shift+Enter is 
   await reads("1. one\n2. two\n   1. in it");
   await sends(2);
   assert.equal(await mine().last().getByRole("listitem").count(), 3);
-  const { blocks } = await crew.request<{ blocks: { role: string; text: string }[] }>("transcript_tail", { sessionId: pelican.id, limit: 20 });
-  assert.equal(blocks.findLast(({ role }) => role === "user")!.text, "1. one\n2. two\n   1. in it");
+  const last = async () => (await crew.request<{ blocks: { role: string; text: string }[] }>("transcript_tail", { sessionId: pelican.id, limit: 20 })).blocks.findLast(({ role }) => role === "user")?.text;
+  await waitFor(async () => (await last()) === "1. one\n2. two\n   1. in it", { message: "it went as it was written" });
 
   // Out of the list, from an empty item.
   await keys().type("- a");

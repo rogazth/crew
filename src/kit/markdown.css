@@ -3,7 +3,8 @@
   overflow-wrap: anywhere;
   color: var(--t1);
 
-  > * + * {
+  /* No `* + *` here: with one, whatever comes or goes anywhere has all that is around it styled again. */
+  > :where(:not(:first-child)) {
     margin-top: 10px;
   }
   /* A block that does not change is not laid out or painted again for the one that is being written. */
@@ -26,7 +27,7 @@
   > * + :is(h2, h3, h4, h5, h6) {
     margin-top: 20px;
   }
-  > :is(h2, h3, h4, h5, h6) + * {
+  > .md-title + :not(hr) {
     margin-top: 6px;
   }
 
@@ -72,7 +73,7 @@
     box-shadow: inset 2px 0 var(--faint);
     color: var(--t2);
 
-    > * + * {
+    > :where(:not(:first-child)) {
       margin-top: 8px;
     }
   }
@@ -90,7 +91,7 @@
       margin-top: 3px;
       color: var(--t2);
     }
-    > div > * + * {
+    > div > :where(:not(:first-child)) {
       margin-top: 8px;
     }
   }
@@ -231,6 +232,105 @@
   }
   tbody tr:last-child td {
     border-bottom: 0;
+  }
+}
+/* What is done with it is laid over its edge, or under it where there is no pointer to bring it. */
+.md-sheet {
+  position: relative;
+
+  th {
+    position: relative;
+  }
+  /* Room for its arrow, which the others have in what parts them. */
+  th:last-child:not([data-end]) {
+    padding-right: 20px;
+  }
+  th:first-child[data-end] {
+    padding-left: 20px;
+  }
+  /* What is pressed in a name is over the rest of it, which sorts. */
+  th > :is(a, button:not(.md-sort)) {
+    position: relative;
+    z-index: 1;
+  }
+}
+.md-sort {
+  outline: none;
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 6px;
+  }
+  &:focus-visible::after {
+    box-shadow: inset 0 0 0 1px var(--t3);
+  }
+  svg {
+    position: absolute;
+    top: 50%;
+    margin: -7px 0 0 4px;
+    opacity: 0;
+    transition: opacity 120ms;
+  }
+  &:is(:hover, :focus-visible, [data-on]):enabled svg {
+    opacity: 1;
+  }
+  &[data-on]:enabled svg {
+    color: var(--t1);
+  }
+}
+th[data-end] > .md-sort svg {
+  margin-left: -18px;
+}
+.md-sheet-acts {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% - 6px);
+  z-index: 2;
+  display: flex;
+  gap: 2px;
+  padding: 1px;
+  border-radius: 8px;
+  background: var(--pop);
+  box-shadow: var(--lift);
+  opacity: 0;
+  transition: opacity 120ms;
+
+  button {
+    width: 24px;
+    height: 24px;
+  }
+}
+.md-sheet:hover > .md-sheet-acts:not([inert]),
+.md-sheet-acts:focus-within {
+  opacity: 1;
+}
+@media not all and (hover: hover) and (pointer: fine) {
+  .md-sheet {
+    th {
+      padding-block: 12px;
+    }
+  }
+  .md-sort:enabled svg {
+    opacity: 0.55;
+  }
+  .md-sheet-acts {
+    position: static;
+    justify-content: flex-end;
+    gap: 8px;
+    margin: 4px -10px -4px 0;
+    padding: 0;
+    background: none;
+    box-shadow: none;
+
+    &:not([inert]) {
+      opacity: 1;
+    }
+    button {
+      width: 44px;
+      height: 44px;
+    }
   }
 }
 .md-code:has(> [data-tabbed]),

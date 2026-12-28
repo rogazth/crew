@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentType, type KeyboardEvent } from "react";
-import { onScreen } from "../../kit/onScreen";
+import { followRead } from "../../state/newLine";
 import { readWhileShown } from "../../state/transcriptRead";
 import { useAccess } from "../../state/browserAccess";
 import { openChat, useChat } from "../../state/transcripts";
@@ -14,6 +14,7 @@ import { Composer } from "./Composer";
 import { ChatEmpty, ChatFailed, ChatLoading, ChatUnlisted } from "./ChatStates";
 import { landFace } from "./faceMove";
 import { footMove, MOVE, type FootMove } from "./footMove";
+import { inView } from "./inView";
 import { OffLine } from "./OffLine";
 import { Talk } from "./Talk";
 import "./chat.css";
@@ -50,7 +51,18 @@ function Chat({ workspaceId, sessionId, Under }: { workspaceId: string; sessionI
     return () => move.current?.stop();
   }, []);
   useLayoutEffect(() => landFace(sessionId, page.current!), [sessionId]);
-  useEffect(() => onScreen(page.current!, () => readWhileShown(sessionId)), [sessionId]);
+  // After it is opened, so what is new is said as it is first drawn.
+  useEffect(() => {
+    const read = followRead(sessionId);
+    const leave = inView(page.current!, () => {
+      const stops = [readWhileShown(sessionId), read.show()];
+      return () => stops.forEach((stop) => stop());
+    });
+    return () => {
+      leave();
+      read.stop();
+    };
+  }, [sessionId]);
 
   const written = useDrafts((state) => !isBlank(draftOf(state, sessionId)));
   // They go as the composer does, and are there until it is in its place.

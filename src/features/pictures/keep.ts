@@ -1,4 +1,5 @@
 import { filesHost } from "../../lib/host";
+import { saveBytes } from "../../lib/saveBytes";
 import type { Full } from "../../state/fullPictures";
 
 /** The picture as the page draws it, as a PNG: what every app takes from the clipboard. */
@@ -15,16 +16,7 @@ export async function copyPicture({ bytes, url, width, height }: Full) {
   await navigator.clipboard.write([new ClipboardItem({ "image/png": bytes.type === "image/png" ? bytes : asPng(image, width, height) })]);
 }
 
-/** Asks where, as any download, and writes the file as it is. */
-export function savePicture({ bytes }: Full, file: string) {
-  const url = URL.createObjectURL(bytes);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = file;
-  link.click();
-  // It is read once the person says where.
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
-}
+export const savePicture = ({ bytes }: Full, file: string) => saveBytes(bytes, file);
 
 const dataUrl = (bytes: Blob) =>
   new Promise<string>((done, failed) => {

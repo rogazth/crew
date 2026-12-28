@@ -15,11 +15,12 @@ import { machineName } from "../../../state/machines";
 import { BotFace } from "../../../state/BotFace";
 import { filesKey, readCommands, readProjectFiles, useCommands, useProjectFiles } from "../../../state/composerCommands";
 import { namedIn } from "../../../state/composer";
-import { canRepeat, isBot } from "../../../state/newRoutines";
 import { useSessions } from "../../../state/sessions";
+import { addsIn, type Added } from "./adds";
 import { lead, light } from "./sheetKeys";
+import { byMouse } from "../../../lib/media";
 
-export type Pick = { kind: "word"; word: string } | { kind: "who"; who: { id: string; name: string } } | { kind: "file"; file: ProjectFile } | { kind: "add"; what: "files" | "@" | "/" | "routine" };
+export type Pick = { kind: "word"; word: string } | { kind: "who"; who: { id: string; name: string } } | { kind: "file"; file: ProjectFile } | { kind: "add"; what: Added };
 
 type Row = {
   key: string;
@@ -47,16 +48,8 @@ export default function Sheet({ sessionId, asked, onPick, onReady }: SheetProps)
   return asked.sign === "@" ? <Mentions {...rest} /> : <Commands {...rest} />;
 }
 
-const ADDS = [
-  { what: "files", name: "Attach files", icon: "attach" },
-  { what: "@", name: "Mention", icon: "mention" },
-  { what: "/", name: "Use a skill", icon: "skill" },
-  { what: "routine", name: "New routine", icon: "routines" },
-] as const;
-
 function Adds({ sessionId, onPick, onReady }: Omit<SheetProps, "asked">) {
-  const adds = ADDS.filter(({ what }) => (what === "routine" ? canRepeat(sessionId) : what !== "/" || !isBot(sessionId)));
-  return <Rows label="Add" of="add" ready onReady={onReady} rows={adds.map(({ what, name, icon }) => ({ key: what, name, picture: <Icon name={icon} size={15} />, pick: () => onPick({ kind: "add", what }) }))} />;
+  return <Rows label="Add" of="add" ready onReady={onReady} rows={addsIn(sessionId).map(({ what, name, icon }) => ({ key: what, name, picture: <Icon name={icon} size={15} />, pick: () => onPick({ kind: "add", what }) }))} />;
 }
 
 const PEOPLE = 6;
@@ -159,7 +152,7 @@ function Rows({ label, of, ready, onReady, rows }: { label: string; of: Asked | 
             className={ITEM}
             // The keys stay in the field.
             onMouseDown={(event) => event.preventDefault()}
-            onPointerMove={(event) => (event.movementX || event.movementY) && light(list.current!, event.currentTarget)}
+            onPointerMove={(event) => byMouse(event) && (event.movementX || event.movementY) && light(list.current!, event.currentTarget)}
             onClick={row.pick}
           >
             <Lead>{row.picture}</Lead>

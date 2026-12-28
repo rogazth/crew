@@ -2,26 +2,37 @@ import { FileIcon } from "../../../kit/FileIcon";
 import { Icon } from "../../../kit/Icon";
 import { SentFile } from "../../../kit/SentFile";
 import { Spinner } from "../../../kit/Signal";
+import { useMedia } from "../../../kit/useMedia";
+import type { Extra } from "../../../lib/extras";
+import { PHONE } from "../../../lib/media";
 import { useThumbnail } from "../../../state/thumbnails";
 import { canRetry, removeFile, retryFile } from "../../../state/draftFiles";
 import { draftOf, useDrafts, type Attachment } from "../../../state/drafts";
 import { openBeside } from "../openBeside";
 import { AttachedPicture } from "./AttachedPicture";
+import { Pasted, Quote } from "./Extras";
+import type { Hold } from "./field";
 
-/** The files that go with what is written: pictures small, and the rest by their name. */
-export function Attachments({ sessionId }: { sessionId: string }) {
+const NONE: readonly Extra[] = [];
+
+/** What goes with what is written: what is asked about, pictures small, and the rest by their name. */
+export function Attachments({ sessionId, onHold }: { sessionId: string; onHold: Hold }) {
   const files = useDrafts((state) => draftOf(state, sessionId).files);
-  if (files.length === 0) return null;
+  const extras = useDrafts((state) => draftOf(state, sessionId).extras ?? NONE);
+  if (files.length === 0 && extras.length === 0) return null;
+  const pastes = extras.filter(({ kind }) => kind === "paste");
   const lines = [files.filter((file) => file.kind === "image"), files.filter((file) => file.kind !== "image")];
   return (
     <div role="list" aria-label="Attached files" className="write-files">
+      {extras.map((extra) => extra.kind === "quote" && <Quote key={extra.id} extra={extra} extras={extras} onHold={onHold} />)}
       {lines.map(
         (line, at) =>
-          line.length > 0 && (
+          (line.length > 0 || (at === 1 && pastes.length > 0)) && (
             <div key={at} role="presentation">
               {line.map((file) => (
                 <Attached key={file.id} sessionId={sessionId} file={file} files={files} />
               ))}
+              {at === 1 && pastes.map((extra) => <Pasted key={extra.id} extra={extra} extras={extras} onHold={onHold} />)}
             </div>
           ),
       )}
@@ -31,6 +42,7 @@ export function Attachments({ sessionId }: { sessionId: string }) {
 
 function Attached({ sessionId, file, files }: { sessionId: string; file: Attachment; files: readonly Attachment[] }) {
   const { id, name, size, problem } = file;
+  const phone = useMedia(PHONE);
   const buttons = (
     <>
       {problem && canRetry(id) && (
@@ -44,7 +56,8 @@ function Attached({ sessionId, file, files }: { sessionId: string; file: Attachm
     </>
   );
   const going = file.path === null && !problem && <Progress file={file} />;
-  if (file.kind === "image")
+  // On a phone what went wrong has no tip to be read in: it is said, as any other file says it.
+  if (file.kind === "image" && !(phone && problem))
     return (
       <div role="listitem" title={problem ? `${name}: ${problem}` : name} className="write-file" data-picture data-failed={problem ? "" : undefined}>
         <AttachedPicture sessionId={sessionId} file={file} files={files}>

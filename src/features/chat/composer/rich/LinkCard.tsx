@@ -7,6 +7,8 @@ import { IconButton } from "../../../../kit/IconButton";
 import { POPUP } from "../../../../kit/popup";
 import { SiteIcon } from "../../../../kit/SiteIcon";
 import { openLink } from "../../../../lib/links";
+import { useMedia } from "../../../../kit/useMedia";
+import { byMouse, PHONE } from "../../../../lib/media";
 import { linkTo } from "../../../../lib/pastedHtml";
 import { heldIcon } from "../../../../state/browserIcons";
 import type { Links, Near } from "./links";
@@ -15,14 +17,15 @@ import type { Links, Near } from "./links";
 export function LinkCard({ near, links }: { near: Near | null; links: Links }) {
   // What it was stays while it goes.
   const [last, setLast] = useState(near);
+  const phone = useMedia(PHONE);
   if (near && near !== last) setLast(near);
   const shown = near ?? last;
   if (!shown) return null;
   return (
     <Popover.Root open={near !== null} onOpenChange={(open) => open || links.close()}>
       <Popover.Portal>
-        <Popover.Positioner side="top" align="start" sideOffset={6} collisionPadding={8} anchor={{ getBoundingClientRect: links.place }} className="no-drag z-40">
-          <Popover.Popup aria-label="Link" initialFocus={false} finalFocus={false} className={`${POPUP} max-w-90 [--card:var(--raised)]`} onPointerEnter={() => links.hold(true)} onPointerLeave={(event) => event.currentTarget.querySelector("form") || links.hold(false)}>
+        <Popover.Positioner side="top" align="start" sideOffset={6} collisionPadding={phone ? 0 : 8} anchor={phone ? () => document.querySelector(".writer") : { getBoundingClientRect: links.place }} className={`no-drag z-40 ${phone ? "w-(--anchor-width)" : ""}`} data-docked={phone || undefined}>
+          <Popover.Popup aria-label="Link" initialFocus={false} finalFocus={false} className={`${POPUP} max-w-90 [--card:var(--raised)]`} onPointerEnter={(event) => byMouse(event) && links.hold(true)} onPointerLeave={(event) => !byMouse(event) || event.currentTarget.querySelector("form") || links.hold(false)}>
             <Inside key={`${shown.link.from} ${shown.link.url}`} near={shown} links={links} />
           </Popover.Popup>
         </Popover.Positioner>

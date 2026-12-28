@@ -7,6 +7,7 @@ import { useChatMachine } from "../../../state/chatMachine";
 import { lastSent, openChatDraft, watchLetters } from "../../../state/composer";
 import { attachFiles, attachPath } from "../../../state/draftFiles";
 import { changeDraft } from "../../../state/drafts";
+import { matches, PHONE } from "../../../lib/media";
 import { readAgent } from "../../../state/models";
 import { whileFieldShows } from "../../../state/fieldFocus";
 import { newRoutineIn } from "../../../state/newRoutines";
@@ -79,7 +80,7 @@ export function Writer({ sessionId, fresh }: { sessionId: string; fresh: boolean
   useLayoutEffect(() => {
     const made = (field.current = start());
     // Whoever opened the chat with the pointer goes on to write in it.
-    if (document.activeElement?.matches("button:not(:focus-visible), [role=tab]:not(:focus-visible)")) made.focus();
+    if (!matches(PHONE) && document.activeElement?.matches("button:not(:focus-visible), [role=tab]:not(:focus-visible)")) made.focus();
     return () => made.stop();
   }, []);
   useLayoutEffect(() => field.current!.follow(sessionId), [sessionId]);
@@ -136,7 +137,8 @@ export function Writer({ sessionId, fresh }: { sessionId: string; fresh: boolean
       event.preventDefault();
       close();
     } else if (key === "Enter" && !shiftKey) {
-      if (altKey && !metaKey && !ctrlKey) return;
+      // A phone's keyboard has no other way to go to the next line: there it is sent with its button.
+      if ((altKey && !metaKey && !ctrlKey) || matches(PHONE)) return;
       event.preventDefault();
       sendIt();
     } else if (key === "ArrowUp" && !shiftKey && !field.current!.words()) {
@@ -171,14 +173,21 @@ export function Writer({ sessionId, fresh }: { sessionId: string; fresh: boolean
             event.preventDefault();
             sendIt();
           }}
-          // All of it is where one writes.
+          // All of it is where one writes, but what floats from it.
           onMouseDown={(event) => {
-            if ((event.target as Element).closest("button, img, .write-grow")) return;
+            const target = event.target as Element;
+            if (!event.currentTarget.contains(target) || target.closest("button, img, .write-grow")) return;
             event.preventDefault();
             field.current?.focus();
           }}
         >
-          <Attachments sessionId={sessionId} />
+          <Attachments
+            sessionId={sessionId}
+            onHold={(extras, words) => {
+              field.current?.hold(extras, words);
+              field.current?.focus();
+            }}
+          />
           {/* First, for a key to be the menu's before it is the field's. */}
           <div ref={place} className="write-grow" onKeyDownCapture={press} onPasteCapture={paste} onFocus={() => void openChatDraft(sessionId)} onInput={() => adding && setAdding(false)} />
           <Tools
@@ -187,7 +196,8 @@ export function Writer({ sessionId, fresh }: { sessionId: string; fresh: boolean
             adding={adding}
             pop={pop}
             onPop={setPop}
-            onAdd={() => {
+            onAdd={(what) => {
+              if (what) return pick({ kind: "add", what });
               field.current?.focus();
               setAdding(!adding);
             }}

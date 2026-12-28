@@ -2,12 +2,13 @@ import { create } from "zustand";
 import { client } from "../lib/client";
 import { envOfSession, onConnected } from "../lib/client/registry";
 import { askedOf, follow, unlinked, withLinks, type Mention } from "../lib/composing";
+import { withExtras } from "../lib/extras";
 import { plainMentions } from "../lib/crewRefs";
 import { failureText } from "../lib/failure";
 import type { AttachedFile } from "../lib/blocks";
 import type { MailboxChanged, ThreadLetter, TurnStarted } from "../lib/protocol";
 import { commandsOf, folderOf } from "./composerCommands";
-import { changeDraft, draftOf, dropPreviews, isBlank, keptHere, openDraft, putBack, useDrafts, type Draft, type Outgoing } from "./drafts";
+import { BLANK, canSend, changeDraft, draftOf, dropPreviews, keptHere, openDraft, putBack, useDrafts, type Draft, type Outgoing } from "./drafts";
 import { pathOf, retryFile } from "./draftFiles";
 import { useSessions } from "./sessions";
 import { chatOf, showEnd, type Chat } from "./transcripts";
@@ -97,16 +98,17 @@ async function tryOnce(sessionId: string, { nonce, text, files, named }: Outgoin
 
 /** Sends what is written. It shows at once, and the field is empty for the next. */
 export function send(sessionId: string) {
-  const { text, files, named } = draftOf(useDrafts.getState(), sessionId);
-  if (isBlank({ text, files })) return;
+  const { text, files, named, extras } = draftOf(useDrafts.getState(), sessionId);
+  if (!canSend({ text, files, extras: extras ?? [] })) return;
   const said = text.trim();
-  post(sessionId, { text: said, files, named: follow(named, text, said) }, { text: "", files: [], named: [] });
+  const wrote = { text: said, named: follow(named, text, said) };
+  post(sessionId, extras?.length ? { ...withExtras(said, wrote.named, extras), files, wrote: { ...wrote, extras } } : { ...wrote, files }, BLANK);
 }
 
 /** Says something that was chosen, not written: what is in the field stays. */
 export const say = (sessionId: string, text: string) => post(sessionId, { text: text.trim(), files: [], named: [] }, {});
 
-function post(sessionId: string, said: Pick<Outgoing, "text" | "files" | "named">, left: Partial<Draft>) {
+function post(sessionId: string, said: Pick<Outgoing, "text" | "files" | "named" | "wrote">, left: Partial<Draft>) {
   sayProblem(sessionId, null);
   // It goes at the end, wherever the chat was being read.
   showEnd(sessionId);
@@ -160,7 +162,7 @@ export function sendAgain(sessionId: string, message: Outgoing) {
 /** Puts one that did not go back in the field. */
 export function writeAgain(sessionId: string, nonce: string) {
   const message = forget(sessionId, nonce);
-  if (message) putBack(sessionId, message);
+  if (message) putBack(sessionId, { files: message.files, ...(message.wrote ?? { text: message.text, named: message.named }) });
 }
 
 /** The last message sent, to write it again: one on its way, or what the chat holds. */

@@ -1,6 +1,7 @@
 import { client } from "../lib/client";
 import type { Session } from "../lib/types";
 import { isInFront, onFront } from "./front";
+import { forgetRead } from "./newLine";
 import { changeSession, useSessions } from "./sessions";
 
 /** Until where a chat was read, as one word: another one is worth telling. Null when all of it was. */
@@ -39,6 +40,7 @@ export function readWhileShown(sessionId: string): () => void {
 /** Marks chats as read without opening them. They are so here at once. */
 export function markRead(sessionIds: readonly string[]) {
   const { rows } = useSessions.getState();
+  forgetRead(sessionIds);
   for (const id of sessionIds) {
     const row = rows[id];
     if (!row) continue;

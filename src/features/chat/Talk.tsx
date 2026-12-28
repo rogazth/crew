@@ -1,9 +1,11 @@
 import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { sayWordsShown } from "../../kit/ahead";
 import { IconButton } from "../../kit/IconButton";
+import { useTap } from "../../kit/useTap";
 import { useAccess } from "../../state/browserAccess";
 import { useSessions } from "../../state/sessions";
 import { chatOf, keepPlace, loadNewer, loadOlder, placeOf, showEnd, useChat } from "../../state/transcripts";
+import { AskSelected } from "./AskSelected";
 import { Outbox } from "./Outbox";
 import { Find } from "./find/Find";
 import { further, LAST, opening, within } from "./range";
@@ -93,6 +95,7 @@ function Stretch({ sessionId, visit }: { sessionId: string; visit: number }) {
   }, [ending, mine, last]);
 
   const atEnd = !later && range.to === null;
+  const tapEnd = useTap(() => showEnd(sessionId));
   // The chat's last rows are always laid out. The rest say that they are far: counting them in the CSS would style every row each time one comes.
   const near = (drawn?.length ?? 0) - LAST;
   return (
@@ -121,7 +124,8 @@ function Stretch({ sessionId, visit }: { sessionId: string; visit: number }) {
           )}
         </div>
       </div>
-      <IconButton icon="to-end" label="Go to the end" className="talk-end" data-on={away || !atEnd || undefined} inert={!away && atEnd} onClick={() => showEnd(sessionId)} />
+      <IconButton icon="to-end" label="Go to the end" className="talk-end absolute" data-on={away || !atEnd || undefined} inert={!away && atEnd} {...tapEnd} />
+      <AskSelected sessionId={sessionId} />
     </div>
   );
 }

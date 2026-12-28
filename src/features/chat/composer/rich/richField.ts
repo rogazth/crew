@@ -1,3 +1,4 @@
+import { isolateHistory } from "@codemirror/commands";
 import { Compartment, EditorSelection, EditorState, Transaction, type TransactionSpec } from "@codemirror/state";
 import { dropCursor, EditorView, placeholder } from "@codemirror/view";
 import { runsIn, type Asked } from "../../../../lib/composing";
@@ -6,10 +7,12 @@ import { namedIn } from "../../../../state/composer";
 import { filesKey, readCommands, readProjectFiles, useCommands, useProjectFiles } from "../../../../state/composerCommands";
 import { changeDraft, draftOf, useDrafts } from "../../../../state/drafts";
 import { useSessions } from "../../../../state/sessions";
+import { sayWriting } from "../../../../state/writingTo";
 import { asker, type Chat } from "../asker";
 import type { Field, Left } from "../field";
 import { clipboard } from "./clipboard";
 import { outside, writes } from "./editing";
+import { extras, holdsExtras, setExtras } from "./extras";
 import { Links } from "./links";
 import { itemAt, looks } from "./looks";
 import { mentionsOf, mentionTag, Places, putTag, renamed, setTags, tagged } from "./tags";
@@ -72,6 +75,7 @@ export function richField(place: HTMLElement, chat: Chat, onAsked: (asked: Asked
     doc: left ? (left.steps[0]?.text ?? "") : draft.text,
     extensions: [
       writes,
+      holdsExtras(draft.extras),
       looks,
       tagged(places, { who: () => namedIn(chat.id), entries: () => useCommands.getState()[chat.id] ?? [], files: filesNow }),
       links.extension(),
@@ -84,10 +88,12 @@ export function richField(place: HTMLElement, chat: Chat, onAsked: (asked: Asked
       EditorView.contentAttributes.of({ "aria-label": "Message", "data-write": "", spellcheck: "true", autocorrect: "on", autocapitalize: "sentences", writingsuggestions: "true" }),
       EditorView.updateListener.of((update) => {
         const { view, state, docChanged, selectionSet, focusChanged, transactions } = update;
-        if (docChanged && !transactions.some((one) => one.annotation(outside))) {
+        const held = state.field(extras);
+        if ((docChanged || held !== update.startState.field(extras)) && !transactions.some((one) => one.annotation(outside))) {
           known = state.doc.toString();
           const named = mentionsOf(state);
-          changeDraft(chat.id, () => ({ text: known, named }));
+          changeDraft(chat.id, () => ({ text: known, named, extras: held }));
+          sayWriting(chat.id, known);
         }
         if (docChanged || selectionSet || focusChanged) look(view);
         if (docChanged) wants();
@@ -141,25 +147,28 @@ export function richField(place: HTMLElement, chat: Chat, onAsked: (asked: Asked
   wants();
 
   const read = () => {
-    const { text, named } = draftOf(useDrafts.getState(), chat.id);
-    if (text === known) return;
+    const { text, named, extras: held = [] } = draftOf(useDrafts.getState(), chat.id);
+    const had = view.state.field(extras);
+    // Read again from where it is kept, it is another list of the same.
+    const same = held.length === had.length && held.every(({ id }, at) => id === had[at]!.id);
+    if (text === known && same) return;
     const before = known;
     known = text;
-    const undoable = view.state.doc.length > 0;
+    const undoable = view.state.doc.length > 0 || had.length > 0;
     const changes = view.state.changes(between(before, text));
     view.dispatch({
       changes,
       // One goes on from the end of what comes to an empty field, and stays where one was in words that others come ahead of.
       selection: undoable ? view.state.selection.map(changes, 1) : EditorSelection.single(text.length),
-      effects: setTags.of(named.map(mentionTag)),
+      effects: [setTags.of(named.map(mentionTag)), ...(same ? [] : [setExtras.of(held)])],
       annotations: [outside.of(true), Transaction.addToHistory.of(undoable)],
       scrollIntoView: true,
     });
   };
-  let names = "";
+  let names: string | null = null;
   /** Who can be named is part of what is drawn only while someone is. */
   const heardNames = () => {
-    if (!known.includes("@")) return;
+    if (!known.includes("@")) return void (names = null);
     const now = namedIn(chat.id).map(({ id, name }) => `${id} ${name}`).join("\n");
     if (now === names) return;
     names = now;
@@ -197,6 +206,15 @@ export function richField(place: HTMLElement, chat: Chat, onAsked: (asked: Asked
     typeWord: (word) => {
       const { from, to } = view.state.selection.main;
       type(from > 0 && /\S/.test(view.state.sliceDoc(from - 1, from)) && !itemStarts(view.state, from) ? ` ${word}` : word, from, to);
+    },
+    hold: (held, words) => {
+      const { from, to } = view.state.selection.main;
+      view.dispatch({
+        ...(words && { changes: { from, to, insert: words }, selection: { anchor: from + words.length }, scrollIntoView: true }),
+        effects: setExtras.of(held),
+        annotations: isolateHistory.of("full"),
+        userEvent: "input.pick",
+      });
     },
     leave: ask.leave,
     follow: read,

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Button } from "../../../kit/Button";
 import { Field } from "../../../kit/Field";
+import { matches, PHONE } from "../../../lib/media";
 import { failureText } from "../../../lib/failure";
 import { branchIn } from "../../../lib/newSession";
 import { addTree } from "../../../state/worktrees";
@@ -40,7 +41,7 @@ export function NewWorktree({ workspaceId, env, onMade }: { workspaceId: string;
     >
       <div className="flex gap-1.5">
         <Field
-          autoFocus
+          autoFocus={!matches(PHONE)}
           aria-label="Branch name"
           placeholder="Branch name"
           value={typed}

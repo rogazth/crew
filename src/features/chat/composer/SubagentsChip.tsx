@@ -2,9 +2,11 @@ import { Popover } from "@base-ui/react/popover";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { useShallow } from "zustand/shallow";
 import { Chip } from "../../../kit/Chip";
+import { DrawerHead } from "../../../kit/DrawerHead";
 import { Mark } from "../../../kit/Mark";
 import { useSessions } from "../../../state/sessions";
 import { openMate } from "../mate";
+import { TalkLight } from "../TalkLight";
 import { follow, pushRest, type Places } from "./deck";
 import { SubagentsSheet } from "./SubagentsSheet";
 import { isAt, teamOf, wordsOf, type Word } from "./team";
@@ -79,6 +81,7 @@ export function SubagentsChip({ sessionId }: { sessionId: string }) {
           <Popover.Portal>
             <Popover.Positioner anchor={() => place.current?.closest(".writer") ?? null} side="top" sideOffset={8} collisionPadding={8} className="no-drag z-40 w-(--anchor-width)">
               <Popover.Popup aria-label="Subagents" className="floats sheet team">
+                <DrawerHead />
                 <SubagentsSheet ids={ids} />
               </Popover.Popup>
             </Popover.Positioner>
@@ -95,7 +98,7 @@ const WORDS = { asks: "text-info", stopped: "text-bad", working: "" };
 /** A light goes over the word, and not over the comma after it. */
 const Lit = ({ text }: { text: string }) => (
   <>
-    <span className="talk-light inline-block align-top">{text.replace(",", "")}</span>
+    <TalkLight className="inline-block align-top">{text.replace(",", "")}</TalkLight>
     {text.endsWith(",") && ","}
   </>
 );

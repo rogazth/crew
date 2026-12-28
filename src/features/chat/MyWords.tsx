@@ -2,6 +2,7 @@ import { Fragment, type CSSProperties, type ReactNode } from "react";
 import { FileName } from "../../kit/FileName";
 import { Markdown } from "../../kit/Markdown";
 import { filesIn } from "../../lib/composing";
+import { quotesOf } from "../../lib/extras";
 import { plainMentions, splitCrewLinks } from "../../lib/crewRefs";
 import { refOfCode } from "../../lib/fileRefs";
 import { openLink } from "../../lib/links";
@@ -19,6 +20,21 @@ const NO_LAYOUT: Layout = { items: new Map(), fences: [] };
  * lib/marks.ts). What is not surely one of them is drawn letter by letter: people paste logs, patterns and tags.
  */
 export function MyWords({ text }: { text: string }) {
+  const { quotes, rest } = quotesOf(text);
+  if (quotes.length === 0) return <Lines text={text} />;
+  return (
+    <>
+      {quotes.map((quote, at) => (
+        <blockquote key={at} className="words-quote">
+          <Lines text={quote} />
+        </blockquote>
+      ))}
+      {rest && <Lines text={rest} />}
+    </>
+  );
+}
+
+function Lines({ text }: { text: string }) {
   const lines = text.split("\n");
   const long = text.length > LONGEST;
   const { items, fences } = long ? NO_LAYOUT : layoutOf(lines);

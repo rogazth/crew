@@ -15,10 +15,13 @@ import { Formula } from "./Formula";
 import { Icon, type IconName } from "./Icon";
 import { MarkdownNames } from "./markdownNames";
 import { MarkdownPictures } from "./markdownPictures";
+import { Table } from "./Table";
 import "./markdown.css";
 
 /** Whether more is coming right now. */
 const Writing = createContext(false);
+/** Whether it is coming to this block. */
+const Coming = createContext(false);
 
 /**
  * What an agent wrote, as it reads. Only the blocks that are still being written are read again as it grows, and nothing in it is HTML:
@@ -26,11 +29,12 @@ const Writing = createContext(false);
  */
 export function Markdown({ text, growing = false, className }: { text: string; growing?: boolean; className?: string }) {
   const [read] = useState(markdownReader);
+  const blocks = read(text, growing);
   return (
     <div className={`md ${className ?? ""}`}>
       <Writing value={growing}>
-        {read(text, growing).map((token, at) => (
-          <Block key={at} token={token} growing={growing} />
+        {blocks.map((token, at) => (
+          <Block key={at} token={token} growing={growing} coming={growing && at === blocks.length - 1} />
         ))}
       </Writing>
     </div>
@@ -38,9 +42,9 @@ export function Markdown({ text, growing = false, className }: { text: string; g
 }
 
 /** One that was ever growing is drawn that way for good: its letters stay in place when it ends, and what is selected in them too. */
-function Block({ token, growing }: { token: Token; growing: boolean }) {
+function Block({ token, growing, coming }: { token: Token; growing: boolean; coming: boolean }) {
   const [grew] = useState(growing);
-  return draw(token, 0, grew);
+  return <Coming value={coming}>{draw(token, 0, grew)}</Coming>;
 }
 
 function drawn(tokens: Token[] = [], grew: boolean): ReactNode[] {
@@ -66,7 +70,11 @@ function draw(token: Token, key: number, grew: boolean): ReactNode {
   switch (token.type) {
     case "heading": {
       const Tag = `h${Math.min(6, (token as Tokens.Heading).depth + 1)}` as "h2";
-      return <Tag key={key}>{inside()}</Tag>;
+      return (
+        <Tag key={key} className="md-title">
+          {inside()}
+        </Tag>
+      );
     }
     case "paragraph":
       return <p key={key}>{inside()}</p>;
@@ -79,7 +87,7 @@ function draw(token: Token, key: number, grew: boolean): ReactNode {
     case "code":
       return <Code key={key} code={token as Tokens.Code} grew={grew} />;
     case "table":
-      return <Table key={key} table={token as Tokens.Table} grew={grew} />;
+      return <Sheet key={key} table={token as Tokens.Table} grew={grew} />;
     case "hr":
       return <hr key={key} />;
     case "strong":
@@ -195,27 +203,8 @@ function List({ list, grew }: { list: Tokens.List; grew: boolean }) {
   );
 }
 
-function Table({ table, grew }: { table: Tokens.Table; grew: boolean }) {
-  const cell = (Tag: "th" | "td", { tokens, align }: Tokens.TableCell, at: number) => (
-    <Tag key={at} style={align ? { textAlign: align } : undefined}>
-      {drawn(tokens, grew)}
-    </Tag>
-  );
-  return (
-    <div className="md-table sides" data-by-scroll tabIndex={0} role="group" aria-label="Table">
-      <table>
-        <thead>
-          <tr>{table.header.map((one, at) => cell("th", one, at))}</tr>
-        </thead>
-        <tbody>
-          {table.rows.map((row, at) => (
-            <tr key={at}>{row.map((one, column) => cell("td", one, column))}</tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
+/** Only the last block has more to come, and only there can a table have it. */
+const Sheet = ({ table, grew }: { table: Tokens.Table; grew: boolean }) => <Table table={table} coming={useContext(Coming)} draw={(tokens) => drawn(tokens, grew)} />;
 
 /** By what its fence says it is: a drawing, a change, or code. */
 function Code({ code, grew }: { code: Tokens.Code; grew: boolean }) {

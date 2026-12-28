@@ -2,6 +2,7 @@ import { create } from "zustand";
 import type { AttachedFile } from "../lib/blocks";
 import { client } from "../lib/client";
 import { follow, type Mention } from "../lib/composing";
+import type { Extra } from "../lib/extras";
 import { onSessionsGone } from "./sessions";
 
 /** A file that goes with a message. It has no path until it is on the chat's machine. */
@@ -40,24 +41,32 @@ export type Outgoing = {
   after: string | null;
   /** It was sent while the agent worked. */
   during?: boolean;
+  /** What was in the field, when that is not `text` letter by letter: it is what comes back to it. */
+  wrote?: Wrote;
 };
 
+/** What was written, apart from its files. `extras`: what goes with the words and is not in them. */
+export type Wrote = { text: string; named: readonly Mention[]; extras?: readonly Extra[] };
+
 /** `named`: who was picked by name in the words. */
-export type Draft = { text: string; files: readonly Attachment[]; named: readonly Mention[]; out: readonly Outgoing[] };
+export type Draft = Wrote & { files: readonly Attachment[]; out: readonly Outgoing[] };
 type Written = Omit<Draft, "out">;
 
-const BLANK: Written = { text: "", files: [], named: [] };
+export const BLANK: Written = { text: "", files: [], named: [], extras: [] };
 export const NO_DRAFT: Draft = { ...BLANK, out: [] };
 
 /** What is written to each chat and not sent. */
 export const useDrafts = create<Record<string, Draft>>()(() => ({}));
 export const draftOf = (state: Record<string, Draft>, sessionId: string): Draft => state[sessionId] ?? NO_DRAFT;
-export const isBlank = ({ text, files }: Pick<Draft, "text" | "files">): boolean => files.length === 0 && text.trim() === "";
+const isWordless = ({ text, files }: Pick<Draft, "text" | "files">): boolean => files.length === 0 && text.trim() === "";
+export const isBlank = (draft: Pick<Draft, "text" | "files" | "extras">): boolean => isWordless(draft) && !draft.extras?.length;
+/** What is only quoted says nothing yet. */
+export const canSend = (draft: Pick<Draft, "text" | "files" | "extras">): boolean => !isWordless(draft) || draft.extras?.some(({ kind }) => kind === "paste") === true;
 
 /** A file with no path was still going when the window went, and its bytes went with it. */
 type KeptFile = Omit<AttachedFile, "path"> & { path?: string };
-type KeptWords = { text: string; files: KeptFile[]; named: Mention[]; at: number };
-type KeptOut = KeptWords & Pick<Outgoing, "nonce" | "after">;
+type KeptWords = { text: string; files: KeptFile[]; named: Mention[]; extras?: Extra[]; at: number };
+type KeptOut = KeptWords & Pick<Outgoing, "nonce" | "after" | "wrote">;
 /** What is kept of a chat: what is in its field, and `out`, the messages crewd has not said it has. */
 type Kept = KeptWords & { out: KeptOut[] };
 
@@ -79,21 +88,26 @@ const gone = new Set<string>();
 
 const keptFiles = (files: readonly Attachment[]): KeptFile[] => files.map(({ name, kind, size, path }) => ({ name, kind, size, ...(path !== null && { path }) }));
 
-export function keptOf({ text, files, named, out }: Draft, at: number): Kept {
-  const words = (one: Written) => ({ text: one.text, files: keptFiles(one.files), named: [...one.named] });
+export function keptOf({ text, files, named, extras = [], out }: Draft, at: number): Kept {
+  const words = (one: Written) => ({ text: one.text, files: keptFiles(one.files), named: [...one.named], ...(one.extras?.length && { extras: [...one.extras] }) });
   return {
     // Blank words are none.
-    ...words({ text: text.trim() ? text : "", files, named: text.trim() ? named : [] }),
+    ...words({ text: text.trim() ? text : "", files, named: text.trim() ? named : [], extras }),
     at,
-    out: out.filter((message) => !message.taken).map((message) => ({ ...words(message), at: message.at, nonce: message.nonce, after: message.after })),
+    out: out.filter((message) => !message.taken).map((message) => ({ ...words(message), at: message.at, nonce: message.nonce, after: message.after, ...(message.wrote && { wrote: message.wrote }) })),
   };
 }
 
 export function parseKept(raw: string | null | undefined): Kept | null {
   const list = <T>(value: unknown, holds: (one: T) => boolean): T[] => (Array.isArray(value) ? value.filter((one) => typeof one === "object" && one !== null && holds(one)) : []);
-  const words = ({ text, files, named, at }: KeptWords): KeptWords => ({
+  const extrasOf = (extras: unknown) => {
+    const held = list<Extra>(extras, (one) => typeof one.id === "string" && typeof one.text === "string" && (one.kind === "quote" || one.kind === "paste"));
+    return held.length > 0 ? { extras: held } : {};
+  };
+  const words = ({ text, files, named, extras, at }: KeptWords): KeptWords => ({
     text,
     at,
+    ...extrasOf(extras),
     files: list<KeptFile>(files, ({ name, path }) => typeof name === "string" && (path === undefined || typeof path === "string")),
     named: list<Mention>(named, (one) => typeof one.id === "string" && typeof one.name === "string" && typeof one.at === "number"),
   });
@@ -102,7 +116,7 @@ export function parseKept(raw: string | null | undefined): Kept | null {
     const kept = JSON.parse(raw ?? "null") as Kept | null;
     if (!kept || !holds(kept)) return null;
     // One from before messages were kept apart has none.
-    return { ...words(kept), out: list<KeptOut>(kept.out, (one) => holds(one) && typeof one.nonce === "string").map((one) => ({ ...words(one), nonce: one.nonce, after: one.after ?? null })) };
+    return { ...words(kept), out: list<KeptOut>(kept.out, (one) => holds(one) && typeof one.nonce === "string").map((one) => ({ ...words(one), nonce: one.nonce, after: one.after ?? null, ...(typeof one.wrote?.text === "string" && { wrote: { text: one.wrote.text, named: list<Mention>(one.wrote.named, (who) => typeof who.at === "number"), ...extrasOf(one.wrote.extras) } }) })) };
   } catch {
     return null;
   }
@@ -112,7 +126,7 @@ export const attachmentOf = ({ name, path, size = 0, kind = "file" }: AttachedFi
 
 /** One that is not where its message needs it is there to be seen, and not sent without a word. */
 const backOf = ({ path, ...file }: KeptFile): Attachment => ({ ...attachmentOf({ ...file, path: path ?? "" }), ...(path === undefined && { path: null, sent: 0, problem: "The window closed before it was attached. Attach it again" }) });
-const writtenOf = ({ text, files, named }: KeptWords): Written => ({ text, files: files.map(backOf), named });
+const writtenOf = ({ text, files, named, extras = [] }: KeptWords): Written => ({ text, files: files.map(backOf), named, extras });
 
 /** Lets go of the pictures that were shown from here. */
 export function dropPreviews(files: readonly Attachment[]) {
@@ -135,12 +149,13 @@ export function changeDraft(sessionId: string, change: (draft: Draft) => Partial
 
 /** Puts something back in the field, ahead of what was written since. */
 export function putBack(sessionId: string, back: Written) {
-  changeDraft(sessionId, ({ text, files, named }) => {
+  changeDraft(sessionId, ({ text, files, named, extras = [] }) => {
     const both = [back.text, text].filter((part) => part.trim()).join("\n\n");
     return {
       text: both,
       named: [...(back.text.trim() ? back.named : []), ...follow(named, text, both)],
       files: [...back.files, ...files.filter((file) => !back.files.some((one) => one.path !== null && one.path === file.path))],
+      extras: [...(back.extras ?? []), ...extras.filter(({ id }) => !back.extras?.some((one) => one.id === id))],
     };
   });
 }
@@ -212,7 +227,7 @@ async function readKept(sessionId: string): Promise<Outgoing[]> {
   if (!kept || gone.has(sessionId)) return [];
   localStorage.removeItem(hereOf(sessionId));
   putBack(sessionId, writtenOf(kept));
-  const back = kept.out.map((one): Outgoing => ({ ...writtenOf(one), nonce: one.nonce, after: one.after, at: one.at, problem: null, taken: false }));
+  const back = kept.out.map((one): Outgoing => ({ ...writtenOf(one), nonce: one.nonce, after: one.after, at: one.at, problem: null, taken: false, ...(one.wrote && { wrote: one.wrote }) }));
   changeDraft(sessionId, ({ out }) => ({ out: [...back, ...out] }));
   return back;
 }
@@ -249,6 +264,10 @@ export async function hasDraft(sessionId: string): Promise<boolean> {
   return !opened.has(sessionId) || out.length > 0 || !isBlank(written);
 }
 
+/** Whether something is on its way to crewd that this window has to see there: a file, or a message. */
+export const isBusy = (): boolean =>
+  Object.values(useDrafts.getState()).some(({ files, out }) => files.some(({ path, problem }) => path === null && !problem) || out.some(({ taken, problem }) => !taken && !problem));
+
 /** Nothing was ever written to a chat that has just been made: there is nothing to read of it. */
 export function startDraft(sessionId: string) {
   opened.set(sessionId, Promise.resolve([]));
@@ -284,10 +303,12 @@ function listen() {
   listening = true;
   others = new BroadcastChannel("crew-drafts");
   others.addEventListener("message", ({ data }) => void refreshDraft(data as string));
-  // The window may go before crewd has answered.
-  window.addEventListener("pagehide", () => {
+  // The window may go before crewd has answered. A phone ends one that is not in front without another word.
+  const keepAll = () => {
     for (const id of unkept) keepHere(id, keptOf(draftOf(useDrafts.getState(), id), Date.now()));
-  });
+  };
+  window.addEventListener("pagehide", keepAll);
+  window.addEventListener("visibilitychange", keepAll);
   onSessionsGone((ids) => {
     for (const id of ids) {
       forget(id);

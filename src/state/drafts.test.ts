@@ -22,7 +22,7 @@ vi.mock("../lib/client", () => ({
 }));
 vi.mock("./sessions", () => ({ onSessionsGone: (listener: (ids: Set<string>) => void) => (fake.gone = listener) }));
 
-const { attachmentOf, changeDraft, draftOf, hasDraft, keptOf, moveDraft, openDraft, parseKept, putBack, refreshDraft, useDrafts } = await import("./drafts");
+const { attachmentOf, changeDraft, draftOf, hasDraft, isBusy, keptOf, moveDraft, openDraft, parseKept, putBack, refreshDraft, useDrafts } = await import("./drafts");
 
 const page = new EventTarget();
 const here = new Map<string, string>();
@@ -55,16 +55,24 @@ describe("a draft", () => {
     expect(held()).toBeUndefined();
   });
 
-  it("is kept in the window when crewd does not have it, and the newest of the two comes back", async () => {
+  it.each(["pagehide", "visibilitychange"])("is kept in the window on %s when crewd does not have it, and the newest of the two comes back", async (event) => {
     fake.held.set(`draft:session:${id}`, JSON.stringify({ text: "old", files: [], at: 1 }));
     openDraft("starts listening");
     type("not kept yet");
-    page.dispatchEvent(new Event("pagehide"));
+    page.dispatchEvent(new Event(event));
     useDrafts.setState({}, true);
     openDraft(id);
     await vi.advanceTimersByTimeAsync(1);
     expect(draft().text).toBe("not kept yet");
-    expect(here.size).toBe(0);
+    expect(here.has(`crew-draft:${id}`)).toBe(false);
+  });
+
+  it("says whether something is still on its way", () => {
+    expect(isBusy()).toBe(false);
+    changeDraft(id, () => ({ files: [{ ...attachmentOf({ name: "a.png", path: "", size: 3, kind: "image" }), path: null, sent: 1 }] }));
+    expect(isBusy()).toBe(true);
+    changeDraft(id, ({ files }) => ({ files: files.map((file) => ({ ...file, path: "/a.png" })) }));
+    expect(isBusy()).toBe(false);
   });
 
   it("is read once, however many ask for it while it comes", async () => {

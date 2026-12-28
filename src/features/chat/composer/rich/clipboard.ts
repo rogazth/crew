@@ -1,8 +1,11 @@
+import { isolateHistory } from "@codemirror/commands";
 import type { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { unlinked, withLinks } from "../../../../lib/composing";
 import { isAddress } from "../../../../lib/marks";
 import { linkTo, markdownOfHtml, plainLists } from "../../../../lib/pastedHtml";
+import { isLongPaste } from "../../../../lib/extras";
+import { extras, setExtras } from "./extras";
 import { inCode, itemAt, marksAround } from "./looks";
 import { mentionsOf, mentionTag, names, putTag } from "./tags";
 
@@ -50,6 +53,12 @@ function paste(event: ClipboardEvent, view: EditorView): boolean {
     return true;
   }
   const { text: said, named } = unlinked(data.getData(MARKDOWN) || markdownOfHtml(data.getData("text/html")) || plainLists(plain));
+  // What comes from a field is what one is writing, moved.
+  if (isLongPaste(said) && !data.getData(MARKDOWN)) {
+    const held = [...state.field(extras), { id: crypto.randomUUID(), kind: "paste" as const, text: said }];
+    view.dispatch({ ...state.replaceSelection(""), effects: setExtras.of(held), annotations: isolateHistory.of("full"), scrollIntoView: true, userEvent: "input.paste" });
+    return true;
+  }
   const item = itemAt(state, from);
   const line = state.doc.lineAt(from);
   let indent = "";

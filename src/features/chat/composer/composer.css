@@ -112,6 +112,29 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+.write-quote {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 1px 3px 1px 12px;
+  box-shadow: inset 2px 0 var(--faint);
+  color: var(--t2);
+  cursor: default;
+
+  > p {
+    display: -webkit-box;
+    min-width: 0;
+    flex: 1;
+    overflow: hidden;
+    padding-block: 1px;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+}
 .write-file {
   position: relative;
   display: flex;
@@ -215,13 +238,16 @@
     margin-right: -10px;
   }
 }
-/* Going back to the end is over it, and so is the last thing said. */
+/* The talk ends over it, so it fades there and nothing said is under it, and going back to the end is over it too. */
 .chat:has(.write-notice) {
+  .talk-view {
+    margin-bottom: 36px;
+  }
   .talk-end {
     bottom: 48px;
   }
   .talk-rows {
-    padding-bottom: 48px;
+    padding-bottom: 12px;
   }
 }
 
@@ -233,12 +259,6 @@
   gap: 2px;
   padding: 5px 10px 5px 6px;
   font-size: 13px;
-}
-/* With no room the logos say it. */
-@container chat (max-width: 400px) {
-  .write-apps-words {
-    display: none;
-  }
 }
 
 /* How full its context is. Its room opens with the first count. */
