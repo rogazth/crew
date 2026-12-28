@@ -5,6 +5,7 @@ import { LeadBox } from "../../kit/LeadBox";
 import { Signal } from "../../kit/Signal";
 import { Thing, type ThingName } from "../../kit/Thing";
 import { useSessions } from "../../state/sessions";
+import { ROW } from "./geometry";
 import type { Item, Window } from "./item";
 import { runsOf, type Run } from "../../lib/runs";
 
@@ -25,7 +26,8 @@ export function PaletteRow({ item, window, lit, ...rest }: RowProps) {
       aria-label={said}
       title={name}
       // The line over a row goes while it or the one before is lit.
-      className="group/row relative flex h-10 scroll-mt-10 scroll-mb-4 gap-2.5 rounded-r2 px-2 [[aria-selected=true]+&>span:last-child]:shadow-none"
+      style={{ height: ROW }}
+      className="group/row relative flex scroll-mt-10 scroll-mb-4 gap-2.5 rounded-r2 px-2 [[aria-selected=true]+&>span:last-child]:shadow-none"
       {...rest}
     >
       <LeadBox>

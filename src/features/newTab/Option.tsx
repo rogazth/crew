@@ -19,7 +19,7 @@ export function Option({ lead, name, end, lit = false, ...rest }: OptionProps & 
       aria-selected={lit}
       data-lit={lit || undefined}
       title={name}
-      className="group/row relative flex h-10 scroll-my-4 gap-2.5 rounded-r2 px-2 lit:z-1 lit:bg-lit"
+      className="group/row relative flex h-10 no-mouse:h-11 scroll-my-4 gap-2.5 rounded-r2 px-2 lit:z-1 lit:bg-lit"
       {...rest}
     >
       <LeadBox>{lead}</LeadBox>

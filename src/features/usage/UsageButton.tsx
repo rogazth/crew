@@ -29,7 +29,7 @@ export function UsageButton({ workspaceId }: { workspaceId: string }) {
       <Popover.Trigger
         aria-label={["Usage", ...said].join(". ")}
         data-tip={said.join("\n") || "Usage"}
-        className="no-drag mr-auto min-h-8 min-w-8 flex-none rounded-r2 text-quiet transition-colors duration-120 hover:bg-on hover:text-t1 aria-expanded:bg-on aria-expanded:text-t1"
+        className="no-drag relative mr-auto min-h-8 min-w-8 flex-none no-mouse:after:absolute no-mouse:after:-inset-1.5 rounded-r2 text-quiet transition-colors duration-120 hover:bg-on hover:text-t1 aria-expanded:bg-on aria-expanded:text-t1"
       >
         {shown.length > 0 ? <UsageBars shown={shown} /> : <Icon name="usage" className="mx-auto" />}
       </Popover.Trigger>

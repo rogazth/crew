@@ -188,3 +188,35 @@ test("in Providers an account's name is read whole beside what can be done with 
   if (process.env.SHOTS) await phone.screenshot({ path: path.join(process.env.SHOTS, "providers-390.png") });
   assert.deepEqual(await cut(), []);
 });
+
+test("a row of the search, a field and a small button take a thumb: 44 of the screen", async () => {
+  const list = phone.getByRole("complementary", { name: "Sidebar" });
+  const add = list.getByRole("button", { name: "New", exact: true });
+  await waitFor(
+    async () => {
+      if (await add.isVisible()) return true;
+      await phone.goBack();
+      return false;
+    },
+    { message: "the list" },
+  );
+  await add.tap();
+  await phone.locator("[role=menuitem]", { hasText: "New bot" }).tap();
+  const form = phone.getByRole("dialog", { name: "New bot" });
+  assert.ok((await form.getByRole("textbox", { name: "Name" }).boundingBox())!.height >= 44, "a field");
+  const close = await form.getByRole("button", { name: "Close", exact: true }).elementHandle();
+  // Drawn smaller, it is still the one under a thumb 21 from its middle, up and down.
+  const reached = () =>
+    close!.evaluate((one) => {
+      const { x, y, width, height } = one.getBoundingClientRect();
+      return [-21, 21].every((off) => one.contains(document.elementFromPoint(x + width / 2, y + height / 2 + off)));
+    });
+  await waitFor(reached, { message: "the button that closes it" });
+  await phone.goBack();
+  await form.waitFor({ state: "detached" });
+  await list.getByRole("button", { name: "Search", exact: true }).tap();
+  const option = phone.getByRole("option").filter({ visible: true }).first();
+  await option.waitFor();
+  assert.ok((await option.boundingBox())!.height >= 44, "a row of the search");
+  assert.deepEqual(opened.errors, []);
+});

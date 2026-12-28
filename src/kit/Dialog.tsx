@@ -91,7 +91,7 @@ export function Dialog({ open, label, width, tall, steady = false, head, foot, o
             className={`${CARD} [--surface:var(--sheet)] top-(--top) flex max-h-[calc(100vh-var(--top)-20px)] flex-col overflow-hidden group-data-starting-style/dialog:translate-y-2.5 group-data-starting-style/dialog:scale-98 ${asking ? AWAY : ""}`}
           >
             <DrawerGrip />
-            <header className="flex flex-none items-start gap-3 pt-3 pr-3 pl-5">
+            <header className="relative z-1 flex flex-none items-start gap-3 pt-3 pr-3 pl-5">
               <div className="min-w-0 flex-1">{head}</div>
               {onLeave && <Base.Close data-leaves="" render={<IconButton icon="x" label="Close" />} />}
             </header>

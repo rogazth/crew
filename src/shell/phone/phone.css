@@ -99,6 +99,39 @@
       content: "";
     }
   }
+  /* The rest of the 44, around what is drawn: `--reach` past its edges. */
+  :is(.h-7, .h-8, .h-\[30px\]):is(button, a, label):not(.absolute, .fixed, [data-tells]),
+  .size-\[30px\]:is(button):not(.absolute, .fixed),
+  [role="radio"].h-7,
+  [role="switch"],
+  .size-6[aria-haspopup]:is(button) {
+    &:not(.absolute) {
+      position: relative;
+    }
+
+    &::after {
+      position: absolute;
+      inset: var(--reach, -2px);
+      content: "";
+    }
+  }
+  [role="radio"].h-7 {
+    --reach: -4px 0;
+  }
+  [role="switch"] {
+    --reach: -12px -6px;
+  }
+  .size-6[aria-haspopup]:is(button) {
+    --reach: -10px;
+  }
+  /* The parts of a group touch, so each is as wide itself. */
+  .group\/part {
+    --reach: -2px 0;
+
+    &.w-7 {
+      width: 44px;
+    }
+  }
   /* In a row of two lines, at the end of one of them: more would be over the other. */
   .over-rows .h-7:is(button) {
     position: relative;
@@ -109,6 +142,9 @@
       inset: -7px -3px;
       content: "";
     }
+  }
+  input.h-8 {
+    height: 44px;
   }
   .group\/item:is(button, [role^="menuitem"], [role="option"]) {
     height: auto;

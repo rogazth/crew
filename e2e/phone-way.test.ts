@@ -262,11 +262,11 @@ test("nothing moves for who asked for less of it, nor when the phone moved it it
   await still("the list to Services", () => inSide("Services"));
   await still("Services to one", () => button(names[0]!).first().tap());
   await phone.emulateMedia({ reducedMotion: null });
-  // As a swipe from the edge ends: the finger went down there, and the history goes back with nothing pressed.
+  // As a swipe from the edge ends: the finger went down there, the phone keeps it, and the history goes back with nothing pressed.
   const swipe = async () => {
     const hand = await phone.context().newCDPSession(phone);
     await hand.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 4, y: 500 }] });
-    await hand.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await hand.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
     await phone.evaluate(() => history.back());
   };
   await still("a swipe to Services", swipe);

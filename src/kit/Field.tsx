@@ -14,7 +14,7 @@ export function TextField({ className, ...rest }: ComponentProps<"textarea">) {
     <textarea
       rows={2}
       spellCheck={false}
-      className={`block w-full resize-none field-sizing-content rounded-r2 bg-card px-2.5 py-1.5 leading-5 text-t1 shadow-lift outline-none transition-shadow duration-120 placeholder:text-t3 focus:shadow-field ${className ?? ""}`}
+      className={`block w-full resize-none field-sizing-content rounded-r2 bg-card px-2.5 py-1.5 leading-5 no-mouse:py-3.25 text-t1 shadow-lift outline-none transition-shadow duration-120 placeholder:text-t3 focus:shadow-field ${className ?? ""}`}
       {...rest}
     />
   );

@@ -32,7 +32,7 @@ export function Card({ kind, title, count, picture, span, whole, late, act, chil
           {count !== undefined && <span className="ml-1.5 font-normal text-t3 tabular-nums">{count}</span>}
         </h2>
         {act && (
-          <button type="button" data-stop onClick={act.does} className="-mr-1.5 h-6 flex-none rounded-r1 px-1.5 text-small text-t3 transition-colors duration-120 hover:text-t1">
+          <button type="button" data-stop onClick={act.does} className="relative -mr-1.5 h-6 flex-none rounded-r1 px-1.5 no-mouse:after:absolute no-mouse:after:-inset-x-2.5 no-mouse:after:-top-3.5 no-mouse:after:-bottom-1.5 text-small text-t3 transition-colors duration-120 hover:text-t1">
             {act.word}
           </button>
         )}
