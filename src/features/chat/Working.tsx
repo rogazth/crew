@@ -6,6 +6,7 @@ import { isArriving } from "../../state/arriving";
 import { BotFace } from "../../state/BotFace";
 import { useSessions } from "../../state/sessions";
 import { useChat } from "../../state/transcripts";
+import { TalkLight } from "./TalkLight";
 import { startedAt } from "./turn";
 
 /** Between something said and what comes next there is often no time at all: a line there would come and go. */
@@ -32,7 +33,7 @@ function Line({ sessionId }: { sessionId: string }) {
     <div className="talk-row" data-by="agent" data-gap={first ? "far" : "near"}>
       <div className="talk-work">
         <Spinner />
-        <span className="talk-light">Working</span>
+        <TalkLight>Working</TalkLight>
         <Since at={since} />
       </div>
       {bot && first && (

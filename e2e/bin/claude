@@ -281,6 +281,9 @@ serve();
  *   tests, uses Linear and commits. With `bad` after them its last one, the tests, fails.
  * - `shell` is a turn that sends a shell, `npm test`, to the background
  *   (`sh1`) beside the subagents that run; it runs until the session ends.
+ * - `whole` (the last word) is a turn with all there is in one: it thinks, runs
+ *   two calls, asks to run a command, thinks again and tells what came of it,
+ *   each for a couple of seconds.
  * - `ask` is a turn that asks Crew, as a `can_use_tool` control request, to
  *   run `touch asked` with Bash, and waits for the answer; its reply says
  *   `Reply <n>: ask allowed` or `Reply <n>: ask denied`. In bypassPermissions
@@ -796,6 +799,22 @@ function serve() {
       await steps(mine, nap, Number(seconds) || 6, Number(ms) || 0, how === "bad");
       if (mine.stopped) return;
       reply = how === "bad" ? "Two tests still fail." : "The totals add up.";
+    }
+    if (/(^|\s)whole$/.test(text.trim())) {
+      const think = async (words) => {
+        for (const word of words.split(/(?<= )/)) {
+          emit({ type: "stream_event", session_id: sessionId, event: { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: word } } });
+          await nap(250);
+        }
+      };
+      await think("Where the totals are rounded, and who calls it. ");
+      if (!mine.stopped) await steps(mine, nap, 2, 1600);
+      if (mine.stopped) return;
+      const behavior = await askToRun("Bash", { command: "touch asked", description: "Touch a file" });
+      if (mine.stopped) return;
+      await think("Then without it, some other way: each line is rounded on its own first. ");
+      if (mine.stopped) return;
+      reply = `It was ${behavior === "allow" ? "allowed" : "denied"}. ${"The totals add up now, to the cent. ".repeat(6)}`;
     }
     if (command === "shots") shots();
     if (/(^|\s)slowshots$/.test(text.trim())) {

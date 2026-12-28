@@ -1,4 +1,5 @@
 import { startBadge } from "./badge";
+import { followGestures } from "./gesturesOfBots";
 import { followChats } from "./newsOfChats";
 import { followServices } from "./newsOfServices";
 import { startNotices } from "./notices";
@@ -13,4 +14,5 @@ export function startNews() {
   startBadge();
   followChats();
   followServices();
+  followGestures();
 }

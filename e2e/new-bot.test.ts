@@ -33,9 +33,9 @@ const tabs = () =>
 const tabsAre = (said: string) => waitFor(async () => (await tabs()) === said, { message: `the tabs are "${said}"` });
 const hasKeys = (field: ReturnType<typeof name>) => waitFor(() => field.evaluate((held) => held === document.activeElement), { message: "it has the keys" });
 /** The faces to choose from, as they are drawn. */
-const drawn = () => faces().evaluateAll((all) => all.map((one) => one.querySelector("img")!.src));
+const drawn = () => faces().evaluateAll((all) => all.map((one) => one.querySelector<HTMLElement>("[data-face]")!.dataset.face!));
 const picked = () => faces().evaluateAll((all) => all.findIndex((one) => one.ariaChecked === "true"));
-const faceIn = (bot: string) => sidebar().getByRole("button", { name: new RegExp(`^${bot}`) }).first().locator("img").getAttribute("src");
+const faceIn = (bot: string) => sidebar().getByRole("button", { name: new RegExp(`^${bot}`) }).first().locator("[data-face]").getAttribute("data-face");
 
 async function open() {
   await sidebar().getByRole("button", { name: "New", exact: true }).click();
@@ -75,7 +75,7 @@ function works(there: () => There) {
 
   test("a face is chosen with a press or the arrows, and others are dealt around it", async () => {
     await open();
-    await waitFor(async () => (await faces().locator("img").count()) === 6, { message: "they are drawn" });
+    await waitFor(async () => (await faces().locator("[data-face] canvas").count()) === 6, { message: "they are drawn" });
     const hand = await drawn();
     assert.equal(new Set(hand).size, 6);
     assert.equal(await picked(), 0);
@@ -124,8 +124,8 @@ function works(there: () => There) {
         const now = at?.getAttribute("aria-label") ?? at?.className ?? "nothing";
         if (seen.pages.at(-1) !== now) seen.pages.push(now);
         for (const row of document.querySelectorAll(".win-side button")) {
-          const src = row.textContent?.startsWith("Mail helper") && row.querySelector("img")?.src;
-          if (src) seen.rows.add(decodeURIComponent(src).length.toString());
+          const face = row.textContent?.startsWith("Mail helper") && row.querySelector<HTMLElement>("[data-face]")?.dataset.face;
+          if (face) seen.rows.add(face);
         }
         if (document.querySelector(".chat [role=status], .chat-loading")) seen.pages.push("loading");
       };
@@ -143,7 +143,7 @@ function works(there: () => There) {
     });
     assert.deepEqual(pages.filter((one, at) => one !== pages[at - 1]), ["chat"]);
     await gone();
-    assert.ok(rows.length <= 2, "awake and at rest, of one face");
+    assert.deepEqual(rows, [face], "of one face all along");
     await offer().waitFor();
     assert.equal(await chat().locator('[data-by="me"]').count(), 0, "it speaks first");
 

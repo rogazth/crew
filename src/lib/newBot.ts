@@ -1,19 +1,31 @@
-import { dealSeeds } from "./botAvatar";
+import { areAlike, areApart, BLOUB_SET } from "./bloubSet";
+import { writeFace, type Face } from "./botFace";
 
 /** How many faces there are to choose from at a time. */
 export const HAND = 6;
 
-/** Some faces, by what draws each. The first one is the one it has. */
-export function dealHand(): { face: string; hand: string[] } {
-  const hand = dealSeeds(HAND);
-  return { face: hand[0]!, hand };
+const oneOf = <T>(all: readonly T[]): T | undefined => all[Math.floor(Math.random() * all.length)];
+
+/** One more face than those in a hand, unlike all of them, and none that a bot has while there is another. */
+function dealOne(hand: readonly Face[], had: readonly Face[]): Face {
+  const apart = BLOUB_SET.filter((face) => hand.every((held) => areApart(face, held)));
+  return oneOf(apart.filter((face) => !had.some((one) => areAlike(face, one)))) ?? oneOf(apart) ?? oneOf(BLOUB_SET)!;
 }
 
+/** Faces to choose from, after those that are kept. `had`: those of the bots there are. */
+export function dealHand(had: readonly Face[], kept: readonly Face[] = []): Face[] {
+  const hand = [...kept];
+  while (hand.length < HAND) hand.push(dealOne(hand, had));
+  return hand;
+}
+
+export const isSame = (one: Face, other: Face): boolean => writeFace(one) === writeFace(other);
+
 /** Others in the place of those that were not chosen. The chosen one stays where it is. */
-export const dealAgain = (hand: readonly string[], face: string | null): string[] => {
-  const fresh = dealSeeds(hand.length);
-  return hand.map((held, at) => (held === face ? held : fresh[at]!));
-};
+export function dealAgain(hand: readonly Face[], face: Face, had: readonly Face[]): Face[] {
+  const [, ...fresh] = dealHand(had, [face]);
+  return hand.map((held) => (isSame(held, face) ? held : fresh.shift()!));
+}
 
 const plain = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
 

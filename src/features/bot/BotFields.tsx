@@ -4,13 +4,14 @@ import { Icon } from "../../kit/Icon";
 import { Page } from "../../kit/Page";
 import { Thing } from "../../kit/Thing";
 import { useLanding } from "../../kit/useLanding";
-import { dealSeeds } from "../../lib/botAvatar";
-import { dealAgain, HAND } from "../../lib/newBot";
+import { readFace } from "../../lib/botFace";
+import { dealAgain, dealHand, isSame } from "../../lib/newBot";
 import { OwnFace } from "../../state/BotFace";
 import { useChatMachine } from "../../state/chatMachine";
-import { giveFace, useFaceOf } from "../../state/faces";
+import { giveFace, useFace } from "../../state/faces";
 import { useHasLibrary } from "../../state/machineCan";
 import { useMemory, watchMemory } from "../../state/memory";
+import { facesIn } from "../../state/newBots";
 import { changeProfile, goToMemory, saveName, type Profile } from "../../state/profiles";
 import { useRoutines, watchRoutines } from "../../state/routines";
 import { FacePicker } from "../newBot/FacePicker";
@@ -27,7 +28,7 @@ export function BotFields({ profile: { workspaceId, sessionId, back, name: typed
   return (
     <Page label="Bot">
       <div className="grid grid-cols-[minmax(0,1fr)] gap-5 pt-1">
-        <Face sessionId={sessionId}>
+        <Face workspaceId={workspaceId} sessionId={sessionId} locked={locked}>
           <NameField
             name={typed ?? name}
             wrong={taken || problem !== null}
@@ -45,13 +46,16 @@ export function BotFields({ profile: { workspaceId, sessionId, back, name: typed
   );
 }
 
-function Face({ sessionId, children }: { sessionId: string; children: ReactNode }) {
-  const { seed = sessionId, style } = useFaceOf(sessionId);
-  // The others are drawn in the style of everyone's: one of another is none of them.
-  const now = style ? null : seed;
-  const [hand, setHand] = useState(() => (now === null ? dealSeeds(HAND) : [now, ...dealSeeds(HAND - 1)]));
+type FaceProps = { workspaceId: string; sessionId: string; /** Its machine is off, and the face is kept there. */ locked: boolean; children: ReactNode };
+
+function Face({ workspaceId, sessionId, locked, children }: FaceProps) {
+  const known = useFace(sessionId);
+  const face = known ?? readFace(sessionId, undefined);
+  const [dealt, setHand] = useState(() => dealHand(facesIn(workspaceId), [face]));
+  // Its own is always among them, also one that came since.
+  const hand = dealt.some((held) => isSame(held, face)) ? dealt : [face, ...dealt.slice(1)];
   return (
-    <FacePicker face={now} big={<OwnFace looked sessionId={sessionId} size={92} />} hand={hand} disabled={false} onPick={(face) => giveFace(sessionId, { seed: face })} onDeal={() => setHand(dealAgain(hand, now))}>
+    <FacePicker face={face} big={<OwnFace sessionId={sessionId} size={92} />} hand={hand} disabled={locked || !known} onPick={(next) => giveFace(sessionId, next)} onDeal={() => setHand(dealAgain(hand, face, facesIn(workspaceId)))}>
       {children}
     </FacePicker>
   );

@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
+import type { Face } from "../lib/botFace";
 import { client } from "../lib/client";
 import { envsOf, isOnMachine, linkOf, newIdOf, placeSession, reconnect, startOf, subscribeLinks } from "../lib/client/registry";
 import { isOff } from "../lib/envText";
@@ -9,7 +10,7 @@ import type { Choice } from "../lib/models";
 import { dealAgain, dealHand, isTaken } from "../lib/newBot";
 import type { Session } from "../lib/types";
 import { sayArriving } from "./arriving";
-import { giveFace } from "./faces";
+import { facesOf, giveFace } from "./faces";
 import { toField } from "./fieldFocus";
 import { machineName } from "./machines";
 import { agentProblem, agentProblemNow, agentsOn, useAgents } from "./models";
@@ -25,9 +26,9 @@ export type BotDraft = {
   /** Which one: another is started after it. */
   id: string;
   workspaceId: string;
-  /** What its face is drawn from, and the others there are to choose. */
-  face: string;
-  hand: string[];
+  /** Its face, among those there are to choose. */
+  face: Face;
+  hand: Face[];
   name: string;
   /** What it does: its instructions. */
   does: string;
@@ -50,7 +51,7 @@ const SHUT: NewBot = { draft: null, making: false, problem: null };
 
 /** Its dialog is open still after a reload, with what was typed, and not once Crew is opened again. */
 export const useNewBot = create<NewBot>()(
-  persist((): NewBot => SHUT, { name: "crew:new-bot", storage: createJSONStorage(() => sessionStorage), partialize: ({ draft }) => ({ draft }) }),
+  persist((): NewBot => SHUT, { name: "crew:new-bot", version: 1, storage: createJSONStorage(() => sessionStorage), partialize: ({ draft }) => ({ draft }) }),
 );
 const { getState: get, setState: set } = useNewBot;
 
@@ -72,10 +73,14 @@ function offNow(envId: string): string | null {
   return link && isOff(link) ? `${machineName(envId)} is off` : null;
 }
 
+/** The faces of a workspace's bots. */
+export const facesIn = (workspaceId: string): Face[] => facesOf(useSessions.getState().lists[workspaceId]?.bots ?? []);
+
 function begin(workspaceId: string): BotDraft {
   const { installed } = agentsOn(useAgents.getState(), startOf(workspaceId).env);
   const choice = { ...(pickWhere(installed) ?? pickWhere(null)!), autonomy: firstAccess() };
-  return { id: crypto.randomUUID(), workspaceId, ...dealHand(), name: "", does: "", choice, guess: true, envId: null };
+  const hand = dealHand(facesIn(workspaceId));
+  return { id: crypto.randomUUID(), workspaceId, face: hand[0]!, hand, name: "", does: "", choice, guess: true, envId: null };
 }
 
 /** Opens the dialog a bot is made in. */
@@ -91,7 +96,7 @@ export function changeDraft(change: Partial<Omit<BotDraft, "id" | "workspaceId">
 
 export function dealFaces() {
   const { draft } = get();
-  if (draft) changeDraft({ hand: dealAgain(draft.hand, draft.face) });
+  if (draft) changeDraft({ hand: dealAgain(draft.hand, draft.face, facesIn(draft.workspaceId)) });
 }
 
 export function chooseFor(change: (choice: Choice) => Choice) {
@@ -155,7 +160,7 @@ export async function createBot(face: () => DOMRect | null) {
     const spec = { workspaceId, kind: "bot", name, provider, model, description: asked.does.trim(), autonomy, ...(effort && { effort }), ...(serviceTier && { serviceTier }), greet: { locale: navigator.language } };
     const row = await client.request<Session>("session_create", spec, envId);
     placeSession(row.id, envId);
-    giveFace(row.id, { seed: asked.face });
+    giveFace(row.id, asked.face);
     putSession(row, envId);
     const close = await openAhead(row.id, CHAT_MS);
     if (held()) {

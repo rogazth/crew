@@ -47,7 +47,7 @@ export default function NewBotDialog({ open, draft }: { open: boolean; draft: Bo
       goesOn={wentToBot}
     >
       <div id={FORM} className="grid grid-cols-[minmax(0,1fr)] gap-5 px-5 pt-4 pb-2.5">
-        <FacePicker face={face} hand={hand} disabled={making} onPick={(next) => changeDraft({ face: next })} onDeal={dealFaces}>
+        <FacePicker face={face} hand={hand} disabled={making} onPick={(face) => changeDraft({ face })} onDeal={dealFaces}>
           <NameField name={name} wrong={taken} locked={making} onType={(name) => changeDraft({ name })} onDone={toInstructions} />
         </FacePicker>
         <FormField name="Instructions">

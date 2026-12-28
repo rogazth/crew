@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Phrase } from "../../lib/work";
 import { useChat } from "../../state/transcripts";
 import { Picture } from "./StepTile";
+import { TalkLight } from "./TalkLight";
 import { startedAt } from "./turn";
 import { Since } from "./Working";
 
@@ -20,9 +21,9 @@ export function WorkNow({ sessionId, now }: { sessionId: string; now: Phrase }) 
           <Picture sessionId={sessionId} mark={mark} />
         </Swap>
       </span>
-      <span className="talk-light min-w-0 truncate">
+      <TalkLight className="min-w-0 truncate">
         <Swap id={text}>{text}</Swap>
-      </span>
+      </TalkLight>
       <Since at={since} />
     </>
   );

@@ -35,10 +35,10 @@
 .mention-picture > :is(img, svg, i) {
   vertical-align: middle;
 }
-/* A face is drawn larger than its place, and put back over it. */
-.mention-picture > span > img {
+/* A face is drawn larger than its place, and put back over it. None of it is a block: copied, that would be a line of its own. */
+.mention-picture > span :is(span, img, canvas) {
   position: relative;
-  display: inline;
+  display: inline-block;
   vertical-align: top;
 }
 .mention-sign {
