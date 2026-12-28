@@ -1,8 +1,10 @@
 import type { DrawingName } from "../Drawing";
 import laptop from "./laptop.webp";
+import { useMade } from "./looks.pretend";
 import phone from "./phone.webp";
 import plug from "./plug.webp";
 import server from "./server.webp";
+import { Soft } from "./Soft.pretend";
 import "./rendered.css";
 
 /** Each thing's picture, a square, and the corners of what it stands on, in hundredths of it. */
@@ -27,7 +29,7 @@ const PUT: Record<DrawingName, readonly Put[]> = {
   central: [{ thing: "laptop", at: [23, -15], size: 190 }],
 };
 
-export const Rendered = ({ of }: { of: DrawingName }) =>
+const Things = ({ of }: { of: DrawingName }) =>
   PUT[of].map(({ thing, at: [left, top], size }) => {
     const { src, foot } = THINGS[thing];
     return (
@@ -41,3 +43,9 @@ export const Rendered = ({ of }: { of: DrawingName }) =>
       </span>
     );
   });
+
+/** A drawing in the way that is chosen, when it isn't the isometric one. */
+export function Rendered({ of }: { of: DrawingName }) {
+  const soft = useMade((state) => state.made === "soft");
+  return soft ? <Soft of={of} /> : <Things of={of} />;
+}
