@@ -7,6 +7,7 @@ import { FileTools } from "../../kit/FileTools";
 import { Icon } from "../../kit/Icon";
 import { MenuPopup } from "../../kit/Menu";
 import { PartLabel } from "../../kit/PartLabel";
+import { Thing } from "../../kit/Thing";
 import { useNear } from "../../kit/useNear";
 import { namesOf } from "../../lib/carry";
 import { moveFiles } from "../../state/libraryFiling";
@@ -15,11 +16,12 @@ import { pickedIn, unpick } from "../../state/picked";
 import { useEscape } from "../../state/subviews";
 import { useTabs, type TabSide } from "../../state/tabs";
 import { narrowLibrary, olderFiles, partsOf, useLibraryViews, useWorkspaceLibrary, viewOf, type Entry, type Scope } from "../../state/workspaceLibrary";
+import { Add } from "./Add";
 import { filesWith, pressKeys, whileShown } from "./choosing";
 import { FileCard } from "./FileCard";
 import { FileItems } from "./FileMenu";
 import { MoveFiles } from "./MoveTo";
-import { hasMenu, useDots, useUploads } from "./offers";
+import { hasMenu, useDots, useTakes, useUploads } from "./offers";
 import { Upload } from "./Upload";
 
 /** The files of a page, under their name, with what finds one. After the folders, they stand apart from them. */
@@ -68,7 +70,7 @@ function Shown({ scope, side }: { scope: Scope; side: TabSide }) {
   const dots = useDots(scope);
   const uploads = useUploads(scope);
   const narrowed = useLibraryViews((state) => viewOf(state, scope).query.trim() !== "" || viewOf(state, scope).sort !== "all");
-  const filed = useWorkspaceLibrary((state) => state[scope]?.folders.some(({ files }) => files > 0) ?? false);
+  const takes = useTakes(scope);
   const view = useLibraryLook((state) => state.view);
   // Those the menu was asked for.
   const [asked, setAsked] = useState<readonly Entry[]>([]);
@@ -84,8 +86,12 @@ function Shown({ scope, side }: { scope: Scope; side: TabSide }) {
           <Button onClick={() => narrowLibrary(scope, { query: "", sort: "all" })}>Show all</Button>
         </Empty>
       );
-    // The folders over it have them all.
-    return own === null ? <Empty of="part" lead={<Icon name="file" />} title={filed ? "Every file is in a folder" : "There are no files"} /> : null;
+    if (own !== null) return null;
+    return (
+      <Empty of="part" lead={<Thing name="library" size={30} />} title="No files here">
+        {takes && <Add scope={scope} look="raised" />}
+      </Empty>
+    );
   }
   return (
     <>
