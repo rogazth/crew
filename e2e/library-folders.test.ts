@@ -24,11 +24,14 @@ const says = (name: string, words: string) => waitFor(async () => (await folder(
 // Of the last notice: the one before may still be there.
 const undo = () => crew.window.getByRole("button", { name: "Undo", exact: true }).first();
 
+// The one of the header: an empty place offers it in its middle too.
+const addButton = (within = library()) => button("Add", within).first();
+
 async function add(names: string[], within = library()) {
-  await within.getByLabel("Files to add").setInputFiles(names.map((name) => ({ name, mimeType: "", buffer: Buffer.from(`# ${name}\n\nWords of ${name}\n`) })));
+  await within.getByLabel("Files to add").first().setInputFiles(names.map((name) => ({ name, mimeType: "", buffer: Buffer.from(`# ${name}\n\nWords of ${name}\n`) })));
 }
 async function newFolder(within = library()) {
-  await button("Add", within).click();
+  await addButton(within).click();
   await item("New folder").click();
   await within.getByRole("textbox", { name: "Name of the new folder" }).waitFor();
 }
@@ -99,7 +102,7 @@ describe("here", () => {
     await add(["menu.md", "list.txt"]);
     await has("menu.md");
     await has("list.txt");
-    await library().getByLabel("Files to add").setInputFiles({ name: "menu.md", mimeType: "", buffer: Buffer.from("Another menu") });
+    await library().getByLabel("Files to add").first().setInputFiles({ name: "menu.md", mimeType: "", buffer: Buffer.from("Another menu") });
     await has("menu-2.md");
     // Each is there once: the one on its way gave way to it.
     await waitFor(async () => (await library().getByRole("progressbar").count()) === 0, { message: "none is on its way" });
@@ -171,15 +174,15 @@ describe("here", () => {
 
   test("a folder's page is laid out as the Library is, and its title stays while it is typed over", async () => {
     const at = async (on: ReturnType<typeof button>) => (await on.boundingBox())!;
-    const home = await at(button("Add"));
+    const home = await at(addButton());
     await folder("Parties").click();
     const parties = page("Parties");
-    assert.deepEqual(await at(button("Add", parties)), home);
+    assert.deepEqual(await at(addButton(parties)), home);
     const card = await at(folder("Summer", parties));
     await folder("Summer", parties).click();
     // One with no folders in it has the same way to make one, and no part for them.
     const summer = page("Summer");
-    assert.deepEqual(await at(button("Add", summer)), home);
+    assert.deepEqual(await at(addButton(summer)), home);
     assert.equal(await summer.getByRole("heading", { name: "Folders" }).count(), 0);
     await make("Photos", summer);
     assert.deepEqual(await at(folder("Photos", summer)), card);
