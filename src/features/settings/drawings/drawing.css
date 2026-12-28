@@ -12,10 +12,10 @@
   inset: 0;
   overflow: visible;
 }
-.drawing > [data-goes] {
+.drawing [data-goes] {
   animation: drawing-goes 5s ease-in-out infinite paused;
 }
-.drawing[data-moves] > [data-goes] {
+.drawing[data-moves] [data-goes] {
   animation-play-state: running;
 }
 @keyframes drawing-comes {
@@ -32,7 +32,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .drawing,
-  .drawing > [data-goes] {
+  .drawing [data-goes] {
     animation: none;
   }
 }
