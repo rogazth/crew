@@ -192,7 +192,7 @@ export function DialogFoot({ lined = false, problem, notice, start, gone = false
   return (
     <footer inert={gone} className={`grid flex-none transition-[grid-template-rows,opacity] duration-320 ease-out ${gone ? "grid-rows-[0fr] opacity-0" : "grid-rows-[1fr]"}`}>
       <div className="min-h-0 overflow-hidden">
-        <div className={`relative flex items-center gap-2 ${lined ? "h-[49px] px-5 pt-px shadow-[inset_0_1px_var(--line)]" : "h-14 px-5 pb-1"}`}>
+        <div className={`relative flex items-center gap-2 ${lined ? "h-[49px] px-5 pt-px in-data-phone:h-[57px] shadow-[inset_0_1px_var(--line)]" : "h-14 px-5 pb-1"}`}>
           {start}
           <p
             role={problem ? "alert" : "status"}

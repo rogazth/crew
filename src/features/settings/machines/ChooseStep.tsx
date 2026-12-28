@@ -1,11 +1,11 @@
 import type { ReactNode } from "react";
 import type { Found } from "../../../lib/addingMachine";
 import { Card } from "../../../kit/Card";
-import { PickMark } from "../../../kit/Checkbox";
 import { Spinner } from "../../../kit/Signal";
 import { useAdding } from "../../../state/machineAdding";
 import { Drawing, type DrawingName } from "../drawings/Drawing";
 import { useChoices } from "./choices";
+import { PickMachine } from "./PickMachine";
 import { Step } from "./Step";
 import { TileOf } from "./TileOf";
 
@@ -65,21 +65,5 @@ const Waits = ({ children }: { children: string }) => (
 );
 
 const One = ({ one: { key, name, line, os, off }, on }: { one: Found; on: boolean }) => (
-  <button
-    type="button"
-    role="radio"
-    aria-checked={on}
-    disabled={off !== null}
-    onClick={() => useAdding.setState({ picked: key })}
-    className="group/row flex h-13 w-full min-w-0 items-center gap-3 rounded-r2 px-2 text-left transition-colors duration-120 enabled:hover:bg-lit disabled:opacity-60"
-  >
-    <TileOf os={os} off={off !== null} size={32} />
-    <span className="flex min-w-0 flex-1 items-center gap-3 self-stretch shadow-[0_-1px_var(--line)] group-first/row:shadow-none group-hover/row:shadow-none [.group\/row:hover+.group\/row>&]:shadow-none">
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate font-medium text-t1">{name}</span>
-        <span className="truncate text-label text-t3">{line}</span>
-      </span>
-      <PickMark only on={on} />
-    </span>
-  </button>
+  <PickMachine tile={<TileOf os={os} off={off !== null} size={32} />} name={name} line={line} on={on} disabled={off !== null} onPick={() => useAdding.setState({ picked: key })} />
 );

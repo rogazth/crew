@@ -1,28 +1,66 @@
 import { useEffect, useRef } from "react";
 import { Button } from "../../../kit/Button";
-import { Icon } from "../../../kit/Icon";
-import { Spinner } from "../../../kit/Signal";
+import { knows } from "../../../lib/client/registry";
 import { ON_PHONE } from "../../../lib/phoneHost";
 import { phoneTrouble } from "../../../lib/phones";
+import { PRETENDS } from "../../../lib/pretend";
 import type { PhoneStatus } from "../../../lib/protocol";
+import { askCentral, useCentral, useCentralFree } from "../../../state/centralMove";
+import { useMachinesSeen } from "../../../state/machineList";
 import { turnPhone, usePhoneDoor, usePhoneStatus } from "../../../state/phone";
 import { goInSettings, useSettings } from "../../../state/settings";
 import { Banner } from "../machines/Banner";
+import { fixOf } from "./fix";
 
 /** What is open inside Devices when it is this. */
 export const PHONE = "phone";
 
-/** The person's chats on their phone: offered until it is wanted, and from then on a line that opens the same. */
+/** The person's chats on their phone, in the same place whatever it is: offered, on, or with something in the way. */
 export function OnPhone({ still }: { still: boolean }) {
   const door = usePhoneDoor();
   const status = usePhoneStatus();
-  if (door === null || !status) return null;
-  if (status.on) return <Kept status={status} />;
+  const button = useAfter();
+  const central = useCentral();
+  const free = useCentralFree();
+  const away = useMachinesSeen().find(({ id }) => id === central)?.standing === "off";
+  if (door !== null && !PRETENDS && !knows(door, "phone_on")) return null;
   // On the phone it is there already.
-  return ON_PHONE ? null : <Offer door={door} still={still} />;
+  if (ON_PHONE && status && !status.on) return null;
+  const { line, bad = false, does, go } = away ? { ...AWAY, ...(free && { does: "Change main computer", go: () => askCentral(null) }) } : door === null || !status ? UNKNOWN : saidOf(door, status);
+  return (
+    <Banner of="phone" title="Your chats on your phone" line={line} bad={bad} still={still}>
+      <Button ref={button} look={status && !status.on && !away ? "main" : "raised"} busy={status?.on === true && !status.ready && status.busy} disabled={!go} onClick={go}>
+        {does}
+      </Button>
+    </Banner>
+  );
 }
 
-/** It has the keys once the dialog closes, whichever of the two it was opened from: turned on or off in it, that one is gone. */
+type Said = { line: string; bad?: boolean; does: string; go?: () => void };
+const OFFER = "Scan a code and go on with them from anywhere";
+/** As high as it will be, until it is known how it is. */
+const UNKNOWN: Said = { line: OFFER, does: "Show code" };
+const AWAY: Said = { line: "Your main computer is off, and your phone goes through it", bad: true, does: "Show code" };
+
+function saidOf(door: string, status: PhoneStatus): Said {
+  const open = () => goInSettings(PHONE);
+  if (!status.on)
+    return {
+      line: OFFER,
+      does: "Get code",
+      go: () => {
+        open();
+        void turnPhone(door, true);
+      },
+    };
+  const trouble = phoneTrouble(status);
+  if (!trouble) return { line: status.ready ? "On, for any phone signed in to your Tailscale" : "Getting its address", does: "Show code", go: open };
+  const fix = status.needs && fixOf(status.needs, door);
+  // One that takes more words has them in the dialog, with its own button.
+  return { line: trouble, bad: true, ...(fix?.plain ? fix : { does: "See why", go: open }) };
+}
+
+/** It has the keys once the dialog closes, whatever opened it. */
 function useAfter() {
   const open = useSettings((state) => state.inside === PHONE);
   const at = useRef<HTMLButtonElement>(null);
@@ -32,34 +70,4 @@ function useAfter() {
     was.current = open;
   }, [open]);
   return at;
-}
-
-function Offer({ door, still }: { door: string; still: boolean }) {
-  const button = useAfter();
-  return (
-    <Banner of="phone" title="Your chats on your phone" still={still}>
-      <Button
-        ref={button}
-        onClick={() => {
-          goInSettings(PHONE);
-          void turnPhone(door, true);
-        }}
-      >
-        Get code
-      </Button>
-    </Banner>
-  );
-}
-
-function Kept({ status }: { status: PhoneStatus }) {
-  const button = useAfter();
-  const trouble = phoneTrouble(status);
-  return (
-    <button ref={button} type="button" aria-label="On your phone" className="flex h-11 w-full flex-none items-center gap-2.5 rounded-r3 bg-card pr-4 pl-4 text-left shadow-lift transition-colors duration-120 hover:bg-hover" onClick={() => goInSettings(PHONE)}>
-      <Icon name="phone" size={16} className="flex-none text-t3" />
-      <span className="flex-none font-medium text-t1">On your phone</span>
-      <span className="min-w-0 flex-1 truncate text-right text-label text-bad">{trouble}</span>
-      {status.busy && !trouble ? <Spinner /> : <Icon name="chevron-right" size={14} className="flex-none text-faint" />}
-    </button>
-  );
 }

@@ -1,69 +1,93 @@
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { Button } from "../../../kit/Button";
+import { Card } from "../../../kit/Card";
 import { Dialog, DialogFoot, DialogTitle } from "../../../kit/Dialog";
 import { Icon, type IconName } from "../../../kit/Icon";
 import { QrCode } from "../../../kit/QrCode";
-import { Spinner } from "../../../kit/Signal";
 import { StepStage } from "../../../kit/Steps";
-import { useCentral, useCentralMove, type Move } from "../../../state/centralMove";
-import { useMachinesSeen, type MachineNow } from "../../../state/machineList";
+import { useCentral, useCentralAsk, useCentralMove, type Move } from "../../../state/centralMove";
+import { useMachinesSeen, useSaidHere, type MachineNow } from "../../../state/machineList";
 import { usePhoneStatus } from "../../../state/phone";
 import { Drawing } from "../drawings/Drawing";
 import { Doing } from "./Doing";
+import { MachineTile } from "./MachineTile";
+import { PickMachine } from "./PickMachine";
 import { Step } from "./Step";
 
 const none = { on: false, question: "", onStay: () => {}, onDiscard: () => {} };
 
-/** Makes another machine their Central: what it means, how it goes and what it came to. It goes on if it is closed. */
-export function MakeCentral({ machine, open, onDone }: { machine: MachineNow; open: boolean; onDone: () => void }) {
-  const move = useCentralMove((state) => (state.move?.to === machine.id ? state.move : null));
-  const acts = useCentralMove((state) => state.acts);
+/** Another machine becomes the main one: which, what that means, how it goes and what it came to. It goes on if it is closed. */
+export function MakeCentral() {
+  const { open, to: picked } = useCentralAsk();
+  const { move, acts } = useCentralMove();
   const central = useCentral();
-  const from = useMachinesSeen().find(({ id }) => id === (move?.from ?? central));
+  const machines = useMachinesSeen();
+  const from = machines.find(({ id }) => id === (move?.from ?? central));
+  const to = machines.find(({ id }) => id === (move?.to ?? picked) && id !== from?.id);
   const stage = move?.state ?? "asked";
-  const shut = () => {
-    onDone();
-    acts?.end();
-  };
+  // What it was opened over goes: so does it.
+  useEffect(() => shut, []);
   const go = () => {
     if (stage === "stuck") acts?.again();
     else if (stage !== "asked") shut();
-    else if (from) acts?.begin(from.id, machine, from.standing === "on");
+    else if (from && to?.standing === "on") acts?.begin(from.id, to, from.standing === "on");
   };
   return (
     <Dialog
       open={open && from !== undefined}
-      label="Make Central"
+      label="Change main computer"
       width={440}
-      tall={480}
-      head={<DialogTitle>Make Central</DialogTitle>}
+      tall={560}
+      head={<DialogTitle>Change main computer</DialogTitle>}
       foot={
         <DialogFoot lined problem={null} notice={null}>
-          <Button key={stage} data-first autoFocus small look={stage === "going" ? "quiet" : "main"} className={stage === "going" ? "-mr-2.5" : ""} onClick={go}>
-            {stage === "asked" ? "Make Central" : stage === "stuck" ? "Try again" : stage === "going" ? "Close" : "Done"}
+          <Button key={stage} data-first={stage !== "asked" || to ? true : undefined} autoFocus={stage !== "asked"} small look={stage === "going" ? "quiet" : "main"} className={stage === "going" ? "-mr-2.5" : ""} disabled={stage === "asked" && to?.standing !== "on"} onClick={go}>
+            {stage === "asked" ? "Make main computer" : stage === "stuck" ? "Try again" : stage === "going" ? "Close" : "Done"}
           </Button>
         </DialogFoot>
       }
       onSubmit={go}
       onLeave={shut}
       asks={none}
-      goesOn={() => false}
+      // CentralNote takes them, on the one it is now.
+      goesOn={() => useCentralMove.getState().move?.state === "done"}
     >
-      {from && <StepStage of={stage} back={false}>{move ? <Moving from={from} to={machine} move={move} onGo={go} /> : <Asked from={from} to={machine} onGo={go} />}</StepStage>}
+      {from && (
+        <StepStage of={stage} back={false}>
+          {move && to ? <Moving from={from} to={to} move={move} onGo={go} /> : <Asked from={from} to={to} machines={machines} onGo={go} />}
+        </StepStage>
+      )}
     </Dialog>
   );
 }
 
+const shut = () => useCentralAsk.setState({ open: false });
+
 type Between = { from: MachineNow; to: MachineNow; onGo: () => void };
 
-function Asked({ from, to, onGo }: Between) {
+/** All in one screen, the same whoever is picked. */
+function Asked({ from, to, machines, onGo }: { from: MachineNow; to: MachineNow | undefined; machines: readonly MachineNow[]; onGo: () => void }) {
   const phone = usePhoneStatus()?.on;
-  const on = from.standing === "on";
+  const here = useSaidHere();
   return (
-    <Step words={`Use ${to.name} as Central?`} line="Central keeps your connectors and your list of workspaces for all your devices." art={<Drawing of="central" />} onGo={onGo}>
-      <ul className="mx-auto flex max-w-84 flex-col gap-2.5">
-        <Fact icon="connectors">{on ? "Your connectors move there and stay signed in" : `${from.name} is off, so your connectors pause until it is on again`}</Fact>
-        <Fact icon="server">Keep {to.name} on: your other devices need it</Fact>
+    <Step line="It keeps your workspaces and connectors for all your devices" onGo={onGo}>
+      <Card role="radiogroup" aria-label="Main computer" className="max-h-80 flex-none overflow-y-auto [scrollbar-width:none]">
+        {machines.map(({ id, name, local, standing, how }) => (
+          <PickMachine
+            key={id}
+            tile={<MachineTile local={local} off={standing === "off"} size={32} />}
+            name={name}
+            tag={id === from.id ? "Now" : undefined}
+            line={local && here ? "This computer" : how}
+            on={id === (to ?? from).id}
+            disabled={standing !== "on"}
+            onPick={() => useCentralAsk.setState({ to: id })}
+          />
+        ))}
+      </Card>
+      <ul className="mt-4 flex flex-col gap-2">
+        <Fact icon="connectors">{from.standing === "on" ? "Your connectors move there and stay signed in" : `Your connectors stay paused until ${from.name} is on again`}</Fact>
+        <Fact icon="server">Leave it on: your other devices need it</Fact>
         {phone && <Fact icon="phone">Your phone gets a new code to scan</Fact>}
       </ul>
     </Step>
@@ -82,7 +106,7 @@ function Moving({ from, to, move: { state, over, phone }, onGo }: Between & { mo
   if (state === "stuck") return <Step words="Move not finished" line={`${from.name} stopped answering. Your connectors are paused until the move ends.`} art={<Drawing of="unplugged" />} onGo={onGo} />;
   if (state === "done")
     return (
-      <Step words={`${to.name} is Central`} line={!on ? `Your connectors come back when ${from.name} is on again.` : phone ? "Scan this with your phone, which has a new address." : "Your connectors are there, signed in."} art={phone ? <QrCode text={phone} label="Code to scan with your phone" size={184} /> : <Drawing of="central" />} onGo={onGo} />
+      <Step words={`${to.name} is your main computer`} line={!on ? `Your connectors come back when ${from.name} is on again.` : phone ? "Scan this with your phone, which has a new address." : "Your connectors are there, signed in."} art={phone ? <QrCode text={phone} label="Code to scan with your phone" size={184} /> : <Drawing of="central" />} onGo={onGo} />
     );
   const parts = on ? ["Pause your connectors", `Move them to ${to.name}`, "Tell your other devices"] : [`Give ${to.name} your workspaces`, "Tell your other devices"];
   return (
@@ -91,31 +115,5 @@ function Moving({ from, to, move: { state, over, phone }, onGo }: Between & { mo
         <Doing steps={parts.map((name, at) => ({ name, state: at < over ? "done" : at === over ? "doing" : "todo", part: null }))} />
       </div>
     </Step>
-  );
-}
-
-/** On the page of the one it goes to, while that is under way or was cut short. */
-export function MoveNote({ machine, onOpen }: { machine: MachineNow; onOpen: () => void }) {
-  const move = useCentralMove((state) => (state.move?.to === machine.id ? state.move : null));
-  const from = useMachinesSeen().find(({ id }) => id === move?.from);
-  if (!move || move.state === "done") return null;
-  const stuck = move.state === "stuck";
-  return (
-    <div role={stuck ? "alert" : "status"} className="mt-7 flex items-center gap-3 rounded-r3 bg-card p-3.5 shadow-lift">
-      {!stuck && <Spinner />}
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="font-medium text-t1">{stuck ? "Move not finished" : `Moving Central to ${machine.name}`}</span>
-        <span className="text-label text-pretty wrap-anywhere text-t3">{stuck ? `${from?.name ?? "The other one"} stopped answering. Your connectors are paused until the move ends.` : "Your connectors are paused until the move ends."}</span>
-      </span>
-      <Button
-        small
-        onClick={() => {
-          if (stuck) useCentralMove.getState().acts?.again();
-          onOpen();
-        }}
-      >
-        {stuck ? "Try again" : "Show"}
-      </Button>
-    </div>
   );
 }

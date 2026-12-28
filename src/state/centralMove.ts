@@ -24,6 +24,19 @@ export const useCentralMove = create<Central>()(() => ({ move: null, now: null, 
 
 if (PRETENDS) void import("./centralMove.pretend").then(({ begins }) => begins());
 
+/** The one place it is changed from, whatever opened it: `to` is who was picked for it. */
+export const useCentralAsk = create<{ open: boolean; to: string | null }>()(() => ({ open: false, to: null }));
+
+/** Asks which one it will be, with one picked already or none; or shows how the move that is under way goes. */
+export function askCentral(to: string | null) {
+  // What the last one came to was seen.
+  useCentralMove.getState().acts?.end();
+  useCentralAsk.setState({ open: true, to });
+}
+
+/** Whether it can be changed now: from here, and with no other move under way. */
+export const useCentralFree = (): boolean => useCentralMove(({ acts, move }) => acts !== null && (move === null || move.state === "done"));
+
 /** The one that is Central, as Machines shows it; null until it is known. */
 export function useCentral(): string | null {
   const now = useCentralMove((state) => state.now);

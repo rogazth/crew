@@ -17,6 +17,7 @@ import { AddMachine } from "./AddMachine";
 import { Banner } from "./Banner";
 import { MachineCard } from "./MachineCard";
 import { MachinePage } from "./MachinePage";
+import { MakeCentral } from "./MakeCentral";
 
 /** What is open inside it when a computer is being added. */
 const NEW = "new";
@@ -47,8 +48,9 @@ function Listed({ inside }: { inside: string | null }) {
   // Another is reached by the app, and not by a page of the browser.
   const able = remotesHost() !== undefined || looked;
   const lone = able && machines.length === 1;
+  // One of them is the main one: what is not there yet comes first.
   const add = (
-    <Button look="main" icon="plus" onClick={() => goInSettings(NEW)}>
+    <Button look={on ? "main" : "raised"} icon="plus" onClick={() => goInSettings(NEW)}>
       Add computer
     </Button>
   );
@@ -58,6 +60,7 @@ function Listed({ inside }: { inside: string | null }) {
         {able && !lone && add}
       </PageHead>
       <div className="flex flex-col gap-3 pt-7">
+        <OnPhone still={inside !== null} />
         <div role="list" aria-label="Devices" className="flex flex-col gap-3">
           {machines.map((machine) => (
             <MachineCard key={machine.id} machine={machine} here={here} from={from === machine.id} />
@@ -65,14 +68,14 @@ function Listed({ inside }: { inside: string | null }) {
           {on && phones.map((phone) => <PhoneCard key={phone.id} phone={phone} />)}
         </div>
         {lone && (
-          <Banner of="computer" title="Your agents on another computer" still={inside !== null}>
+          <Banner of="computer" title="Your agents on another computer" line="They work there, and you see them here" still={inside !== null}>
             {add}
           </Banner>
         )}
-        <OnPhone still={inside !== null} />
       </div>
       <AddMachine open={inside === NEW} />
       <PhoneDialog open={inside === PHONE} />
+      <MakeCentral />
     </Page>
   );
 }
