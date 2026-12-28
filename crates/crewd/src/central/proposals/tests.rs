@@ -182,7 +182,7 @@ async fn what_another_agent_asks_waits_for_the_person_on_any_window() {
     }
     let here = json!({ "sessionId": agent, "confirmId": first, "apply": true });
     let why = window(&t.b, "confirm_answer", here).await.unwrap_err();
-    assert!(why.contains("Approve this in Crew while"), "{why}");
+    assert!(why.contains("Approve this while"), "{why}");
 
     let decide = |id: &str, approve: bool| json!({ "id": id, "approve": approve });
     assert_eq!(window(&t.central, "central_proposal_decide", decide(&first, true)).await.unwrap(), "applied");

@@ -254,7 +254,7 @@ impl Registry {
                 Sent::Answer(Ok(_)) => {}
                 // Its workspace goes without it, and its file is looked at again later.
                 Sent::Answer(Err(error)) => tracing::info!(%error, "central.icons.refused"),
-                _ => return Err("Central went off".into()),
+                _ => return Err("Your main computer is off".into()),
             }
         }
         Ok(())
@@ -286,7 +286,7 @@ impl Registry {
             self.off(move |this| {
                 let image = picture.image()?;
                 if image.sha256() != sha {
-                    return Err("Central sent another image".into());
+                    return Err("Your main computer sent another image".into());
                 }
                 icons::receive(&this.store, &image)?;
                 for workspace in icons::showing(&this.store, &sha)? {
@@ -305,7 +305,7 @@ impl Registry {
                     self.off(move |this| icons::receive(&this.store, &seen.image)).await?;
                 }
                 Sent::Answer(Err(error)) => tracing::info!(%error, "central.icons.unsaid"),
-                _ => return Err("Central went off".into()),
+                _ => return Err("Your main computer is off".into()),
             }
         }
         Ok(())
@@ -337,9 +337,10 @@ impl VaultHost {
     /// Takes `asking` to Central, and makes here what it made there.
     async fn carry(self: &Arc<Self>, asking: Asking) -> Result<(Told, Option<Applied>), String> {
         let registry = self.central().registry.clone();
-        let link = self.link().ok_or("The machine that keeps your workspaces can't be reached. Nothing was changed")?;
+        let link = self.link().ok_or("Your main computer can't be reached. Nothing was changed")?;
         let name = link.vault_name().to_string();
-        let off = || format!("{name} is off, and it keeps what your machines share. Nothing was changed. Try again when it's on");
+        let off =
+            || format!("{name} is off, and it keeps what your computers share. Nothing was changed. Try again when it's on");
         if !link.wait_up(PATIENCE).await {
             return Err(off());
         }
@@ -370,7 +371,7 @@ impl VaultHost {
         let told: Told = match answer {
             Sent::Answer(Ok(told)) => serde_json::from_value(told).map_err(|e| e.to_string())?,
             Sent::Answer(Err(why)) if why == FORBIDDEN => {
-                return Err(format!("{name} doesn't let this machine change this workspace"))
+                return Err(format!("{name} doesn't let this computer change this workspace"))
             }
             Sent::Answer(Err(why)) => return Err(why),
             Sent::Unsent => return Err(off()),

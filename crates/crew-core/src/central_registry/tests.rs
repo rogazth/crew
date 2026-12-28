@@ -216,7 +216,7 @@ fn a_change_on_central_reaches_the_others_and_only_central_takes_one() {
     let number = |store: &Store| rules::list(store, Owner::Workspace(&shop.id)).unwrap()[0].id;
     assert_eq!(number(&laptop), number(&central));
 
-    let refused = "Mac mini keeps what your machines share";
+    let refused = "Mac mini keeps what your computers share";
     let home = home(&laptop);
     for error in [
         workspace::rename(&laptop, shop.id.clone(), "Mine".into()).unwrap_err(),
@@ -337,7 +337,7 @@ fn the_list_goes_on_where_central_moves_to() {
         pull_if_following(store, &mini);
         assert_eq!(names(store), ["Home", "Late", "Store"]);
     }
-    assert!(workspace::rename(&mac, late.id, "No".into()).unwrap_err().contains("keeps what your machines share"));
+    assert!(workspace::rename(&mac, late.id, "No".into()).unwrap_err().contains("keeps what your computers share"));
 }
 
 fn pull_if_following(store: &Store, central: &Store) {

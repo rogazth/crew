@@ -617,7 +617,7 @@ impl Connectors {
             super::machines::import(&self.store, config)?;
         }
         for account in super::list(&self.store)?.into_iter().flat_map(|c| c.accounts) {
-            super::settle(&self.store, &account.id, AccountState::Expired, Some("Central changed; sign in again"))?;
+            super::settle(&self.store, &account.id, AccountState::Expired, Some("Your main computer changed. Sign in again"))?;
         }
         self.changed();
         Ok(())
@@ -1547,7 +1547,7 @@ mod tests {
         assert_eq!(grants.all().unwrap().len(), 0);
         let account = new.account(&id).unwrap();
         assert_eq!(account.state, AccountState::Expired);
-        assert!(account.error.unwrap().contains("sign in again"));
+        assert!(account.error.unwrap().contains("Sign in again"));
         let before = tool_calls(&fake);
         let answer = new.block_on(new.call(&id, "search", json!({})));
         assert!(line_of(&answer).contains("needs a sign-in again"), "{answer}");

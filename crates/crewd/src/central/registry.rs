@@ -389,8 +389,8 @@ impl Registry {
 pub(super) async fn ask(link: &Link, method: &str, params: Value) -> Result<Value, String> {
     match link.request(method, params, CALL_TIMEOUT).await {
         Sent::Answer(answer) => answer,
-        Sent::Unsent | Sent::Dropped => Err("Central went off".into()),
-        Sent::TimedOut => Err("Central didn't answer".into()),
+        Sent::Unsent | Sent::Dropped => Err("Your main computer is off".into()),
+        Sent::TimedOut => Err("Your main computer didn't answer".into()),
     }
 }
 

@@ -194,9 +194,9 @@ impl Moving {
 
 fn read<T: serde::de::DeserializeOwned>(store: &Store, key: &str) -> Result<Option<T>, String> {
     match app_state::get(store, key.into())? {
-        Some(text) => {
-            serde_json::from_str(&text).map(Some).map_err(|e| format!("Couldn't read how Central's move was going: {e}"))
-        }
+        Some(text) => serde_json::from_str(&text)
+            .map(Some)
+            .map_err(|e| format!("Couldn't read how your main computer's move was going: {e}")),
         None => Ok(None),
     }
 }
@@ -274,7 +274,7 @@ impl Connectors {
     pub fn may_let_go(&self) -> Result<(), String> {
         match self.leaving()? {
             Some(leaving) if !leaving.gone => {
-                Err(format!("This machine's accounts are on their way to {}. Finish the move first.", leaving.to))
+                Err(format!("This computer's accounts are on their way to {}. Finish the move first.", leaving.to))
             }
             _ => Ok(()),
         }
@@ -313,7 +313,7 @@ impl Connectors {
     /// `skip` stay behind: the new vault has its own.
     pub async fn move_seal(&self, key: &str, to: &str, skip: &[String]) -> Result<VaultMoveSealed, String> {
         if self.link().is_some() {
-            return Err("This machine isn't Central".into());
+            return Err("This isn't your main computer".into());
         }
         {
             let mut gate = self.moving.gate();
@@ -394,7 +394,7 @@ impl Connectors {
         };
         match leaving {
             None => Ok(()),
-            Some(leaving) if leaving.key != key => Err("That isn't the move this machine waits on.".into()),
+            Some(leaving) if leaving.key != key => Err("That isn't the move this computer waits on.".into()),
             Some(leaving) if leaving.gone => Err(format!("{} has the accounts already.", leaving.to)),
             Some(_) => {
                 self.forget_leaving()?;
@@ -412,10 +412,10 @@ impl Connectors {
         let Some(mut leaving) = self.leaving()? else {
             // Asked again after it all ended.
             let over = self.link().is_some() || self.grant_count()? == 0;
-            return if over { Ok(false) } else { Err("This machine's accounts aren't moving.".into()) };
+            return if over { Ok(false) } else { Err("This computer's accounts aren't moving.".into()) };
         };
         let Some((_, taken)) = read_receipt(receipt).filter(|(proof, _)| *proof == leaving.receipt) else {
-            return Err("That receipt isn't for the accounts this machine sent.".into());
+            return Err("That receipt isn't for the accounts this computer sent.".into());
         };
         if !leaving.gone {
             leaving.gone = true;
@@ -476,7 +476,7 @@ impl Connectors {
         let opener = {
             let mut waiting = self.opener();
             if waiting.as_ref().is_none_or(|(opener, _)| opener.public() != key) {
-                return Err("This machine isn't waiting for those accounts.".into());
+                return Err("This computer isn't waiting for those accounts.".into());
             }
             waiting.take()
         };
@@ -486,7 +486,7 @@ impl Connectors {
 
         let mut arriving = self.arriving()?;
         if arriving.landing.is_some() {
-            return Err("This machine is still taking in the accounts of another move.".into());
+            return Err("This computer is still taking in the accounts of another move.".into());
         }
         let Sorted { coming, taken, missing } = self.sort_out(&bundle, late)?;
         let receipt = receipt_for(&plain, &taken)?;
@@ -500,7 +500,7 @@ impl Connectors {
             .and_then(|()| self.vault.stored())
             .and_then(|kept| {
                 let whole = coming.iter().all(|(key, grant)| kept.get(&format!("{ASIDE}{key}")) == Some(grant));
-                whole.then_some(()).ok_or_else(|| "This machine couldn't save the accounts.".to_string())
+                whole.then_some(()).ok_or_else(|| "This computer couldn't save the accounts.".to_string())
             });
         if let Err(e) = stored {
             let _ = self.sweep_aside();

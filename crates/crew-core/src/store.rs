@@ -252,7 +252,7 @@ impl Store {
     /// under the connection's lock.
     pub(crate) fn ask_central(&self, asking: Asking) -> Result<(Told, Option<Applied>), String> {
         let central = self.central.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        central.ok_or("The machine that keeps your workspaces can't be reached. Nothing was changed")?(asking)
+        central.ok_or("Your main computer can't be reached. Nothing was changed")?(asking)
     }
 
     fn changed(&self, what: Changed<'_>) {

@@ -359,7 +359,7 @@ fn asking(
         (ConfirmKind::WorkspaceIcon, choice) => {
             Change::Icon { choice: choice.into(), label: text, image: icon.map(Sent::of), asset: String::new(), before }
         }
-        (kind, _) => return Err(format!("{} is not Central's to change", kind_str(kind))),
+        (kind, _) => return Err(format!("{} is not your main computer's to change", kind_str(kind))),
     };
     let (session_id, who, workspace) = (session.id, session.name, session.workspace_id);
     Ok(Asking { id, session_id, who, workspace, change, auto: false, replaces: Vec::new() })
@@ -561,7 +561,7 @@ fn decide(
     }
     if apply && shared(row.request.kind) {
         if let Some(central) = store.with(central_registry::follows)? {
-            return Err(format!("{central} keeps what your machines share. Approve this in Crew while {central} is on."));
+            return Err(format!("{central} keeps what your computers share. Approve this while {central} is on."));
         }
     }
     let (state, made) = if !apply { (ConfirmState::Declined, None) } else { revalidate_and_apply(store, &row)? };
