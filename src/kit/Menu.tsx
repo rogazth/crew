@@ -51,6 +51,8 @@ const Words = ({ tells, children }: { tells?: string | undefined; children: Reac
 
 type MenuItemProps = {
   icon?: IconName;
+  /** In the place of an icon, for what is a thing and has its own. */
+  picture?: ReactNode;
   /** It can't be undone: in red, as what it opens. */
   bad?: boolean;
   children: ReactNode;
@@ -60,10 +62,10 @@ type MenuItemProps = {
 };
 
 /** Something a menu does. */
-export function MenuItem({ icon, bad = false, children, ...rest }: MenuItemProps) {
+export function MenuItem({ icon, picture, bad = false, children, ...rest }: MenuItemProps) {
   return (
     <Menu.Item data-bad={bad || undefined} className={`${ITEM} data-bad:text-bad`} {...rest}>
-      <Lead>{icon && <Icon name={icon} size={15} />}</Lead>
+      <Lead>{picture ?? (icon && <Icon name={icon} size={15} />)}</Lead>
       <Words>{children}</Words>
     </Menu.Item>
   );

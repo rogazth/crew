@@ -12,7 +12,7 @@ import { showMessage } from "../../state/transcripts";
 import { placesIn } from "../../state/machineCan";
 import { activeTab, stripOf, useTabs, type TabSide } from "../../state/tabs";
 import { useWorkspaces } from "../../state/workspaces";
-import { actionsNow, windowNow } from "./actions";
+import { chatNow, newNow, windowNow } from "./actions";
 import { goToChat, goToPlace, goToThing, goToWorkspace } from "./go";
 import type { Group, Item, Window } from "./item";
 import { rank, type Found } from "./rank";
@@ -44,17 +44,23 @@ export function lookAgain(held: Look, query: string, window: Window): Look {
   return { groups, known: new Set([...held.known, ...now.known]) };
 }
 
+/** The group that can be tiles: the first, when there is something in it. */
+export const NEW = "New";
+
+/** Each group is of one kind: things, that have their picture, or what is done to what is there, that has an icon. */
 function offered(window: Window): Group[] {
   const { activeId } = useWorkspaces.getState();
   return [
-    { label: "Actions", items: actionsNow(window) },
-    { label: "Go to", items: [...places(window), ...workspaces()] },
+    { label: NEW, items: newNow(window) },
+    { label: "This chat", items: chatNow() },
+    { label: "Go to", items: places(window) },
     { label: "Recent", items: activeId ? tellApart(recent(activeId)) : [] },
+    { label: "Workspaces", items: workspaces() },
     { label: "Window", items: windowNow() },
   ];
 }
 
-const everything = (window: Window): Item[] => [...places(window), ...chats(), ...workspaces(), ...things(window), ...actionsNow(window), ...windowNow()];
+const everything = (window: Window): Item[] => [...places(window), ...chats(), ...workspaces(), ...things(), ...newNow(window), ...chatNow(), ...windowNow()];
 
 /** Those with that name in every workspace, the best first. */
 const best = (query: string, all: readonly Item[]): Found[] => tellApart(rank(query, all, FOUND));
@@ -113,7 +119,7 @@ function recent(workspaceId: string): Item[] {
 function places({ places }: Window): Item[] {
   const { activeId } = useWorkspaces.getState();
   if (!activeId) return [];
-  return placesIn(activeId).map((place) => ({ key: `place:${place}`, lead: { icon: places[place].icon }, name: places[place].name, does: { go: (side) => goToPlace(activeId, place, side) }, here: true }));
+  return placesIn(activeId).map((place) => ({ key: `place:${place}`, lead: { thing: place }, name: places[place].name, does: { go: (side) => goToPlace(activeId, place, side) }, here: true }));
 }
 
 function workspaces(): Item[] {
@@ -121,10 +127,10 @@ function workspaces(): Item[] {
   return others.map((workspace) => ({ key: `workspace:${workspace.id}`, lead: { workspace: workspace.id }, name: workspace.name, does: { go: () => goToWorkspace(workspace.id) } }));
 }
 
-function things({ places }: Window): Item[] {
+function things(): Item[] {
   return thingsNow().map(({ id, name, workspaceId, place }) => ({
     key: `${place}:${id}`,
-    lead: { icon: places[place].icon },
+    lead: { thing: place },
     name,
     fact: elsewhere(workspaceId),
     does: { go: (side) => goToThing(workspaceId, place, id, side) },

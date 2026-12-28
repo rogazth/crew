@@ -1,17 +1,20 @@
 import { useEffect, useEffectEvent, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { Clear } from "../../kit/Clear";
 import { failureText } from "../../lib/failure";
+import { PRETENDS } from "../../lib/pretend";
 import { onShelf, shelfNow } from "../../state/paletteFiles";
 import { onMoreToFind } from "../../state/paletteReach";
 import type { TabSide } from "../../state/tabs";
 import { everythingFor, filesFound } from "./files";
-import { rowId } from "./geometry";
+import { colsFor, rowId } from "./geometry";
 import type { Group, Item, Window } from "./item";
-import { look, lookAgain } from "./offered";
+import { look, lookAgain, NEW } from "./offered";
 import { PaletteField } from "./PaletteField";
 import { PaletteList } from "./PaletteList";
 import { Problem } from "./Problem";
+import * as shape from "./shape.pretend";
 import { useSaid } from "./useSaid";
+import { walk } from "./walk";
 
 type FinderProps = {
   window: Window;
@@ -19,6 +22,8 @@ type FinderProps = {
   /** `gone`: it left for somewhere else. */
   onDone: (gone: boolean) => void;
 };
+
+const useHasTiles: () => boolean = PRETENDS ? shape.useHasTiles : () => true;
 
 const LABEL = "Search chats, files, places and actions";
 
@@ -35,6 +40,9 @@ export function Finder({ window, onRename, onDone }: FinderProps) {
   const [shelf, setShelf] = useState(() => ({ held: shelfNow(), late: false }));
   const { said, sent, settled } = useSaid(query);
   const [lit, setLit] = useState<string | null>(null);
+  /** The tile that was lit last. */
+  const [lastTile, setLastTile] = useState(0);
+  const hasTiles = useHasTiles();
   const [problem, setProblem] = useState<string | null>(null);
   /** At work on what was picked, or done with it and leaving: another press is not another pick. */
   const busy = useRef(false);
@@ -55,6 +63,10 @@ export function Finder({ window, onRename, onDone }: FinderProps) {
   const rows = groups.flatMap(({ items }) => items);
   const litAt = rows.findIndex(({ key }) => key === lit);
   const at = litAt < 0 ? 0 : litAt;
+  // What is typed is answered with rows.
+  const tiles = hasTiles && !query && groups[0]?.label === NEW ? groups[0].items.length : 0;
+  const cols = tiles > 0 ? colsFor(tiles) : 0;
+  if (at < tiles && lastTile !== at) setLastTile(at);
 
   const write = (next: string) => {
     const now = next.trim();
@@ -117,7 +129,7 @@ export function Finder({ window, onRename, onDone }: FinderProps) {
   }, [settled]);
 
   const move = (to: number) => {
-    const row = rows[(to + rows.length) % rows.length];
+    const row = rows.at(to);
     if (!row) return;
     early.current = null;
     setLit(row.key);
@@ -135,11 +147,12 @@ export function Finder({ window, onRename, onDone }: FinderProps) {
   const press = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) return;
     const { key } = event;
+    const held = event.metaKey || event.ctrlKey || event.altKey || event.shiftKey;
+    const to = held && !/Up|Down/.test(key) ? null : walk(key, at, { all: rows.length, tiles, cols, last: lastTile });
     if (window.searching(event.nativeEvent)) {
       if (all && !event.repeat) void run(all);
     } else if (key === "Escape" && text) write("");
-    else if (key === "ArrowDown") move(at + 1);
-    else if (key === "ArrowUp") move(at - 1);
+    else if (to !== null) move(to);
     else if (key === "Tab") moveGroup(event.shiftKey ? -1 : 1);
     else if (key === "Home" && !text) move(0);
     else if (key === "End" && !text) move(-1);
@@ -171,6 +184,7 @@ export function Finder({ window, onRename, onDone }: FinderProps) {
       <PaletteList
         id={listId}
         groups={groups}
+        cols={cols}
         window={window}
         at={at}
         view={query}

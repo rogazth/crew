@@ -1,3 +1,4 @@
+import bot from "../assets/things/bot.svg";
 import browser from "../assets/things/browser.svg";
 import chat from "../assets/things/chat.svg";
 import laptop from "../assets/things/laptop.svg";
@@ -7,10 +8,11 @@ import server from "../assets/things/server.svg";
 import service from "../assets/things/service.svg";
 import terminal from "../assets/things/terminal.svg";
 import usage from "../assets/things/usage.svg";
+import workspace from "../assets/things/workspace.svg";
 import { FolderArt } from "./FolderArt";
 
 /** The places by the names they have as places (state/tabs.ts). */
-const PICTURES = { browser, chats: chat, laptop, library, routines: routine, server, services: service, terminal, usage };
+const PICTURES = { bot, browser, chats: chat, laptop, library, routines: routine, server, services: service, terminal, usage, workspace };
 
 export type ThingName = keyof typeof PICTURES | "files";
 

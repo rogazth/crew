@@ -2,6 +2,7 @@ import { Menu } from "@base-ui/react/menu";
 import { openNewWorkspace } from "../features/workspace/new/open";
 import { Icon } from "../kit/Icon";
 import { MenuItem, MenuLine, MenuPopup } from "../kit/Menu";
+import { Thing } from "../kit/Thing";
 import { useMedia } from "../kit/useMedia";
 import { matches, PHONE } from "../lib/media";
 import { endPeek } from "../state/frame";
@@ -31,16 +32,16 @@ export function AddMenu() {
         <Icon name="plus" />
       </Menu.Trigger>
       <MenuPopup align="end">
-        <MenuItem icon="new-tab" onClick={() => open(newSession)}>
+        <MenuItem picture={<Thing name="chats" size={16} />} onClick={() => open(newSession)}>
           {phone ? "New session" : "New tab"}
         </MenuItem>
-        <MenuItem icon="bot" onClick={() => open(newBot)}>
+        <MenuItem picture={<Thing name="bot" size={16} />} onClick={() => open(newBot)}>
           New bot
         </MenuItem>
         {makes && (
           <>
             <MenuLine />
-            <MenuItem icon="workspace" onClick={openNewWorkspace}>
+            <MenuItem picture={<Thing name="workspace" size={16} />} onClick={openNewWorkspace}>
               New workspace
             </MenuItem>
           </>

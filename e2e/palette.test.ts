@@ -49,10 +49,10 @@ test("the keys go through every group and round, and come back to where they wer
 
   await search().click();
   await field().waitFor();
-  assert.deepEqual(await palette().getByRole("group").evaluateAll((all) => all.map((group) => group.ariaLabel)), ["Actions", "Go to", "Recent", "Window"]);
+  assert.deepEqual(await palette().getByRole("group").evaluateAll((all) => all.map((group) => group.ariaLabel)), ["New", "Go to", "Recent", "Workspaces", "Window"]);
   const first = await lit();
   assert.equal(first, "New tab");
-  assert.deepEqual(await titles("Actions"), ["New tab", "New bot", "New browser tab", "New terminal", "New routine", "New service", "New workspace"]);
+  assert.deepEqual(await titles("New"), ["New tab", "New bot", "New browser tab", "New terminal", "New routine", "New service", "New workspace"]);
   assert.deepEqual((await titles("Recent")).toSorted(), ["Alpha", "Beta"]);
   assert.equal((await titles("Window"))[0], "Hide the sidebar");
   await press("Tab");
@@ -62,6 +62,17 @@ test("the keys go through every group and round, and come back to where they wer
   assert.notEqual(await lit(), first);
   await press("ArrowDown");
   assert.equal(await lit(), first);
+  // What can be made is beside each other: across with the arrows, down to the list, and back to the one it was on.
+  await press("ArrowRight");
+  await press("ArrowRight");
+  await press("ArrowRight");
+  assert.equal(await lit(), "New terminal");
+  await press("ArrowDown");
+  assert.equal(await lit(), "Library");
+  await press("ArrowRight");
+  assert.equal(await lit(), "Library");
+  await press("ArrowUp");
+  assert.equal(await lit(), "New terminal");
 
   // Escape empties it, and then closes it.
   await type("alp");
