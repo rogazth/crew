@@ -1,5 +1,5 @@
 // A finger on a phone: what it taps is not left pointed at, and the talk of a chat ends where the composer starts, with the way back to
-// its end over it, taking no room.
+// its end over it, taking no room. The lines of what was done are pressed one at a time.
 import assert from "node:assert/strict";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -16,10 +16,18 @@ let phone: Page;
 before(async () => {
   crew = await launchCrew();
   const id = (await crew.request<Session>("session_create", { workspaceId: crew.workspaces[0]!.id, kind: "terminal", name: "Long talk", provider: "claude", model: "", description: "", autonomy: "auto", worktree: null })).id;
+  const ran = (await crew.request<Session>("session_create", { workspaceId: crew.workspaces[0]!.id, kind: "terminal", name: "Ran things", provider: "claude", model: "", description: "", autonomy: "auto", worktree: null })).id;
   crew = await crew.restart(async () => {
     const database = new DatabaseSync(path.join(crew.userData, "crew.sqlite3"));
     const insert = database.prepare("INSERT INTO messages (session_id, pos, id, role, text, at, extra_json) VALUES (?, ?, ?, ?, ?, ?, '{}')");
     for (let at = 1; at <= 60; at++) insert.run(id, at, `${id}-${at}`, at % 2 ? "user" : "assistant", at % 2 ? `Question ${at}` : `Answer ${at}, with as many words as it takes to be more than one line on a phone.`, Date.now() - (60 - at) * 1000);
+    const step = database.prepare("INSERT INTO messages (session_id, pos, id, role, text, at, extra_json) VALUES (?, ?, ?, ?, ?, ?, ?)");
+    [
+      ["user", "Run them", {}],
+      ["reasoning", "One and then the other", {}],
+      ...["one", "two"].map((name) => ["tool", name, { tool: { callId: name, name: "Bash", title: name, status: "completed", detail: { kind: "command", command: name, output: name } } }] as const),
+      ["assistant", "Both ran.", {}],
+    ].forEach(([role, text, extra], at) => step.run(ran, at + 1, `${ran}-${at}`, role as string, text as string, Date.now(), JSON.stringify(extra)));
     database.close();
   });
   opened = await openPhone(crew);
@@ -218,5 +226,25 @@ test("a row of the search, a field and a small button take a thumb: 44 of the sc
   const option = phone.getByRole("option").filter({ visible: true }).first();
   await option.waitFor();
   assert.ok((await option.boundingBox())!.height >= 44, "a row of the search");
+  assert.deepEqual(opened.errors, []);
+});
+
+test("the line of what was done takes a finger past its edges, and each of those it opens has 44 of its own", async () => {
+  await phone.goto(phone.url().split("#")[0]!);
+  await phone.getByRole("complementary", { name: "Sidebar" }).getByRole("button", { name: "Ran things", exact: true }).tap();
+  const line = phone.locator("button.talk-work");
+  await line.waitFor();
+  /** How far up and down from its middle it is still the one under a finger. */
+  const reach = (of: typeof line) =>
+    of.evaluate((one) => {
+      const { x, y, height } = one.getBoundingClientRect();
+      return [-21, 21].every((off) => one.contains(document.elementFromPoint(x + 20, y + height / 2 + off)));
+    });
+  assert.equal((await line.boundingBox())!.height, 28, "it is drawn as it was");
+  await waitFor(() => reach(line), { message: "it takes 44" });
+  await line.tap();
+  const steps = phone.locator(".talk-steps > li > button");
+  await waitFor(async () => (await steps.count()) > 1, { message: "what it did" });
+  for (const step of await steps.all()) await waitFor(() => reach(step), { message: "each takes 44" });
   assert.deepEqual(opened.errors, []);
 });

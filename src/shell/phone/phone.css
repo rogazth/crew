@@ -346,6 +346,36 @@
   .chat-under {
     padding: 8px 8px calc(8px + var(--safe-foot));
   }
+  /* The line of what was done stays as it is, and takes a finger past its edges, over the room of the row that is next. Open, its lines are one
+     under the other: each is as high itself. */
+  .talk-work:is(button),
+  .chat-line:is(button) {
+    position: relative;
+    z-index: 1;
+
+    &::after {
+      position: absolute;
+      inset: -8px 0;
+      content: "";
+    }
+  }
+  .chat-line:is(button)::after {
+    inset-block: -11px;
+  }
+  .talk-steps {
+    gap: 0;
+
+    > li > .chat-line {
+      min-height: 44px;
+
+      &::after {
+        content: none;
+      }
+    }
+    > li > button.chat-line {
+      width: 100%;
+    }
+  }
   /* The number of a note is small, and what a finger has of it is not. A link beside it goes first. */
   .md-mark > button::after {
     inset: 50% auto auto 50%;
