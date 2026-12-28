@@ -98,7 +98,7 @@ export function Beyond({ list }: { list: RefObject<HTMLDivElement | null> }) {
           type="button"
           aria-label={`${SAID[news]} ${way}`}
           onClick={() => go(way)}
-          className={`pointer-events-auto relative flex h-6 items-center gap-1.5 rounded-full bg-card pr-2.5 pl-2 text-small text-t1 shadow-lift transition-[opacity,translate] duration-180 no-mouse:after:absolute no-mouse:after:-inset-x-1 no-mouse:h-8 no-mouse:after:-inset-y-1.5 starting:opacity-0 ${way === "above" ? "starting:-translate-y-1" : "starting:translate-y-1"}`}
+          className={`pointer-events-auto relative flex h-6 items-center gap-1.5 rounded-full bg-pop pr-2.5 pl-2 text-small text-t1 shadow-lift transition-[opacity,translate] duration-180 no-mouse:after:absolute no-mouse:after:-inset-x-1 no-mouse:h-8 no-mouse:after:-inset-y-1.5 starting:opacity-0 ${way === "above" ? "starting:-translate-y-1" : "starting:translate-y-1"}`}
         >
           <Icon name={way === "above" ? "chevron-up" : "chevron-down"} size={13} className="text-quiet" />
           {news !== "unread" && (
