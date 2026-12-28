@@ -15,7 +15,7 @@ export async function turnAccount(envId: string, workspaceId: string, accountId:
     client.request<Workspace[]>("workspace_list"),
     client.request<Workspace[]>("workspace_list", {}, keeper),
   ]);
-  const account = accountsOf([...connectors, ...(PRETENDS ? acted.actedOn(keeper) : [])]).find((one) => one.id === accountId);
+  const account = accountsOf([...connectors, ...(PRETENDS ? acted.actedOn(keeper) : [])], () => true).find((one) => one.id === accountId);
   if (!account) return readConnectors(envId);
   const all = [...new Set([...listed, ...kept].map((workspace) => workspace.id))];
   const said = { accountId, workspaces: workspacesWith(account.workspaces, workspaceId, on, all) };

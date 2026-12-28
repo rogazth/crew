@@ -1,7 +1,8 @@
 import { Menu } from "@base-ui/react/menu";
-import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Icon } from "../../../kit/Icon";
-import { MenuFound, MenuSub } from "../../../kit/Menu";
+import { MenuFound, MenuHead, MenuSub } from "../../../kit/Menu";
+import { PRESS } from "../../../kit/press";
 import { Spinner } from "../../../kit/Signal";
 import { accountsIn, groupsOf, keyOfConnector, keyOfSource, nameOfServer, type Source } from "../../../lib/connectorEntries";
 import type { Account } from "../../../lib/connectors";
@@ -11,8 +12,11 @@ import { useFlows } from "../../../state/connecting";
 import { useConnectorList } from "../../../state/connectorList";
 import { AppName } from "./AppName";
 import { AppPicture } from "./AppPicture";
-import { APP_LINE, APP_WAY, logoOf } from "./apps";
+import { APP_LINE, logoOf } from "./apps";
 import { AppLine } from "./ConnectApps";
+import { Taken } from "./Taken";
+import type { Failure } from "./useTurns";
+import { matches, MOUSE } from "../../../lib/media";
 
 /** An app that can be connected. `strangers`: not from who makes the app; it is read about first. */
 export type NewApp = { key: string; name: string; source: Source; logo: string | null; strangers: string | null };
@@ -24,25 +28,38 @@ type AddNewProps = {
   free: readonly Account[];
   /** What each account is of, by its id. */
   keys: Readonly<Record<string, string>>;
-  button: boolean;
+  failed: Readonly<Record<string, Failure>>;
   onAdd: (account: Account) => void;
   onSettings: (key: string) => void;
   onOpenChange: (open: boolean) => void;
 };
 
 /** What this workspace could have: the accounts that are connected already, and then every app there is to connect. */
-export function AddNew({ button, onOpenChange, ...rest }: AddNewProps) {
+export function AddNew({ onOpenChange, ...rest }: AddNewProps) {
   const [typed, setTyped] = useState("");
   return (
-    <MenuSub level picture={<Icon name="plus" size={15} />} name="Add new" button={button} find={{ hint: "Search apps", value: typed, onChange: setTyped }} className="w-72" onOpenChange={onOpenChange}>
+    <MenuSub
+      level
+      picture={<Icon name="plus" size={14} className="text-t3" />}
+      name="Add new"
+      // The kit's raised button (kit/Button.tsx), which here opens something.
+      trigger={`apps-add no-drag flex h-8 flex-none items-center gap-[7px] rounded-r2 px-3 font-medium whitespace-nowrap shadow-lift outline-offset-[1.5px] outline-t3 focus-visible:outline-1 ${PRESS}`}
+      find={{ hint: "Search apps", value: typed, onChange: setTyped }}
+      className="w-72"
+      onOpenChange={(open, details) => {
+        // What is pressed in a line of the workspace's leaves this as it is.
+        if (!open && details.reason === "outside-press" && (details.event.target as Element | null)?.closest?.("[data-app]")) details.cancel();
+        else onOpenChange(open);
+      }}
+    >
       <Found typed={typed} onType={setTyped} {...rest} />
     </MenuSub>
   );
 }
 
-type FoundProps = Omit<AddNewProps, "onOpenChange" | "button"> & { typed: string; onType: (typed: string) => void };
+type FoundProps = Omit<AddNewProps, "onOpenChange"> & { typed: string; onType: (typed: string) => void };
 
-function Found({ typed, onType, workspaceId, apps, free, keys, onAdd, onSettings }: FoundProps) {
+function Found({ typed, onType, workspaceId, apps, free, keys, failed, onAdd, onSettings }: FoundProps) {
   const connectors = useConnectorList((list) => list.connectors);
   const builtins = useConnectorList((list) => list.builtins);
   const listed = useConnectorList((list) => list.state);
@@ -70,7 +87,8 @@ function Found({ typed, onType, workspaceId, apps, free, keys, onAdd, onSettings
   const held = Object.fromEntries(connectors.map((one) => [keyOfConnector(one), "free" as const]));
   const rest: NewApp[] = groupsOf({ connectors, builtins, servers: found }, { show: "available", query: wanted, found: wanted !== "", held })
     .flatMap(({ entries }) => entries)
-    .filter(({ key, source }) => key === keyOfSource(source) && !known.some((app) => app.key === key))
+    // Found by one of its accounts, it is that account that was looked for.
+    .filter(({ key, name, source }) => key === keyOfSource(source) && !known.some((app) => app.key === key) && (!(key in held) || has(name)))
     .map(({ key, name, source, logo, trusted, maker }) => ({ key, name, source, logo, strangers: trusted ? null : maker }));
   const isDone = (key: string) => countOf(key) > (begun[key] ?? Infinity);
   // One that has an account is there for another only when it is looked for.
@@ -86,19 +104,20 @@ function Found({ typed, onType, workspaceId, apps, free, keys, onAdd, onSettings
   return (
     // As high with few as with many: what is typed does not move the field.
     <MenuFound className="h-[min(332px,calc(var(--available-height)-52px))]">
+      <Head words="Already connected" shown={own.length > 0} leaving={!own.some((account) => free.includes(account))} />
       {own.map((account) => {
         const line = (
           <>
             <AppPicture name={account.connector} image={logoOf(account)} />
-            <AppName account={account} whose />
-            <span className={APP_WAY}>Add</span>
+            <AppName account={account} twice={own.some((other) => other.id !== account.id && other.connector === account.connector)} />
+            {failed[account.id]?.on && <CouldNot {...failed[account.id]!} />}
           </>
         );
         if (!free.includes(account))
           return (
-            <Taken key={account.id} onGone={() => setTaken((now) => now.filter(({ id }) => id !== account.id))}>
+            <TakenHere key={account.id} onGone={() => setTaken((now) => now.filter(({ id }) => id !== account.id))}>
               {line}
-            </Taken>
+            </TakenHere>
           );
         return (
           <Menu.Item key={account.id} closeOnClick={false} label={account.connector} aria-label={`Add ${account.connector}, ${account.who}`} title={account.who} className={APP_LINE} onClick={() => add(account)}>
@@ -106,17 +125,17 @@ function Found({ typed, onType, workspaceId, apps, free, keys, onAdd, onSettings
           </Menu.Item>
         );
       })}
+      <Head words="All apps" shown={more.length > 0} leaving={more.every(({ key }) => isDone(key) && !(key in gone))} />
       {more.map((app) =>
         isDone(app.key) && !(app.key in gone) ? (
-          <Taken key={app.key} onGone={() => setGone((now) => ({ ...now, [app.key]: wanted }))}>
+          <TakenHere key={app.key} onGone={() => setGone((now) => ({ ...now, [app.key]: wanted }))}>
             <AppPicture name={app.name} image={logoOf({ connector: app.name, logo: app.logo })} />
             <span className="truncate">{app.name}</span>
-          </Taken>
+          </TakenHere>
         ) : (
           <AppLine
             key={app.key}
             app={app}
-            again={countOf(app.key) > 0}
             workspaceId={workspaceId}
             onSettings={onSettings}
             onStart={() => {
@@ -137,15 +156,35 @@ function Found({ typed, onType, workspaceId, apps, free, keys, onAdd, onSettings
 
 const byName = (a: Account, b: Account) => a.connector.localeCompare(b.connector) || a.who.localeCompare(b.who);
 
-/** A line that is of the workspace now. It is nothing to press any more: the keys are on the next. */
-function Taken({ onGone, children }: { onGone: () => void; children: ReactNode }) {
-  const onStill = useEffectEvent(onGone);
-  useEffect(() => {
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) onStill();
-  }, []);
+/** It leaves with the last of its lines. */
+const Head = ({ words, shown, leaving }: { words: string; shown: boolean; leaving: boolean }) =>
+  shown && (
+    <div className={`flex h-[27px] flex-none flex-col overflow-hidden ${leaving ? "apps-taken" : ""}`}>
+      <MenuHead>{words}</MenuHead>
+    </div>
+  );
+
+/** What could not be saved, in the line it is about. */
+export const CouldNot = ({ on, why }: Failure) => (
+  <span role="alert" title={why} className="flex-none text-label text-bad">
+    {on ? "Could not add" : "Could not remove"}
+  </span>
+);
+
+/** A line that is of the workspace now: the keys are on the one that takes its place. */
+function TakenHere(props: { onGone: () => void; children: ReactNode }) {
   return (
-    <span aria-hidden className={`${APP_LINE} apps-taken overflow-hidden`} onAnimationEnd={onGone}>
-      {children}
+    <span ref={lightNext} className="contents">
+      <Taken {...props} />
     </span>
   );
+}
+
+function lightNext(gone: HTMLElement | null) {
+  const list = gone?.parentElement;
+  if (!gone || !list || (matches(MOUSE) && list.querySelector("[data-highlighted]:hover"))) return;
+  const lines = [...list.querySelectorAll("[role=menuitem]")];
+  const next = lines.find((line) => gone.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING) ?? lines.at(-1);
+  // The list lights what the pointer moves over, and has no other way to be told.
+  requestAnimationFrame(() => next?.dispatchEvent(new MouseEvent("mousemove", { bubbles: true })));
 }

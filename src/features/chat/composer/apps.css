@@ -1,24 +1,90 @@
-/* The cards of a workspace with no apps (AppsFan.tsx): one pile that opens as it shows, and a little more under the pointer. `--at`: how far from the middle. */
+/* The logos of the button in the tray: side by side, or as close as its width asks for, each over the one before it. It gives way before a folder's name does. */
+.apps-chip {
+  --over: transparent;
+
+  flex-shrink: 99;
+}
+.apps-chip[aria-expanded="true"] {
+  --over: var(--on);
+}
+@media (hover: hover) and (pointer: fine) {
+  .apps-chip:hover {
+    --over: var(--on);
+  }
+}
+.apps-logos {
+  display: grid;
+  min-width: 0;
+  flex: 1 1 auto;
+  justify-content: start;
+  margin-left: 4px;
+}
+.apps-logo {
+  position: relative;
+  width: 16px;
+  height: 16px;
+
+  > * {
+    position: relative;
+  }
+  /* What parts it from the one under it is what the button is on. */
+  &:not(:first-child)::before {
+    position: absolute;
+    inset: -1.5px;
+    border-radius: 8px;
+    background:
+      linear-gradient(var(--over), var(--over)),
+      color-mix(in srgb, var(--sheet), var(--t1) 4.5%);
+    content: "";
+  }
+}
+
+/* What adds an app, a button and not one of the lines over it. `--ground`: a menu is as light as a card, or darker. */
+.apps-add {
+  --ground: light-dark(var(--card), color-mix(in srgb, var(--pop), #fff 8%));
+
+  background: var(--ground);
+}
+.apps-add:is(:active, [data-popup-open]) {
+  background: color-mix(in srgb, var(--ground), var(--t1) 8%);
+}
+@media (hover: hover) and (pointer: fine) {
+  .apps-add:hover:not(:active, [data-popup-open]) {
+    background: color-mix(in srgb, var(--ground), var(--t1) 4%);
+  }
+}
+[data-phone] .apps-add {
+  height: 44px;
+  padding-inline: 18px;
+}
+
+/* A hand of cards (AppsFan.tsx): almost open, and a little more while the button that adds an app is under the pointer or has the keys. A finger does not
+   point: there it stays as it is. `--at`: how far a card is from the middle. */
+.apps-fan {
+  --out: 32px;
+  --down: 3.4px;
+  --turn: 6.5deg;
+}
+@media (hover: hover) and (pointer: fine) {
+  .apps-menu:has([aria-haspopup]:is(:hover, :focus-visible, [data-popup-open])) .apps-fan {
+    --out: 36px;
+    --down: 4px;
+    --turn: 8deg;
+  }
+}
 .apps-card {
-  translate: calc(var(--at) * 37px) calc(var(--at) * var(--at) * 4px);
-  rotate: calc(var(--at) * 8deg);
+  translate: calc(var(--at) * var(--out)) calc(var(--at) * var(--at) * var(--down));
+  rotate: calc(var(--at) * var(--turn));
   transform-origin: 50% 130%;
   transition:
     translate 260ms var(--ease),
     rotate 260ms var(--ease);
-  animation: apps-deal 520ms cubic-bezier(0.3, 1.45, 0.5, 1) 60ms backwards;
 }
-.apps-fan:hover .apps-card {
-  translate: calc(var(--at) * 43px) calc(var(--at) * var(--at) * 4.5px - 2px);
-  rotate: calc(var(--at) * 10deg);
+
+/* A line that comes, and one that was taken: the ones under it make room, or close the gap. */
+.apps-came {
+  animation: apps-taken 180ms var(--ease) reverse;
 }
-@keyframes apps-deal {
-  from {
-    translate: 0 10px;
-    rotate: 0deg;
-  }
-}
-/* A line that was taken: the ones under it close the gap. */
 .apps-taken {
   animation: apps-taken 180ms var(--ease) forwards;
 }
