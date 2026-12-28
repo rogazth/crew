@@ -22,7 +22,7 @@ export function LookCorner<T extends string>({ options, value, className, onChan
     // Not what floats from it, which has the keys while it is open.
     if (!dialog || !currentTarget.contains(target)) return;
     // What had them may have gone with what was looked at.
-    const to = held.current?.isConnected ? held.current : (dialog.querySelector<HTMLElement>("[data-first]:enabled") ?? dialog.querySelector<HTMLElement>("[data-leaves]"));
+    const to = held.current?.isConnected ? held.current : (dialog.querySelector<HTMLElement>("[data-first]:not(:disabled)") ?? dialog.querySelector<HTMLElement>("[data-leaves]"));
     to?.focus({ preventScroll: true });
   };
   return createPortal(

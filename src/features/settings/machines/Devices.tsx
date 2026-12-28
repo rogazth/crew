@@ -16,7 +16,6 @@ import { PhoneDialog } from "../phone/PhoneDialog";
 import { AddMachine } from "./AddMachine";
 import { MachineCard } from "./MachineCard";
 import { MachinePage } from "./MachinePage";
-import { MakeCentral } from "./MakeCentral";
 import { WithoutTailscale } from "./WithoutTailscale";
 
 /** What is open inside it when a computer is being added. */
@@ -67,7 +66,6 @@ function Listed({ inside }: { inside: string | null }) {
       )}
       <AddMachine open={able && inside === NEW} />
       <PhoneDialog open={lack === "nothing" && inside === PHONE} />
-      <MakeCentral />
     </Page>
   );
 }

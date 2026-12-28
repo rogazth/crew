@@ -1,4 +1,5 @@
 import type { NotificationTarget } from "../lib/notify";
+import { isMoving } from "./centralMove";
 import { closeOver, endPeek } from "./frame";
 import { goFromProfile } from "./profiles";
 import { leaveSettings, settingsOpen } from "./settings";
@@ -8,6 +9,7 @@ import { activateWorkspace } from "./workspaces";
 
 /** Opens what a notice is about: where it is open already, or beside the tab that is open. */
 export function goToNews(target: NotificationTarget) {
+  if (isMoving()) return;
   // Over the window, what is typed and not saved is asked about first.
   if (!settingsOpen() || leaveSettings()) goFromProfile(() => goTo(target));
 }

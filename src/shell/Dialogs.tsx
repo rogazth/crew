@@ -1,10 +1,12 @@
 import { Bot } from "../features/bot/Bot";
 import { NewBot } from "../features/newBot/NewBot";
 import { NewRoutine } from "../features/routines/NewRoutine";
+import { ChangeCentral } from "../features/settings/machines/ChangeCentral";
 import { FOR_WORKSPACE } from "../features/settings/sections";
 import { NewWorkspace } from "../features/workspace/new/NewWorkspace";
 import { WorkspaceSettings } from "../features/workspace/settings/WorkspaceSettings";
 import { closeNewWorkspace, useMaking } from "../features/workspace/new/open";
+import { shutCentral, useCentralAsk } from "../state/centralMove";
 import { leaveNewBot, useNewBot } from "../state/newBots";
 import { discardNewRoutine, useNewRoutine } from "../state/newRoutines";
 import { PHONE } from "../lib/media";
@@ -22,6 +24,7 @@ export function Dialogs() {
   const phone = useMedia(PHONE);
   const routine = useNewRoutine((state) => state.draft !== null);
   const workspace = useMaking((state) => state.open);
+  const central = useCentralAsk((state) => state.open);
   return (
     <>
       <Over what="new-bot" title="Could not show the new bot" open={bot} onClose={leaveNewBot}>
@@ -40,6 +43,10 @@ export function Dialogs() {
       </Over>
       <Over what="new-workspace" title="Could not show the new workspace" open={workspace} onClose={closeNewWorkspace}>
         <NewWorkspace />
+      </Over>
+      {/* Over any of them: it may come by itself. */}
+      <Over what="main-computer" title="Could not show the main computer" open={central} onClose={shutCentral}>
+        <ChangeCentral />
       </Over>
     </>
   );

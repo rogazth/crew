@@ -10,6 +10,8 @@ const LOOKS: { value: Look; label: string; head?: string }[] = [
   { value: "three", label: "Three computers", head: "Devices" },
   { value: "alone", label: "Only this computer" },
   { value: "centralOff", label: "Main computer is off" },
+  { value: "moving", label: "Moving" },
+  { value: "moveFails", label: "Move stops halfway" },
   { value: "unfinished", label: "Move not finished" },
   { value: "looking", label: "Looking for devices", head: "Tailscale" },
   { value: "missing", label: "Tailscale not installed" },

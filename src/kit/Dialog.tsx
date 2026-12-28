@@ -21,8 +21,10 @@ type DialogProps = {
   foot: ReactNode;
   /** ⌘ and Enter, from anywhere in it but a field that has them for itself (`data-own-submit`). */
   onSubmit?: () => void;
-  /** The person's way out. `escape`: by that key, which something open inside it may take for itself. Null: there is nothing to go back to. */
+  /** The person's way out. `escape`: by that key, which something open inside it may take for itself. Null: there is nothing to go back to, and on a phone it is not dragged out either. */
   onLeave: ((escape: boolean) => void) | null;
+  /** Its × is not there: what is in it says the way out. */
+  unmarked?: boolean;
   /** Asked in its place, before what is typed is let go of. */
   asks: Asks;
   /** Whether it closed for what it made, which has the keys then. Else they go back to where they were. */
@@ -40,7 +42,7 @@ const AWAY = "scale-98 opacity-0 duration-150!";
 /** A card over the window, which is dimmed: a head, what scrolls under it, and a foot. All that is seen of it is in one column, 20 from each side: its title,
  *  what starts and ends each row, the stroke of an icon with nothing around it, and its buttons. Only what lights a row goes past it (`data-flat`, Card.tsx). It is as high as what is in it. It opens with the keys on what is
  *  marked `data-first`. There is one at a time: what is asked on the way out takes its place, and it comes back as it was. */
-export function Dialog({ open, label, width, tall, steady = false, head, foot, onSubmit, onLeave, asks, goesOn, children }: DialogProps) {
+export function Dialog({ open, label, width, tall, steady = false, head, foot, onSubmit, onLeave, unmarked = false, asks, goesOn, children }: DialogProps) {
   const popup = useRef<HTMLDivElement>(null);
   // It goes as what it was last.
   const [asking, setAsking] = useState(asks.on);
@@ -71,7 +73,8 @@ export function Dialog({ open, label, width, tall, steady = false, head, foot, o
       }}
     >
       <Base.Portal>
-        <Base.Backdrop forceRender className="no-drag fixed inset-0 z-30 bg-veil transition-opacity duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0" />
+        {/* Pressed, it does not take the keys from what is in the card. */}
+        <Base.Backdrop forceRender onMouseDown={(event) => event.preventDefault()} className="no-drag fixed inset-0 z-30 bg-veil transition-opacity duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0" />
         {/* Only holds both cards, and the keys in them. */}
         <Base.Popup
           ref={popup}
@@ -87,6 +90,8 @@ export function Dialog({ open, label, width, tall, steady = false, head, foot, o
             aria-modal
             aria-label={label}
             data-open={(open && !asking) || undefined}
+            // Not dragged out (drawers.ts).
+            data-stays={onLeave ? undefined : ""}
             inert={asking}
             aria-hidden={asking || undefined}
             onFocusCapture={hold}
@@ -94,10 +99,12 @@ export function Dialog({ open, label, width, tall, steady = false, head, foot, o
             className={`${CARD} [--surface:var(--sheet)] top-(--top) flex max-h-[calc(100vh-var(--top)-20px)] flex-col overflow-hidden group-data-starting-style/dialog:translate-y-2.5 group-data-starting-style/dialog:scale-98 ${asking ? AWAY : ""}`}
           >
             <DrawerGrip />
+            {/* What is in it goes up to its edge as a title leaves. */}
+            <div aria-hidden className={`flex-none transition-[height] duration-320 ease-out in-data-phone:transition-none motion-reduce:transition-none ${head ? "absolute h-10" : "h-0"}`} />
             {/* With no title only the way out is there, over what it holds, which has all of the card to be centred in. */}
             <header className={`z-1 flex flex-none items-start gap-3 px-5 pt-3 ${head ? "relative" : "absolute top-0 right-0"}`}>
               {head && <div className="min-h-7 min-w-0 flex-1">{head}</div>}
-              {onLeave && <Base.Close data-leaves="" render={<IconButton icon="x" label="Close" className="-mr-[8.8px] in-data-phone:-mr-[12.8px]" />} />}
+              {onLeave && !unmarked && <Base.Close data-leaves="" render={<IconButton icon="x" label="Close" className="-mr-[8.8px] in-data-phone:-mr-[12.8px]" />} />}
             </header>
             {steady ? (
               <div className="flex min-h-0 flex-1 flex-col">

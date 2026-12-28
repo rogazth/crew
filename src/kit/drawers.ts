@@ -187,7 +187,7 @@ function followFinger(card: HTMLElement): () => void {
   };
   const stay = () => (held || caught) && letGo(false);
   const start = ({ touches, target, timeStamp }: TouchEvent) => {
-    if (touches.length !== 1) {
+    if (touches.length !== 1 || card.hasAttribute("data-stays")) {
       stay();
       from = null;
       return;

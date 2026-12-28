@@ -37,6 +37,7 @@ import { LAYOUT_FILE, layoutFor, refusal } from "./layout-plan";
 import { watchOwner } from "./owner";
 import { appName, channelOf } from "./channel";
 import { registerLoginItemIpc } from "./login-item";
+import { askBeforeQuit, holdsOpen, mayClose } from "./holdOpen";
 import { beginLaunch, SETTLED_MS } from "./launch-guard";
 import { buildMenu } from "./menu";
 import { startMenuBar } from "./menu-bar";
@@ -154,6 +155,7 @@ async function connectDaemon(): Promise<string | null> {
 
 // "Quit Crew and Stop Everything". In dev a plain quit already does this.
 async function quitAndStopEverything(): Promise<void> {
+  if (!(await mayClose())) return;
   for (const window of BrowserWindow.getAllWindows()) window.hide();
   await agent?.shutdown();
   app.quit();
@@ -506,6 +508,7 @@ function createWindow(): void {
     void win.loadURL(DEV_ORIGIN);
   }
   watchRenderer(win.webContents);
+  holdsOpen(win);
   win.on("unresponsive", () => trace.warn("window.unresponsive"));
   win.on("responsive", () => trace.info("window.responsive"));
   win.on("closed", () => {
@@ -792,8 +795,11 @@ app.on("will-quit", () => {
   trace.flush();
 });
 
+// Before the ones that let go of something.
+askBeforeQuit();
 let released = false;
 app.on("before-quit", (event) => {
+  if (event.defaultPrevented) return;
   trace.info("app.quit", { daemon: agent ? "agent" : child ? "child" : "none" });
   // Packaged: crewd and everything it runs stay up; the app only lets go.
   // crewd hears it first, so it leaves the app closed rather than opening it

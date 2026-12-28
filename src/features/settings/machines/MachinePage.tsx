@@ -20,7 +20,6 @@ import { CentralNote } from "./CentralNote";
 import { EditMachine } from "./EditMachine";
 import { MachineTile } from "./MachineTile";
 import { MachineUse } from "./MachineUse";
-import { MakeCentral } from "./MakeCentral";
 import { ProvidersOn } from "./ProvidersOn";
 import { useRestart } from "./Restart";
 import { RunsOn } from "./RunsOn";
@@ -110,7 +109,6 @@ function Shown({ machine }: { machine: MachineNow }) {
       <OnIt id={id} />
       <Facts facts={bad ? facts.slice(1) : facts} />
       {!local && <EditMachine open={open} machine={machine} onDone={() => setOpen(false)} />}
-      <MakeCentral />
     </Page>
   );
 }

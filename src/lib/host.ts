@@ -57,6 +57,8 @@ type CrewHost = {
   zoom(delta: number): Promise<void>;
   /** Puts a Mac's close, minimize and zoom buttons on the header line of the layout shown. */
   windowButtons?(layout: "flat" | "inset"): void;
+  /** Something is under way that closing the app would leave half done: until it is not, the app asks before it closes. */
+  holdOpen?(on: boolean): void;
   colorMode: ColorModeHost;
   loginItem?: LoginItemHost;
   /** The window's events for the trace main keeps. Absent outside Electron. */

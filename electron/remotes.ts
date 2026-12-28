@@ -15,6 +15,7 @@ import type { Upstream } from "./browser/remote-proxy";
 import type { Machine } from "./browser/machine-hosts";
 import { release } from "./build-info";
 import { channelOf } from "./channel";
+import { isHeldOpen } from "./holdOpen";
 import { daemonLogs, installDaemon, InstallCancelled, remoteLayout, peek, removeDaemon, restartDaemon, reviveDaemon, rpc, sshDestination, type SshTarget } from "./remote-ssh";
 import { dropToken, getToken, putToken } from "./remote-tokens";
 import { remoteUpdater } from "./remote-updates";
@@ -270,6 +271,7 @@ export function registerRemoteIpc(getDaemon: () => Daemon | null, thisMac: Local
   });
   updater.start();
   app.on("before-quit", () => {
+    if (isHeldOpen()) return;
     updater.stop();
     tunnels.closeAll();
   });

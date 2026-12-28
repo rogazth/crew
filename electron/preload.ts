@@ -108,6 +108,7 @@ contextBridge.exposeInMainWorld("crewHost", {
   },
   zoom: (delta: number) => ipcRenderer.invoke("app-zoom", delta),
   windowButtons: (layout: string) => ipcRenderer.send("window-buttons", layout),
+  holdOpen: (on: boolean) => ipcRenderer.send("hold-open", on),
   // Over IPC and not the WebSocket: the socket may be what is failing.
   trace: {
     write: (records: TraceRecord[]) => ipcRenderer.send(TRACE_CHANNELS.window, records),

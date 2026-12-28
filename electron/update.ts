@@ -16,6 +16,7 @@ import {
   type UpdatePhase,
 } from "../src/lib/update";
 import { release, updateFeed } from "./build-info";
+import { mayClose } from "./holdOpen";
 import { openSigned } from "./update-signature";
 import { errorText, trace } from "./trace";
 
@@ -475,7 +476,8 @@ function registerIpc(): void {
   ipcMain.handle(UPDATE_CHANNELS.current, () => snapshot());
   ipcMain.handle(UPDATE_CHANNELS.check, () => checkForUpdates(true));
   ipcMain.handle(UPDATE_CHANNELS.download, () => startDownload());
-  ipcMain.handle(UPDATE_CHANNELS.restart, () => {
+  ipcMain.handle(UPDATE_CHANNELS.restart, async () => {
+    if (phase.phase !== "ready" || !(await mayClose())) return;
     if (phase.phase !== "ready" || !applyStaged(true)) return;
     set({ phase: "restarting", offer: phase.offer });
     app.quit();

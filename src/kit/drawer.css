@@ -156,6 +156,10 @@
   background: var(--faint);
   content: "";
 }
+/* One that can't be left is not held by it. */
+[data-stays] > .drawer-grip {
+  display: none;
+}
 .drawer-title {
   overflow: hidden;
   grid-column: 2;
