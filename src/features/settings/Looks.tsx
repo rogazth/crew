@@ -1,7 +1,9 @@
 import { useLooks, type Look } from "../../state/looks";
 import { goInSettings, useSettings } from "../../state/settings";
 import { LookCorner } from "../../kit/LookCorner";
+import { PRETENDS } from "../../lib/pretend";
 import { PHONE } from "./phone/OnPhone";
+import * as drawings from "./drawings/rendered/DrawingsLook.pretend";
 
 const LOOKS: { value: Look; label: string; head?: string }[] = [
   { value: "real", label: "Real" },
@@ -29,5 +31,11 @@ export function Looks() {
     if (IN_PHONE.includes(next)) goInSettings(PHONE);
     else if (useSettings.getState().inside === PHONE) goInSettings(null);
   };
-  return acts && <LookCorner options={LOOKS} value={look} className="w-60" onChange={show} />;
+  return (
+    acts && (
+      <LookCorner options={LOOKS} value={look} className="w-60" onChange={show}>
+        {PRETENDS && <drawings.DrawingsLook />}
+      </LookCorner>
+    )
+  );
 }
