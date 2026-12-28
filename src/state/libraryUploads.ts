@@ -7,8 +7,8 @@ import { folderKey } from "../lib/libraryFolders";
 import { PRETENDS } from "../lib/pretend";
 import type { LibraryAdded } from "../lib/libraryContract";
 import { fileSource, pathSource, uploadTo } from "../lib/upload";
+import { awayText } from "./away";
 import { machineFor } from "./libraryFiling";
-import { machineName } from "./machines";
 import { reloadWorkspaceLibrary, scopeOf, useWorkspaceLibrary } from "./workspaceLibrary";
 
 /** A file on its way into a workspace's library. `folder`: the person's it goes in; empty, in none. */
@@ -121,7 +121,7 @@ async function send({ id, workspaceId, envId, folder, name }: Coming) {
     const added = await uploadTo(source, envId, finish, (sent) => change(id, { sent }), stop.signal);
     arrived(id, workspaceId, `${envId} ${added.id}`, source.size);
   } catch (failure) {
-    if (!stop.signal.aborted) change(id, { problem: failure instanceof Error && failure.name === "EnvDown" ? `${machineName(envId)} is off` : failureText(failure) });
+    if (!stop.signal.aborted) change(id, { problem: failure instanceof Error && failure.name === "EnvDown" ? awayText(envId) : failureText(failure) });
   } finally {
     stops.delete(id);
     going--;

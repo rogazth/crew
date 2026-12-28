@@ -4,6 +4,7 @@ import { cantLeave, LARGE, namesOf, type CarryAsk, type Carried, type Ready } fr
 import { isOff } from "../lib/envText";
 import { fileKey } from "../lib/filePlace";
 import { carryHost, filesHost, pathForFile } from "../lib/host";
+import { awayText } from "./away";
 import { isHere, machineName } from "./machines";
 import type { TabSide } from "./tabs";
 import { showToast } from "./toasts";
@@ -96,7 +97,7 @@ async function run(one: Errand) {
   one.far = far;
   const where = ofMachines(far);
   const off = far.find(({ envId }) => isOff(linkOf(envId) ?? { status: "offline", mismatch: false }));
-  const why = far.length === 0 ? null : (cantLeave(far, where) ?? (off ? `${machineName(off.envId)} is off` : null));
+  const why = far.length === 0 ? null : (cantLeave(far, where) ?? (off ? awayText(off.envId) : null));
   if (why) return end(one, { standing: "cant", why });
   if (errand !== one && !one.told) return;
   const late = setTimeout(() => say(one, { late: true, from: where }), LATE_MS);

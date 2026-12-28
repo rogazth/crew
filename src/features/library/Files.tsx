@@ -1,6 +1,7 @@
 import { ListPage } from "../../kit/ListPage";
 import { Thing } from "../../kit/Thing";
-import { machineName, wakeMachines } from "../../state/machines";
+import { useAway } from "../../state/away";
+import { wakeMachines } from "../../state/machines";
 import { placeLeft, useSubviews, wasInside } from "../../state/subviews";
 import type { TabSide } from "../../state/tabs";
 import { reloadLibrary, useWorkspaceLibrary } from "../../state/workspaceLibrary";
@@ -13,7 +14,7 @@ import { FilesPart } from "./Shown";
 /** All the files: who they are from, a folder each, and then the files. */
 export function Files({ workspaceId, side }: { workspaceId: string; side: TabSide }) {
   const standing = useWorkspaceLibrary((state) => state[workspaceId]?.standing ?? "loading");
-  const off = useWorkspaceLibrary((state) => state[workspaceId]?.off.map(machineName).join("\n") ?? "");
+  const off = useAway(useWorkspaceLibrary((state) => state[workspaceId]?.off) ?? []);
   const back = useSubviews((state) => wasInside(state, workspaceId, "library"));
   const takes = useTakes(workspaceId);
   const coming = useUploads(workspaceId).length > 0;
@@ -27,7 +28,7 @@ export function Files({ workspaceId, side }: { workspaceId: string; side: TabSid
       standing={standing === "empty" && (coming || naming) ? "list" : standing}
       lead={<Thing name="library" size={30} />}
       none={takes ? "Your files, and those your agents make, are kept here" : "What your agents make is kept here"}
-      off={off ? off.split("\n") : []}
+      off={off}
       back={back}
       onRetry={() => reloadLibrary(workspaceId)}
       onWake={() => wakeMachines(workspaceId)}

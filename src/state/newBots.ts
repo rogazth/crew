@@ -10,6 +10,7 @@ import type { Choice } from "../lib/models";
 import { dealAgain, dealHand, isTaken } from "../lib/newBot";
 import type { Session } from "../lib/types";
 import { sayArriving } from "./arriving";
+import { awayText } from "./away";
 import { facesOf, giveFace } from "./faces";
 import { toField } from "./fieldFocus";
 import { machineName } from "./machines";
@@ -70,7 +71,7 @@ export function useUnable(envId: string, provider: string): string | null {
 
 function offNow(envId: string): string | null {
   const link = linkOf(envId);
-  return link && isOff(link) ? `${machineName(envId)} is off` : null;
+  return link && isOff(link) ? awayText(envId) : null;
 }
 
 /** The faces of a workspace's bots. */

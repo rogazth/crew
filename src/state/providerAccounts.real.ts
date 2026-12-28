@@ -156,7 +156,7 @@ export function begin({ getState: get, setState: set }: Pick<StoreApi<Providers>
   /** Does the same on every machine that has it and answers. */
   const onEach = async ({ id, provider }: ProviderAccount, does: (seat: Seat) => Promise<unknown>) => {
     const mine = (seats.get(id) ?? []).filter(({ envId }) => machineAnswers(envId) === "yes");
-    if (mine.length === 0) return "Its machine can’t be reached";
+    if (mine.length === 0) return "Can’t reach its machine";
     const done = await Promise.allSettled(mine.map(does));
     await Promise.all([...new Set(mine.map(({ envId }) => envId))].map((envId) => load(envId, provider, true)));
     const failed = done.find((one) => one.status === "rejected");

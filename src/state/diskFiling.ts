@@ -6,12 +6,12 @@ import { fileOf, folderOf } from "../lib/paths";
 import { PRETENDS } from "../lib/pretend";
 import type { PathPlaced, PathTrashed } from "../lib/libraryContract";
 import { fileSource, pathSource, uploadTo } from "../lib/upload";
+import { awayText } from "./away";
 import { isUnsaved, useFileEdits } from "./fileEdits";
 import type { FileRoot } from "./fileRoots";
 import { movedTabs } from "./fileTabs";
 import { foldersIn, goToRow, openFolder, readFolder, readShown, useFolders } from "./folders";
 import { can, useCan } from "./machineCan";
-import { machineName } from "./machines";
 import { sayDone, sayFailed } from "./undo";
 
 /** What the person does to files where they are on a machine. Nothing goes over anything: a name that is taken is asked for again, or numbered. */
@@ -25,7 +25,7 @@ export const useMoves = (envId: string) => useCan("path_move", envId);
 
 const ask = <T>(envId: string, method: string, params: object) =>
   client.request<T>(method, params, envId).catch((failure: unknown) => {
-    throw failure instanceof Error && failure.name === "EnvDown" ? new Error(`${machineName(envId)} is off`) : failure;
+    throw failure instanceof Error && failure.name === "EnvDown" ? new Error(awayText(envId)) : failure;
   });
 const said = (failure: unknown) => (failure instanceof Error ? failure.message : String(failure));
 

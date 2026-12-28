@@ -6,6 +6,7 @@ import { centralOf, linkOf, LOCAL, machineOfSession } from "../lib/client/regist
 import { isOff } from "../lib/envText";
 import { failureText } from "../lib/failure";
 import type { ApprovalDecision, BlockConfirm } from "../lib/protocol";
+import { awayOf, awayText } from "./away";
 
 /** What the person answers: a permission, a question (null: none of it), or a change (whether it is made). */
 export type Reply = { decision: ApprovalDecision } | { answers: Answers | null } | { apply: boolean };
@@ -25,7 +26,7 @@ async function answerChange(sessionId: string, confirm: BlockConfirm, apply: boo
     const link = linkOf(keeper);
     if (!link || !isOff(link)) return client.request("central_proposal_decide", { id: confirm.id, approve: apply }, keeper);
     // To leave it as it is needs nobody.
-    if (apply) throw new Error(`${link.name} is off, and it keeps what your machines share`);
+    if (apply) throw new Error(awayOf(keeper) === "off" ? `${link.name} is off, and it keeps what your machines share` : awayText(keeper));
   }
   return client.request("confirm_answer", { sessionId, confirmId: confirm.id, apply });
 }

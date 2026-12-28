@@ -7,7 +7,8 @@ import { Icon } from "../../kit/Icon";
 import { ListPage } from "../../kit/ListPage";
 import { Thing } from "../../kit/Thing";
 import { byNext } from "../../lib/routines";
-import { machineName, wakeMachines } from "../../state/machines";
+import { useAway } from "../../state/away";
+import { wakeMachines } from "../../state/machines";
 import { standingOfList } from "../../state/machineLists";
 import { newBot } from "../../state/newBots";
 import { newRoutine } from "../../state/newRoutines";
@@ -43,6 +44,7 @@ function isFound(id: string, query: string): boolean {
 /** Every routine there is, whoever runs it, by when it runs next. */
 export function RoutineList({ workspaceId }: { workspaceId: string }) {
   const machines = useRoutines((state) => state.lists[workspaceId]);
+  const off = useAway((machines ?? []).filter(({ state }) => state === "off").map(({ envId }) => envId));
   const inSessions = useSessionRoutineIds(workspaceId);
   // With no bot, where only bots run them, the way on is to make one.
   const stuck = useSessions((state) => !RUN_IN_SESSIONS && state.lists[workspaceId]?.bots.length === 0);
@@ -77,7 +79,7 @@ export function RoutineList({ workspaceId }: { workspaceId: string }) {
       standing={standing}
       lead={<Thing name="routines" size={30} />}
       none={stuck ? "Routines need a bot to run them" : "No routines yet"}
-      off={(machines ?? []).filter(({ state }) => state === "off").map(({ envId }) => machineName(envId))}
+      off={off}
       back={back}
       onRetry={reloadRoutines}
       onWake={() => wakeMachines(workspaceId)}

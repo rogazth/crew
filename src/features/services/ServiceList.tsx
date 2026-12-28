@@ -3,6 +3,7 @@ import { Button } from "../../kit/Button";
 import { ListPage } from "../../kit/ListPage";
 import { Thing } from "../../kit/Thing";
 import type { Service } from "../../lib/services";
+import { useAway } from "../../state/away";
 import { machineName, wakeMachines } from "../../state/machines";
 import { standingOfList } from "../../state/machineLists";
 import { reloadServices, useServices } from "../../state/services";
@@ -12,6 +13,7 @@ import { shownSpots, useRunProblem, useSpots } from "./runs";
 
 export function ServiceList({ workspaceId }: { workspaceId: string }) {
   const machines = useServices((state) => state.lists[workspaceId]);
+  const off = useAway((machines ?? []).filter(({ state }) => state === "off").map(({ envId }) => envId));
   const back = useSubviews((state) => wasInside(state, workspaceId, "services"));
   return (
     <ListPage
@@ -25,7 +27,7 @@ export function ServiceList({ workspaceId }: { workspaceId: string }) {
       standing={standingOfList(machines)}
       lead={<Thing name="services" size={30} />}
       none="No services yet"
-      off={(machines ?? []).filter(({ state }) => state === "off").map(({ envId }) => machineName(envId))}
+      off={off}
       back={back}
       onRetry={reloadServices}
       onWake={() => wakeMachines(workspaceId)}

@@ -98,7 +98,7 @@ export function Words({ id, view, workspaceId, side }: WordsProps) {
 
 function Over({ stage, onAgain }: { stage: Stage; onAgain: () => void }) {
   if (stage.is === "making") return <FootLine icon="folder" text="Getting this workspace’s folder ready" />;
-  if (stage.is === "away") return <FootLine icon="laptop" text="Its machine is off" />;
+  if (stage.is === "away") return <FootLine icon="laptop" text="Can’t reach its machine" />;
   const text = stage.is === "failed" ? stage.problem : stage.is === "ended" ? endedText(stage.code) : "Ended by a restart";
   const bad = stage.is === "failed" || (stage.is === "ended" && Boolean(stage.code));
   return (

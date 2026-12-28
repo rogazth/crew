@@ -5,6 +5,7 @@ import { goesOut } from "../../lib/links";
 import { openUrl } from "../../lib/host";
 import { BLANK_SERVICE, formOfService, serviceProblem, serviceSaid, specChanges, specOf, type ServiceForm } from "../../lib/services";
 import { savingOf } from "../../state/attempts";
+import { useAway } from "../../state/away";
 import { openPage } from "../../state/links";
 import { isOffIn } from "../../state/machineLists";
 import { machineName } from "../../state/machines";
@@ -75,6 +76,7 @@ export function ServicePage({ id, workspaceId, side }: PageProps & { id: string 
   const editing = edit !== null;
   useEffect(() => (editing ? () => leaveServiceEdit(saving) : undefined), [editing, saving]);
   const off = isOffIn(machines, envId);
+  const away = useAway(off ? [envId] : []);
   const base = formOfService(service);
   const live = liveSpots(spots);
   const url = live.length === 1 ? live[0]!.run?.url : null;
@@ -86,9 +88,7 @@ export function ServicePage({ id, workspaceId, side }: PageProps & { id: string 
       of={placeLeft(workspaceId, "services", id)}
       back={{ name: "Services", go: back }}
       fact={
-        off ? (
-          `${machineName(envId)} is off`
-        ) : (
+        away ?? (
           <span className={said.failed ? "text-bad" : ""}>
             {said.text}
             {machines && machines.length > 1 && ` on ${machineName(envId)}`}

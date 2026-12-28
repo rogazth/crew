@@ -4,6 +4,7 @@ import { canSetUp, centralOf, choosesMachines, envOfNode, envsOf, getLinks, isOn
 import { isOff, machineState } from "../lib/envText";
 import { PRETENDS } from "../lib/pretend";
 import type { Workspace } from "../lib/types";
+import { awayText } from "./away";
 import { machineName } from "./machines";
 import { subscribeHolders } from "./workspaceFolders";
 import * as acted from "./workspaceMachines.pretend";
@@ -52,7 +53,7 @@ function placesOf(workspaceId: string): PlaceOf[] {
   const alone = every.filter(({ on }) => on).length === 1;
   const told = ({ envId, unable }: PlaceOf) => unable || !list || machineToTell(envId) !== null;
   return every
-    .map((place) => ({ ...place, fixed: place.on && alone ? "It has to be on one" : told(place) ? null : `${keeperName()} is off` }))
+    .map((place) => ({ ...place, fixed: place.on && alone ? "It has to be on one" : told(place) ? null : keeperAway() }))
     .sort((a, b) => Number(b.local) - Number(a.local) || a.name.localeCompare(b.name));
 }
 
@@ -63,10 +64,10 @@ function withActed(workspaceId: string, place: PlaceOf): PlaceOf {
   return { ...place, on, fact: setting ? "Setting up" : on === place.on || on ? place.fact : null };
 }
 
-/** The machine that keeps the list, by its name. */
-function keeperName(): string {
+/** That the machine that keeps the list does not answer. */
+function keeperAway(): string {
   const central = centralOf(LOCAL);
-  return central && central !== LOCAL ? machineName(central) : (sharedList()?.central?.name ?? "The machine that keeps your workspaces");
+  return central && central !== LOCAL ? awayText(central) : `${sharedList()?.central?.name ?? "The machine that keeps your workspaces"} is off`;
 }
 
 function hearPlaces(listener: () => void) {
@@ -90,7 +91,7 @@ export async function putOn(workspaceId: string, { id, envId, node, name, unable
     return;
   }
   const whom = machineToTell(envId);
-  if (!whom || !node) throw new Error(`${keeperName()} is off. Try again when it’s back, or on ${name}.`);
+  if (!whom || !node) throw new Error(`${keeperAway()}. Try again when it’s back, or on ${name}.`);
   await client.request("workspace_machine_set", { workspaceId, node, on }, whom);
 }
 

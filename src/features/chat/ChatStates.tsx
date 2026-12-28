@@ -70,7 +70,7 @@ export function ChatUnlisted({ workspaceId }: { workspaceId: string }) {
           </Button>
         </Empty>
       ) : (
-        <Empty lead={<Icon name="laptop" />} title={`${found.off} is off`}>
+        <Empty lead={<Icon name="laptop" />} title={found.off}>
           <Button onClick={() => wakeMachines(workspaceId)}>Try again</Button>
         </Empty>
       )}

@@ -2,7 +2,8 @@ import { Button } from "../../kit/Button";
 import { FolderArt } from "../../kit/FolderArt";
 import { ListPage } from "../../kit/ListPage";
 import { Thing } from "../../kit/Thing";
-import { machineName, wakeMachines } from "../../state/machines";
+import { useAway } from "../../state/away";
+import { wakeMachines } from "../../state/machines";
 import { useSessions } from "../../state/sessions";
 import { folderId, goOut, useSource } from "../../state/libraryPlace";
 import { placeLeft, useSubviews, subviewOf, useWayBack } from "../../state/subviews";
@@ -14,7 +15,7 @@ import { FilesPart } from "./Shown";
 export function FolderPage({ workspaceId, side, folder }: { workspaceId: string; side: TabSide; folder: string }) {
   const scope = scopeOf(workspaceId, folder);
   const standing = useWorkspaceLibrary((state) => state[scope]?.standing ?? "loading");
-  const off = useWorkspaceLibrary((state) => state[scope]?.off.map(machineName).join("\n") ?? "");
+  const off = useAway(useWorkspaceLibrary((state) => state[scope]?.off) ?? []);
   const source = useSource(workspaceId, folder);
   const back = () => goOut(workspaceId);
   useWayBack(side, back);
@@ -40,7 +41,7 @@ export function FolderPage({ workspaceId, side, folder }: { workspaceId: string;
       standing={standing}
       lead={<Thing name="files" size={30} />}
       none="There are no files here now"
-      off={off ? off.split("\n") : []}
+      off={off}
       back={from}
       onRetry={() => reloadLibrary(scope)}
       onWake={() => wakeMachines(workspaceId)}

@@ -3,8 +3,8 @@ import { envOf } from "../lib/client/registry";
 import { namesOf } from "../lib/carry";
 import { canHold, folderAt, folderKey, followed, holderOf, isUnder, nameOf, pathIn, wrongName, type Folder } from "../lib/libraryFolders";
 import type { LibraryFolderPlaced, LibraryUndo } from "../lib/libraryContract";
+import { awayText } from "./away";
 import { machineAnswers } from "./machineAnswers";
-import { machineName } from "./machines";
 import { folderGone } from "./libraryPlace";
 import { sayDone, sayFailed } from "./undo";
 import { changeFolders, libraryOf, reloadWorkspaceLibrary } from "./workspaceLibrary";
@@ -22,7 +22,7 @@ export const placeOfLibrary = (workspaceId: string) => `library:${workspaceId}`;
 /** What a machine could not do, for the person to read. */
 class Said extends Error {}
 const saidBy = (envId: string) => (failure: unknown) => {
-  throw failure instanceof Error && failure.name === "EnvDown" ? new Said(`${machineName(envId)} is off`) : failure;
+  throw failure instanceof Error && failure.name === "EnvDown" ? new Said(awayText(envId)) : failure;
 };
 const ask = <T>(envId: string, method: string, params: object) => client.request<T>(method, params, envId).catch(saidBy(envId));
 
@@ -109,7 +109,7 @@ const TAKEN = "That name is taken";
 /** One folder on several machines moves on all of those that answer, or on none. */
 async function moveOnEach(workspaceId: string, on: readonly string[], folder: string, to: string): Promise<string | null> {
   const there = on.filter(answers);
-  if (there.length === 0) return `${on.map(machineName).join(" and ")} ${on.length === 1 ? "is" : "are"} off`;
+  if (there.length === 0) return awayText(...on);
   const move = (envId: string, from: string, to: string) => ask<LibraryFolderPlaced>(envId, "library_folder_move", { workspaceId, folder: from, to });
   const tried = await Promise.allSettled(there.map((envId) => move(envId, folder, to)));
   const why = tried.flatMap((one) => (one.status === "rejected" ? [said(one.reason)] : one.value.clash ? [TAKEN] : []))[0];
@@ -148,7 +148,7 @@ export async function moveFolder(workspaceId: string, folder: Folder, holder: st
 export async function deleteFolder(workspaceId: string, { path, on, files }: Folder, withFiles: boolean) {
   const name = nameOf(path);
   const there = on.filter(answers);
-  if (there.length === 0) return sayFailed(`Could not delete ${name}`, `${on.map(machineName).join(" and ")} ${on.length === 1 ? "is" : "are"} off`);
+  if (there.length === 0) return sayFailed(`Could not delete ${name}`, awayText(...on));
   const { was, failure } = await askEach(there, (envId) => ask(envId, "library_folder_delete", { workspaceId, folder: path, withFiles }));
   if (was.length > 0) {
     changeFolders(workspaceId, was.map(({ envId }) => envId), (folders) => folders.filter((folder) => !isUnder(folder.path, path)));

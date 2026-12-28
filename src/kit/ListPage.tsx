@@ -19,8 +19,8 @@ type ListPageProps = {
   standing: "loading" | "list" | "failed" | "off" | "empty";
   lead: ReactNode;
   none: string;
-  /** What does not answer now, by name: what it has may be missing. */
-  off: readonly string[];
+  /** What does not answer now, in a line: what it has may be missing. */
+  off: string | null;
   /** It was just come back to: the keys go to `add`, unless one of the list took them (BigCard's `from`) or they are somewhere else. */
   back: boolean;
   onRetry: () => void;
@@ -42,7 +42,6 @@ export function ListPage({ title, of, picture, inside, naming, add, standing, le
       {add}
     </span>
   );
-  const isOff = off.length === 1 ? `${off[0]} is off` : `${off.slice(0, -1).join(", ")} and ${off.at(-1)} are off`;
   return (
     <Page label={title} of={of} lands={inside !== undefined}>
       <PageHead title={title} picture={picture} naming={naming} {...(inside && { back: inside })}>
@@ -55,14 +54,14 @@ export function ListPage({ title, of, picture, inside, naming, add, standing, le
         </Empty>
       )}
       {(standing === "off" || standing === "failed") && (
-        <Empty of="page" lead={lead} title={standing === "off" ? isOff : `Could not load your ${inside ? "files" : title.toLowerCase()}`}>
+        <Empty of="page" lead={lead} title={standing === "off" ? off! : `Could not load your ${inside ? "files" : title.toLowerCase()}`}>
           <Button onClick={standing === "off" ? onWake : onRetry}>Try again</Button>
         </Empty>
       )}
       {(standing === "list" || (waiting && standing === "loading")) && (
         <div className="mt-7 flex flex-1 flex-col gap-4">
           {children}
-          {off.length > 0 && <p className="text-label text-t3">{isOff}</p>}
+          {off && <p className="text-label text-t3">{off}</p>}
         </div>
       )}
     </Page>

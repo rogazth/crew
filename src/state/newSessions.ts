@@ -6,6 +6,7 @@ import { failureText } from "../lib/failure";
 import { choiceOf } from "../lib/models";
 import { samePick, saysNothing, UNNAMED } from "../lib/newSession";
 import type { Session } from "../lib/types";
+import { awayText } from "./away";
 import { openChatDraft, send, sendWaiting } from "./composer";
 import { blankOf, forgetBlank, keepBlank, useBlanks } from "./blanks";
 import { followDraft } from "./draftFiles";
@@ -142,7 +143,7 @@ async function make(id: string) {
     // The words are in the field still, to be sent when the person says so again.
     eager.delete(id);
     const link = linkOf(envId);
-    if (unsaidNow(id)) sayNotMade(id, link && isOff(link) ? `${machineName(envId)} is off` : failureText(failure));
+    if (unsaidNow(id)) sayNotMade(id, link && isOff(link) ? awayText(envId) : failureText(failure));
   } finally {
     making.delete(id);
     answered();

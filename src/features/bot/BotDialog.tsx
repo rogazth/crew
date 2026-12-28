@@ -84,7 +84,7 @@ function Unlisted({ workspaceId }: { workspaceId: string }) {
       </Button>
     </Empty>
   ) : (
-    <Empty of="page" lead={<Icon name="laptop" />} title={`${found.off} is off`}>
+    <Empty of="page" lead={<Icon name="laptop" />} title={found.off}>
       <Button onClick={() => wakeMachines(workspaceId)}>Try again</Button>
     </Empty>
   );

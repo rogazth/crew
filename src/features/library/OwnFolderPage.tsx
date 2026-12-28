@@ -9,9 +9,10 @@ import { ListPage } from "../../kit/ListPage";
 import { MenuPopup } from "../../kit/Menu";
 import { Thing } from "../../kit/Thing";
 import { folderAt, foldersIn, holderOf, nameOf, wrongName } from "../../lib/libraryFolders";
+import { useAway } from "../../state/away";
 import { renameFolder } from "../../state/libraryFiling";
 import { folderId, goOut, openAll } from "../../state/libraryPlace";
-import { machineName, wakeMachines } from "../../state/machines";
+import { wakeMachines } from "../../state/machines";
 import { placeLeft, useSubviews, subviewOf, useWayBack } from "../../state/subviews";
 import type { TabSide } from "../../state/tabs";
 import { partsOf, reloadLibrary, useLibraryViews, useWorkspaceLibrary, viewOf, type Scope } from "../../state/workspaceLibrary";
@@ -29,7 +30,7 @@ export function OwnFolderPage({ scope, side }: { scope: Scope; side: TabSide }) 
   const path = own!;
   const name = nameOf(path);
   const standing = useWorkspaceLibrary((state) => state[scope]?.standing ?? "loading");
-  const off = useWorkspaceLibrary((state) => state[scope]?.off.map(machineName).join("\n") ?? "");
+  const off = useAway(useWorkspaceLibrary((state) => state[scope]?.off) ?? []);
   const folders = useWorkspaceLibrary((state) => state[scope]?.folders) ?? [];
   // Also while what is looked for finds none.
   const narrowed = useLibraryViews((state) => viewOf(state, scope).query !== "" || viewOf(state, scope).sort !== "all");
@@ -80,7 +81,7 @@ export function OwnFolderPage({ scope, side }: { scope: Scope; side: TabSide }) 
         standing={gone ? "empty" : standing === "empty" ? "list" : standing}
         lead={<Thing name="files" size={30} />}
         none="This folder is no longer there"
-        off={off ? off.split("\n") : []}
+        off={off}
         back={from}
         onRetry={() => reloadLibrary(scope)}
         onWake={() => wakeMachines(workspaceId)}

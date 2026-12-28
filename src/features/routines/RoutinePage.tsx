@@ -9,6 +9,7 @@ import type { Routine } from "../../lib/routines";
 import { planOf, planProblem } from "../../lib/schedule";
 import { zoneSaid } from "../../lib/time";
 import { savingOf } from "../../state/attempts";
+import { useAway } from "../../state/away";
 import { isOffIn } from "../../state/machineLists";
 import { machineName } from "../../state/machines";
 import { deleteRoutine, leaveRoutineEdit, runRoutine, saveRoutine, turnRoutine, useRoutines, useRoutinesAsked, useZoneOf, type RoutineForm } from "../../state/routines";
@@ -40,6 +41,7 @@ export function RoutinePage({ id, workspaceId, side }: PageProps & { id: string 
   const [sent, setSent] = useState(false);
   const { name, enabled, envId } = routine;
   const off = isOffIn(machines, envId);
+  const away = useAway(off ? [envId] : []);
   const editing = edit !== null;
   useEffect(() => (editing ? () => leaveRoutineEdit(saving) : undefined), [editing, saving]);
   const base = formOf(routine);
@@ -63,9 +65,7 @@ export function RoutinePage({ id, workspaceId, side }: PageProps & { id: string 
       of={placeLeft(workspaceId, "routines", id)}
       back={{ name: "Routines", go: back }}
       fact={
-        off ? (
-          `${machineName(envId)} is off`
-        ) : (
+        away ?? (
           <>
             <NextRun routine={routine} running={running} timeZone={timeZone} />
             {machines && machines.length > 1 && ` on ${machineName(envId)}`}
