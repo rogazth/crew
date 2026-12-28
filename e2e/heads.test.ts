@@ -54,7 +54,8 @@ const PLACES: Stop[] = [
   ["Services", back],
 ];
 const SETTINGS: Stop[] = [
-  ["Connectors", () => side("Settings")],
+  ["Appearance", () => side("Settings")],
+  ["Connectors", () => section("Settings", "Connectors")],
   [
     "Notes",
     async () => {

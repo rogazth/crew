@@ -15,7 +15,8 @@ export const group = (crew: Crew, name: string): Locator => settings(crew).getBy
 
 export async function openConnectors(crew: Crew) {
   await crew.window.getByRole("complementary", { name: "Sidebar" }).getByRole("button", { name: "Settings", exact: true }).click();
-  await settings(crew).getByRole("heading", { name: "Connectors" }).waitFor();
+  await sections(crew).getByRole("button", { name: "Connectors", exact: true }).click();
+  await settings(crew).getByRole("heading", { name: "Connectors", level: 1 }).waitFor();
 }
 
 export const connectorsOf = (crew: Crew) => crew.request<Connector[]>("connectors_list", {});

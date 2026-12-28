@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { Heading } from "../../kit/Heading";
 import { Icon } from "../../kit/Icon";
 import { PageHead } from "../../kit/Page";
 import { Row } from "../../kit/Row";
@@ -6,7 +7,7 @@ import { useMedia } from "../../kit/useMedia";
 import { endPeek } from "../../state/frame";
 import { matches, PHONE } from "../../lib/media";
 import { goInSettings, stepOutOfSettings, useSettings } from "../../state/settings";
-import { sectionOf, sections } from "./sections";
+import { sectionGroups, sectionOf } from "./sections";
 
 /** The way out of Settings: back to exactly where the person was. */
 export function SettingsBack({ className = "" }: { className?: string }) {
@@ -24,9 +25,10 @@ export function SettingsBack({ className = "" }: { className?: string }) {
 export function SettingsSide() {
   const at = useSettings((state) => sectionOf(state.section).id);
   const phone = useMedia(PHONE);
+  const groups = sectionGroups(phone);
   useEffect(() => {
     // On its network each would be waited for.
-    if (phone) for (const { page } of sections(phone)) void page.get().catch(() => {});
+    if (phone) for (const { sections } of sectionGroups(phone)) for (const { page } of sections) void page.get().catch(() => {});
   }, [phone]);
   return (
     <>
@@ -37,25 +39,31 @@ export function SettingsSide() {
       ) : (
         <>
           <div className="win-head" />
-          <SettingsBack className="mb-3 self-start" />
+          {/* A label brings its own room. */}
+          <SettingsBack className={`self-start ${groups.length > 1 ? "" : "mb-3"}`} />
         </>
       )}
       <nav aria-label="Settings">
-        {sections(phone).map(({ id, name, icon, apart }) => (
-          <Row
-            key={id}
-            className={apart ? "mt-3" : ""}
-            lead={<Icon name={icon} />}
-            name={name}
-            current={!phone && id === at}
-            // On the one that is open, it goes back to where that starts.
-            onClick={() => {
-              if (id === at) goInSettings(null);
-              else useSettings.setState({ section: id, inside: null, from: null, errand: null });
-              // On a phone they are a page of their own, and the section is the next.
-              if (matches(PHONE)) endPeek();
-            }}
-          />
+        {groups.map(({ group, sections }) => (
+          <section key={group} {...(groups.length > 1 && { "aria-label": group })}>
+            {/* One alone has nothing to be told from. */}
+            {groups.length > 1 && <Heading>{group}</Heading>}
+            {sections.map(({ id, name, icon }) => (
+              <Row
+                key={id}
+                lead={<Icon name={icon} />}
+                name={name}
+                current={!phone && id === at}
+                // On the one that is open, it goes back to where that starts.
+                onClick={() => {
+                  if (id === at) goInSettings(null);
+                  else useSettings.setState({ section: id, inside: null, from: null, errand: null });
+                  // On a phone they are a page of their own, and the section is the next.
+                  if (matches(PHONE)) endPeek();
+                }}
+              />
+            ))}
+          </section>
         ))}
       </nav>
     </>
