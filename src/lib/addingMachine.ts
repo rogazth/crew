@@ -18,26 +18,23 @@ export function reachOf(typed: string): Reach | null {
 /** What a machine is called at first: the first word of its address. One that is only numbers is called by all of it. */
 export const nameFor = ({ ssh }: Pick<Reach, "ssh">): string => (/^[\d.]+$|:/.test(ssh) ? ssh : ssh.split(".")[0]!);
 
-/** One that was found, to choose instead of typing it. `ip`: its address on Tailscale. */
-export type Found = Reach & { key: string; name: string; line: string; ip: string | null; /** Why it can't be added. */ off: string | null };
+/** One that was found in the person's Tailscale. `ip`: its address there. */
+export type Found = Reach & { key: string; name: string; line: string; os: string; ip: string; /** Why it can't be added. */ off: string | null };
 
 type Known = { ssh: string | null; host: string | null };
 
-/** The machines of the person's Tailscale and those their ssh knows by a name, each once, but for those that are in Crew. */
+/** The machines of the person's Tailscale, but for those that are in Crew and what is no machine to work on. The ssh of one the person has a name for
+ *  is that name's. */
 export function foundIn(devices: readonly TailscaleDevice[], hosts: readonly SshHost[], known: readonly Known[]): Found[] {
   const bare = (target: string) => target.replace(/^ssh:\/\//, "").replace(/^.*@/, "").replace(/:\d+$/, "");
   const added = new Set(known.flatMap(({ ssh, host }) => [ssh, host].flatMap((one) => (one ? [one, bare(one)] : []))));
-  const taken = new Set<string>();
   const found: Found[] = [];
-  for (const { self, ip, dns, host, os, reason } of devices) {
+  for (const { self, ip, dns, host, os: system, reason } of devices) {
+    const os = /^linux$/i.test(system) ? "Linux" : system;
+    if (/^(ios|android|tvos)$/i.test(os)) continue;
     const own = hosts.find(({ hostname, alias }) => [ip, dns, host].includes(hostname) || alias === host);
-    if (own) taken.add(own.alias);
     if (self || reason === "Added" || [ip, dns, host, own?.alias ?? ""].some((one) => added.has(one))) continue;
-    found.push({ key: `tailscale ${ip}`, name: host, line: reason ?? os, ip, off: reason, ssh: own?.alias ?? ip, user: own?.user ?? "", sshPort: null });
-  }
-  for (const { alias, hostname, user } of hosts) {
-    if (taken.has(alias) || added.has(alias) || added.has(hostname) || found.some(({ ip }) => ip === hostname)) continue;
-    found.push({ key: `ssh ${alias}`, name: alias, line: user ? `${user}@${hostname}` : hostname, ip: null, off: null, ssh: alias, user: "", sshPort: null });
+    found.push({ key: `tailscale ${ip}`, name: host, line: reason === "Off" ? "Off" : reason ? `${os}, only Linux can be added` : os, os, ip, off: reason, ssh: own?.alias ?? ip, user: own?.user ?? "", sshPort: null });
   }
   return found.sort((a, b) => Number(a.off !== null) - Number(b.off !== null));
 }

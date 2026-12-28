@@ -20,18 +20,18 @@ describe("an address", () => {
   });
 });
 
-it("finds each machine once, by the person's own way to it, and none that is in Crew", () => {
+it("finds the machines in Tailscale, by the person's own way to each, and none that is in Crew", () => {
   const hosts = [
     { alias: "box", hostname: "100.1.1.1", user: "root", port: 22 },
     { alias: "attic", hostname: "attic.example.com", user: "ana", port: 22 },
     { alias: "old", hostname: "100.1.1.3", user: "", port: 22 },
   ];
-  const devices = [device("phone", "100.1.1.9", { reason: "Only Linux can be added" }), device("falcon", "100.1.1.1"), device("old", "100.1.1.3"), device("me", "100.1.1.2", { self: true })];
+  const devices = [device("phone", "100.1.1.9", { os: "iOS", reason: "iOS isn't supported" }), device("mini", "100.1.1.8", { os: "macOS", reason: "macOS isn't supported" }), device("tower", "100.1.1.7", { reason: "Off", online: false }), device("falcon", "100.1.1.1"), device("old", "100.1.1.3"), device("me", "100.1.1.2", { self: true })];
   const found = foundIn(devices, hosts, [{ ssh: "root@old", host: "100.1.1.3" }]);
-  expect(found.map(({ name, ssh, ip, off }) => [name, ssh, ip, off])).toEqual([
-    ["falcon", "box", "100.1.1.1", null],
-    ["attic", "attic", null, null],
-    ["phone", "100.1.1.9", "100.1.1.9", "Only Linux can be added"],
+  expect(found.map(({ name, ssh, ip, line }) => [name, ssh, ip, line])).toEqual([
+    ["falcon", "box", "100.1.1.1", "Linux"],
+    ["mini", "100.1.1.8", "100.1.1.8", "macOS, only Linux can be added"],
+    ["tower", "100.1.1.7", "100.1.1.7", "Off"],
   ]);
 });
 

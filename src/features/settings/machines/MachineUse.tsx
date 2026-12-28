@@ -46,10 +46,10 @@ type AmountProps = { name: Name; share: number; fact: string | null; /** It has 
 function Amount({ name, share, fact, wide = false, children }: AmountProps) {
   return (
     <div role="group" aria-label={name} className={`flex flex-col rounded-r3 bg-card p-4 shadow-lift ${wide ? "gap-3 @min-[620px]:col-span-2" : "gap-4"}`}>
-      <div className="flex flex-col gap-1">
-        <h2 className="font-medium text-t2">{name}</h2>
+      <div className="flex flex-col">
+        <h2 className="text-label text-t3">{name}</h2>
         <div className="flex flex-wrap items-baseline justify-between gap-x-2">
-          <span className="text-title font-medium text-t1 tabular-nums">{percent(share)}</span>
+          <span className="font-medium text-t1 tabular-nums">{percent(share)}</span>
           <span className="min-w-0 text-label text-t3 tabular-nums">{fact}</span>
         </div>
       </div>

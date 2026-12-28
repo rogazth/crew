@@ -1,27 +1,29 @@
 import { create } from "zustand";
 import { client } from "../lib/client";
 import { getLinks, LOCAL, refreshRemotes } from "../lib/client/registry";
-import { foundIn, nameFor, reachOf, troubleOf, type Found, type Reach, type Steps, type Trouble } from "../lib/addingMachine";
+import { foundIn, nameFor, troubleOf, type Found, type Reach, type Steps, type Trouble } from "../lib/addingMachine";
 import { failureText } from "../lib/failure";
 import { remotesHost } from "../lib/host";
 import { PRETENDS } from "../lib/pretend";
 import type { RemoteEnv } from "../lib/protocol";
-import { DEFAULT_PORT, INSTALL_JOB } from "../lib/remotes";
+import { DEFAULT_PORT, INSTALL_JOB, type InstallStep, type Tailnet } from "../lib/remotes";
+import { useLooks } from "./looks";
 import { shareWith } from "./machineShare";
 import { putOnMachine } from "./workspaceMachines";
 
 type Adding = {
   stage: "choose" | "setup" | "done";
-  /** Null while they are looked for. */
-  found: Found[] | null;
-  typed: string;
-  /** The one that was chosen instead of typing. */
+  /** The person's Tailscale on this computer; null while it is looked at. */
+  net: Pick<Tailnet, "state" | "account" | "message"> | null;
+  /** The machines in it. */
+  found: Found[];
+  /** The one that was chosen. */
   picked: string | null;
   port: string;
   steps: Steps;
   trouble: Trouble | null;
   /** The one that is being set up: how it is reached, as it was asked. */
-  target: (Reach & { ip: string | null; name: string }) | null;
+  target: (Reach & { ip: string; name: string; os: string }) | null;
   made: RemoteEnv | null;
   name: string;
   /** What it runs, by its command. */
@@ -32,7 +34,7 @@ type Adding = {
   ending: boolean;
   problem: string | null;
 };
-const FRESH: Adding = { stage: "choose", found: null, typed: "", picked: null, port: String(DEFAULT_PORT), steps: {}, trouble: null, target: null, made: null, name: "", agents: [], shares: null, ending: false, problem: null };
+const FRESH: Adding = { stage: "choose", net: null, found: [], picked: null, port: String(DEFAULT_PORT), steps: {}, trouble: null, target: null, made: null, name: "", agents: [], shares: null, ending: false, problem: null };
 
 /** A machine on its way into Crew. */
 export const useAdding = create<Adding>()(() => FRESH);
@@ -45,20 +47,45 @@ let running = false;
 
 const inCrew = () => getLinks().map(({ ssh, host }) => ({ ssh, host }));
 
-/** Looks for the machines there are to choose from. */
+const EVERY_MS = 4000;
+const AWAY: Tailnet = { state: "missing", account: null, message: null, devices: [] };
+
+/** Looks at the person's Tailscale and the machines in it, once. */
 export async function lookForMachines() {
   const host = remotesHost();
-  if (!host) return set({ found: [] });
-  const [net, hosts] = await Promise.all([host.tailnet().catch(() => null), host.sshHosts().catch(() => [])]);
-  set({ found: foundIn(net?.devices ?? [], hosts, inCrew()) });
+  const { seen } = useLooks.getState();
+  const failed = (failure: unknown): Tailnet => ({ ...AWAY, state: "error", message: failureText(failure) });
+  const [net, hosts] = seen ? [seen.tailnet, []] : host ? await Promise.all([host.tailnet().catch(failed), host.sshHosts().catch(() => [])]) : [AWAY, []];
+  if (useLooks.getState().seen !== seen || get().stage !== "choose") return;
+  if (!net) return set({ net, found: [], picked: null });
+  const found = foundIn(net.devices, hosts, seen ? [] : inCrew());
+  set(({ picked }) => ({ net: { state: net.state, account: net.account, message: net.message }, found, picked: found.some(({ key, off }) => key === picked && off === null) ? picked : null }));
 }
 
+/** Looks again and again, for what is missing is done elsewhere: in Tailscale, or on the machine that is to come. */
+function keepLooking(): () => void {
+  let timer: ReturnType<typeof setTimeout>;
+  let left = false;
+  const look = async () => {
+    if (get().stage === "choose") await lookForMachines();
+    if (!left) timer = setTimeout(look, EVERY_MS);
+  };
+  void look();
+  const other = useLooks.subscribe(({ seen }, before) => void (seen !== before.seen && lookForMachines()));
+  return () => {
+    left = true;
+    clearTimeout(timer);
+    other();
+  };
+}
+
+/** What acts it out, while the machines are looked at another way. */
+const actsNow = () => (useLooks.getState().seen ? useLooks.getState().acts : null);
+
 /** What it would go on with; null while there is nothing it could. */
-export function targetIn({ typed, picked, found }: Pick<Adding, "typed" | "picked" | "found">): Adding["target"] {
+export function targetIn({ picked, found }: Pick<Adding, "picked" | "found">): Adding["target"] {
   const one = found?.find(({ key }) => key === picked);
-  if (one) return { ssh: one.ssh, user: one.user, sshPort: one.sshPort, ip: one.ip, name: nameFor({ ssh: one.name }) };
-  const reach = reachOf(typed);
-  return reach && { ...reach, ip: null, name: nameFor(reach) };
+  return one ? { ssh: one.ssh, user: one.user, sshPort: one.sshPort, ip: one.ip, os: one.os, name: nameFor({ ssh: one.name }) } : null;
 }
 
 export const portIn = (typed: string): number | null => (/^\d+$/.test(typed) && Number(typed) > 0 && Number(typed) < 65535 ? Number(typed) : null);
@@ -66,16 +93,18 @@ export const portIn = (typed: string): number | null => (/^\d+$/.test(typed) && 
 /** Starts over, hearing how it goes. The answer ends it, and what is under way with it. */
 export function startAdding(): () => void {
   set(FRESH, true);
-  void lookForMachines();
+  const rest = keepLooking();
   const stop = remotesHost()?.onProgress((step) => {
-    if (step.job !== INSTALL_JOB || !running) return;
-    set(({ steps }) => ({ steps: { ...steps, [step.id]: step } }));
+    if (step.job === INSTALL_JOB && running) hear(step);
   });
   return () => {
+    rest();
     stop?.();
     void stopSetup();
   };
 }
+
+const hear = (step: InstallStep) => set(({ steps }) => ({ steps: { ...steps, [step.id]: step } }));
 
 async function stopSetup() {
   turn++;
@@ -93,19 +122,23 @@ async function heard(what: "clis" | "error") {
 /** Sets it up, or tries again. */
 export async function setUp() {
   const host = remotesHost();
+  const acts = actsNow();
   const { stage, target: before } = get();
   const target = stage === "setup" ? before : targetIn(get());
   const port = portIn(get().port);
-  if (!host || !target || port === null || running) return;
+  if ((!host && !acts) || !target || port === null || running) return;
   const mine = ++turn;
   running = true;
   set({ stage: "setup", target, steps: {}, trouble: null });
   try {
-    const made = await host.install({ name: target.name, ssh: target.ssh, user: target.user, port, ...(target.ip && { tailnetIp: target.ip }), ...(target.sshPort && { sshPort: target.sshPort }) });
+    const made = acts
+      ? await acts.install(target, (step) => mine === turn && hear(step))
+      : await host!.install({ name: target.name, ssh: target.ssh, user: target.user, port, tailnetIp: target.ip, ...(target.sshPort && { sshPort: target.sshPort }) });
     await heard("clis");
     if (mine !== turn) return;
     const said = get().steps.clis?.detail ?? "";
     set({ stage: "done", made, name: made.name, agents: said === "none found" ? [] : said.split(",").flatMap((one) => one.trim() || []) });
+    if (acts) return set({ shares: true });
     await refreshRemotes();
     const shares = await shareWith(made.id).catch(() => false);
     if (mine === turn) set({ shares });
@@ -130,6 +163,8 @@ export async function chooseAgain() {
 export async function endAdding(workspaceId: string | null): Promise<boolean> {
   const { made, name, shares, ending } = get();
   if (!made || ending) return false;
+  const acts = actsNow();
+  if (acts) return acts.machine(made.id, { name: name.trim() || made.name });
   set({ ending: true, problem: null });
   try {
     if (name.trim() && name.trim() !== made.name) {

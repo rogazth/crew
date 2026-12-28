@@ -10,7 +10,8 @@ import { Page, PageHead, PagePart } from "../../../kit/Page";
 import { Spinner } from "../../../kit/Signal";
 import { Tile } from "../../../kit/Tile";
 import { reconnect, remotesLoaded } from "../../../lib/client/registry";
-import { useIsCentral, useKeeps, useMachinesSeen, useSaidHere, useWorkspacesOn, type MachineNow } from "../../../state/machineList";
+import { useIsCentral } from "../../../state/centralMove";
+import { useKeeps, useMachinesSeen, useSaidHere, useWorkspacesOn, type MachineNow } from "../../../state/machineList";
 import { removeMachine, useMachineWork } from "../../../state/machineWork";
 import { goInSettings } from "../../../state/settings";
 import { useWorkspaces } from "../../../state/workspaces";
@@ -22,6 +23,7 @@ import { ProvidersOn } from "./ProvidersOn";
 import { useRestart } from "./Restart";
 import { RunsOn } from "./RunsOn";
 import { UpdateButton } from "./UpdateButton";
+import { useMakeCentral } from "./useMakeCentral";
 import { useLine } from "./words";
 
 const back = { name: "Machines", go: () => goInSettings(null) };
@@ -53,6 +55,7 @@ function Shown({ machine }: { machine: MachineNow }) {
   const [open, setOpen] = useState(false);
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
   const restart = useRestart(machine, actions);
+  const make = useMakeCentral(machine);
   const facts = [
     ["Status", busy || waits ? line : local && here ? "This computer" : how],
     ...(where ? ([["Address", where]] as const) : []),
@@ -66,14 +69,17 @@ function Shown({ machine }: { machine: MachineNow }) {
         {(busy || standing === "connecting") && <Spinner />}
         {!busy && newer && <UpdateButton machine={machine} waits={waits} small={false} />}
         {!busy && standing === "off" && <Button onClick={() => reconnect(id)}>Try again</Button>}
-        {!local && (
+        {(!local || make.item) && (
           <div ref={setActions} className="flex">
             <ButtonGroup>
-              <Actions machine={machine} keeps={keeps} disabled={busy}>
-                <MenuItem icon="edit" onClick={() => setOpen(true)}>
-                  Edit
-                </MenuItem>
-                {restart.item}
+              <Actions machine={machine} keeps={keeps || central || local} disabled={busy}>
+                {!local && (
+                  <MenuItem icon="edit" onClick={() => setOpen(true)}>
+                    Edit
+                  </MenuItem>
+                )}
+                {make.item}
+                {!local && restart.item}
               </Actions>
             </ButtonGroup>
           </div>
@@ -85,6 +91,7 @@ function Shown({ machine }: { machine: MachineNow }) {
           {line}
         </p>
       )}
+      {make.note}
       {standing === "on" && (
         <>
           <MachineUse envId={id} />
@@ -95,6 +102,7 @@ function Shown({ machine }: { machine: MachineNow }) {
       <OnIt id={id} />
       <Facts facts={bad ? facts.slice(1) : facts} />
       {!local && <EditMachine open={open} machine={machine} onDone={() => setOpen(false)} />}
+      {make.asking}
     </Page>
   );
 }

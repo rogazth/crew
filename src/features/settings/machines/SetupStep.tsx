@@ -1,41 +1,23 @@
 import { CopyButton } from "../../../kit/CopyButton";
 import { Field } from "../../../kit/Field";
 import { FormField } from "../../../kit/Form";
-import { Icon } from "../../../kit/Icon";
-import { Spinner } from "../../../kit/Signal";
-import { shownSteps, type Shown, type Trouble } from "../../../lib/addingMachine";
+import { shownSteps, type Trouble } from "../../../lib/addingMachine";
 import { useAdding } from "../../../state/machineAdding";
+import { Doing } from "./Doing";
+import { Joined } from "./Joined";
 import { Step } from "./Step";
 
 /** What is done on it, as it is done. What stops it is said in the person's words, with what they can do. */
 export function SetupStep({ onGo }: { onGo: () => void }) {
   const { steps, target, trouble } = useAdding();
   return (
-    <Step words={trouble ? trouble.title : `Setting up ${target?.name ?? "it"}`} onGo={onGo}>
+    <Step words={trouble ? trouble.title : `Setting up ${target?.name ?? "it"}`} art={!trouble && <Joined os={target?.os ?? ""} live />} onGo={onGo}>
       {trouble ? (
         <Mending trouble={trouble} />
       ) : (
-        <ol aria-label="What is being done" className="flex flex-col gap-1">
-          {shownSteps(steps).map((step) => (
-            <Line key={step.name} step={step} />
-          ))}
-        </ol>
+        <Doing steps={shownSteps(steps)} />
       )}
     </Step>
-  );
-}
-
-function Line({ step: { name, state, part } }: { step: Shown }) {
-  const past = state === "done" || state === "there";
-  return (
-    <li aria-current={state === "doing" ? "step" : undefined} className={`flex h-8 items-center gap-2.5 transition-colors duration-200 ${state === "todo" ? "text-t3" : "text-t1"}`}>
-      <span className="grid size-4 flex-none place-items-center">
-        {state === "doing" ? <Spinner /> : past ? <Icon name="check" size={15} /> : <span className="size-1.5 rounded-full bg-faint" />}
-      </span>
-      {name}
-      {state === "there" && <span className="text-label text-t3">There already</span>}
-      {part !== null && <span className="text-label text-t3 tabular-nums">{Math.round(part * 100)}%</span>}
-    </li>
   );
 }
 

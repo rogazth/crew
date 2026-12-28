@@ -1,4 +1,4 @@
-// Settings' Machines: the list with this one first, the page of one, and adding one, from its address to its place in the workspace it was wanted
+// Settings' Machines: the list with this one first, the page of one, and adding one, from the person's Tailscale to its place in the workspace it was wanted
 // for. What is done on it over ssh is acted out in the app's main, so each trouble can be had: no ssh leaves the sandbox. The machine itself is
 // another crewd. With E2E_REMOTE_CREWD that one is older; with E2E_SHOTS=<dir> it leaves pictures there.
 import assert from "node:assert/strict";
@@ -22,7 +22,7 @@ const row = (name: string) => page().getByRole("list", { name: "Machines" }).get
 const press = (key: string) => crew.window.keyboard.press(key);
 const adding = () => crew.window.getByRole("dialog", { name: "Add machine" });
 const next = (name: string) => adding().getByRole("button", { name, exact: true });
-const address = () => adding().getByRole("textbox", { name: "Address" });
+const found = () => adding().getByRole("radiogroup", { name: "In your network" }).getByRole("radio");
 
 async function shot(name: string) {
   if (!SHOTS) return;
@@ -99,8 +99,8 @@ before(async () => {
   await crew.app.evaluate(({ ipcMain }) => {
     for (const channel of ["remotes:tailnet", "remotes:ssh-hosts"]) ipcMain.removeHandler(channel);
     const device = (host: string, ip: string, more: object = {}) => ({ host, dns: `${host}.example.ts.net`, ip, os: "Linux", online: true, self: false, relay: false, reason: null, ...more });
-    ipcMain.handle("remotes:tailnet", () => ({ state: "running", account: "ana@example.com", message: null, devices: [device("this", "127.0.0.2", { self: true }), device("studio", "100.64.0.7"), device("anas-phone", "100.64.0.9", { os: "iOS", reason: "Only Linux can be added" })] }));
-    ipcMain.handle("remotes:ssh-hosts", () => [{ alias: "garage", hostname: "garage.example.com", user: "ana", port: 22 }]);
+    ipcMain.handle("remotes:tailnet", () => ({ state: "running", account: "ana@example.com", message: null, devices: [device("this", "127.0.0.2", { self: true }), device("studio", "100.64.0.7"), device("falcon", "100.64.0.8"), device("mini", "100.64.0.10", { os: "macOS", reason: "macOS isn’t supported" }), device("anas-phone", "100.64.0.9", { os: "iOS", reason: "iOS isn’t supported" })] }));
+    ipcMain.handle("remotes:ssh-hosts", () => [{ alias: "garage", hostname: "garage.example.com", user: "ana", port: 22 }, { alias: "falcon", hostname: "falcon.example.ts.net", user: "ana", port: 2222 }]);
   });
   await crew.reload();
 });
@@ -203,19 +203,16 @@ test("the page of one: what it uses, with what was before, and the services that
 
 test("what goes wrong says what to do, asks for what only the person knows, and is tried again", async () => {
   await page().getByRole("button", { name: "Add machine" }).click();
-  await waitFor(() => address().evaluate((field) => field === document.activeElement), { message: "the keys are in the field" });
-  const found = adding().getByRole("radiogroup", { name: "Found" }).getByRole("radio");
-  await found.first().waitFor();
-  assert.deepEqual((await found.allInnerTexts()).map((text) => text.split("\n")[0]), ["studio", "garage", "anas-phone"]);
-  assert.ok(await found.last().isDisabled());
+  await found().first().waitFor();
+  assert.deepEqual((await found().allInnerTexts()).map((text) => text.split("\n")[0]), ["studio", "falcon", "mini"], "those in Tailscale, and no phone");
+  assert.ok(await found().last().isDisabled());
+  assert.equal(await adding().getByRole("textbox").count(), 0, "there is no address to type");
   await shot("add-choose");
-  assert.ok(await next("Continue").isDisabled());
-  await address().fill("two words");
   assert.ok(await next("Continue").isDisabled());
 
   await willBe({ fails: "ana@falcon: Permission denied (publickey).", code: "auth", at: "ssh", fix: "ssh-copy-id ana@falcon" });
-  await address().fill("ana@falcon.example.com:2222");
-  await press("Enter");
+  await found().nth(1).click();
+  await next("Continue").click();
   await adding().getByRole("heading", { name: "It refused the sign-in" }).waitFor();
   await adding().getByText("ssh-copy-id ana@falcon").waitFor();
   await shot("add-trouble");
@@ -229,13 +226,13 @@ test("what goes wrong says what to do, asks for what only the person knows, and 
   await adding().getByRole("heading", { name: "It can’t be set up" }).waitFor();
   const all = await asked();
   assert.deepEqual(all.map(({ ssh, user, port, sshPort, name }) => [ssh, user, port, sshPort, name]), [
-    ["falcon.example.com", "ana", 17877, 2222, "falcon"],
-    ["falcon.example.com", "root", 17877, 2222, "falcon"],
-    ["falcon.example.com", "root", 18000, 2222, "falcon"],
+    ["falcon", "ana", 17877, undefined, "falcon"],
+    ["falcon", "root", 17877, undefined, "falcon"],
+    ["falcon", "root", 18000, undefined, "falcon"],
   ]);
 
   await next("Back").click();
-  assert.equal(await address().inputValue(), "ana@falcon.example.com:2222");
+  assert.equal(await found().nth(1).getAttribute("aria-checked"), "true", "it is still the one");
   await willBe({ waits: true });
   await next("Continue").click();
   await adding().getByText("37%").waitFor();
@@ -244,6 +241,34 @@ test("what goes wrong says what to do, asks for what only the person knows, and 
   await adding().waitFor({ state: "detached" });
   await waitFor(() => crew.app.evaluate(() => (globalThis as unknown as { cancelled: number }).cancelled > 0), { message: "it is stopped" });
   assert.equal((await crew.request<unknown[]>("remote_list")).length, 1);
+});
+
+test("without Tailscale, or with nobody else in it, adding one says what to do and goes on by itself", async () => {
+  type Net = { state: string; account: string | null; message: string | null; devices: object[] };
+  const tailnetIs = (net: Net) =>
+    crew.app.evaluate(({ ipcMain }, now) => {
+      const held = globalThis as unknown as { tailnet?: unknown };
+      const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, unknown> })._invokeHandlers;
+      held.tailnet ??= handlers.get("remotes:tailnet");
+      if (now) handlers.set("remotes:tailnet", () => now);
+    }, net);
+  await tailnetIs({ state: "missing", account: null, message: "Tailscale is not installed", devices: [] });
+  await page().getByRole("button", { name: "Add machine" }).click();
+  await adding().getByRole("heading", { name: "Your machines find each other over Tailscale" }).waitFor();
+  await next("Get Tailscale").waitFor();
+  await shot("add-missing");
+  await tailnetIs({ state: "stopped", account: null, message: "Tailscale is signed out", devices: [] });
+  await adding().getByRole("heading", { name: "Tailscale is signed out" }).waitFor();
+  await tailnetIs({ state: "running", account: "ana@example.com", message: null, devices: [] });
+  await adding().getByRole("heading", { name: "No other machine in your network" }).waitFor();
+  await adding().getByText("ana@example.com").waitFor();
+  await shot("add-alone");
+  await crew.app.evaluate(({ ipcMain }) => {
+    (ipcMain as unknown as { _invokeHandlers: Map<string, unknown> })._invokeHandlers.set("remotes:tailnet", (globalThis as unknown as { tailnet: unknown }).tailnet);
+  });
+  await found().first().waitFor();
+  await press("Escape");
+  await adding().waitFor({ state: "detached" });
 });
 
 test("one that is new is wanted for a workspace: it is there once it is in Crew, without asking twice", async () => {

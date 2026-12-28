@@ -2,10 +2,14 @@ import { useEffect } from "react";
 import { Button } from "../../../kit/Button";
 import { Dialog, DialogFoot } from "../../../kit/Dialog";
 import { StepBars, StepStage } from "../../../kit/Steps";
+import { openUrl } from "../../../lib/host";
 import { PRETENDS } from "../../../lib/pretend";
 import { chooseAgain, endAdding, portIn, setUp, startAdding, targetIn, useAdding } from "../../../state/machineAdding";
 import { backToWorkspace, useSettings } from "../../../state/settings";
+import { useLooks } from "../../../state/looks";
 import { useWorkspaces } from "../../../state/workspaces";
+import { Looks } from "../Looks";
+import { DOWNLOAD } from "../network/tailscale";
 import { ChooseStep } from "./ChooseStep";
 import { ReadyStep } from "./ReadyStep";
 import { SetupStep } from "./SetupStep";
@@ -20,12 +24,19 @@ function shut() {
   useSettings.setState({ inside: null, from: made?.id ?? null });
 }
 
+/** Its page, where it is got. What is under way there is seen here once it is. */
+function getTailscale() {
+  const { seen, acts } = useLooks.getState();
+  if (seen) acts?.join();
+  else void openUrl(DOWNLOAD);
+}
+
 const none = { on: false, question: "", onStay: () => {}, onDiscard: () => {} };
 
-/** A machine is added in steps: how to reach it, what is done on it, and what it is called. */
+/** A machine is added in steps: how to reach it, what is done on it, and what it is called. It is one of those in the person's Tailscale. */
 export function AddMachine({ open }: { open: boolean }) {
   const adding = useAdding();
-  const { stage, trouble, port, ending, problem, shares } = adding;
+  const { stage, trouble, port, ending, problem, shares, net } = adding;
   const errand = useSettings((state) => state.errand);
   const place = useWorkspaces((state) => state.list.find(({ id }) => id === errand)?.name);
   useEffect(() => (open ? startAdding() : undefined), [open]);
@@ -44,7 +55,7 @@ export function AddMachine({ open }: { open: boolean }) {
       open={open}
       label="Add machine"
       width={480}
-      tall={460}
+      tall={560}
       head={<StepBars steps={STEPS} now={at} onGo={stage === "setup" ? () => void chooseAgain() : null} />}
       foot={
         <DialogFoot
@@ -59,11 +70,16 @@ export function AddMachine({ open }: { open: boolean }) {
             )
           }
         >
-          {stage === "choose" && (
-            <Button small look="main" disabled={!able} onClick={go}>
-              Continue
-            </Button>
-          )}
+          {stage === "choose" &&
+            (net?.state === "missing" ? (
+              <Button data-first small look="main" onClick={getTailscale}>
+                Get Tailscale
+              </Button>
+            ) : (
+              <Button small look="main" disabled={!able} onClick={go}>
+                Continue
+              </Button>
+            ))}
           {stage === "setup" && trouble && (
             <Button small look="main" disabled={!able} onClick={go}>
               Try again
@@ -84,6 +100,8 @@ export function AddMachine({ open }: { open: boolean }) {
       <StepStage of={stage} back={stage === "choose"}>
         {stage === "choose" ? <ChooseStep onGo={go} /> : stage === "setup" ? <SetupStep onGo={go} /> : <ReadyStep onGo={go} />}
       </StepStage>
+      {/* Not once one is on its way: what is acted out would end as if it were there. */}
+      {stage === "choose" && <Looks inside />}
     </Dialog>
   );
 }

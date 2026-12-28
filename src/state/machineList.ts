@@ -87,12 +87,6 @@ export function useKeeper(): string | null {
 }
 export const useKeeps = (envId: string): boolean => useKeeper() === envId;
 
-/** The same, where there is another it could be. */
-export function useIsCentral(envId: string): boolean {
-  const several = useMachinesSeen().length > 1;
-  return useKeeps(envId) && several;
-}
-
 /** The workspaces that are on a machine, but for Home, which is on every one. */
 export function useWorkspacesOn(envId: string) {
   const list = useWorkspaces((state) => state.list);

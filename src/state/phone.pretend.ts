@@ -4,7 +4,7 @@ import { remotesHost } from "../lib/host";
 import { ON_PHONE } from "../lib/phoneHost";
 import type { PhoneNeed, PhoneStatus } from "../lib/protocol";
 import { usePhone } from "./phone";
-import { NOBODY, type Look } from "./looks";
+import { NOBODY, useLooks, type Look } from "./looks";
 
 /**
  * Acted out: the person's phone on a machine whose Crew is from before that, and in the looks of Preview. Nothing is turned on, off or changed in
@@ -100,6 +100,12 @@ export function showPhone(look: Look) {
   const [needs = null] = acting.needs;
   say(NOBODY, needs ? { ...OFF, on: true, needs, account: needs.kind === "https" ? SAMPLE.account : null } : look === "ready" ? { ...OFF, ...SAMPLE, on: true, ready: true } : OFF);
   usePhone.setState({ setting: needs ? NOBODY : null, another: false });
+}
+
+/** Another machine serves it: its new address, if it is on. Only in a look, for that address is of nobody. */
+export function movePhone(name: string): string | null {
+  if (useLooks.getState().look === "real" || !actingOf(NOBODY).status.ready) return null;
+  return say(NOBODY, { address: `https://${name}.tail1a2b.ts.net` }).address;
 }
 
 /** A page of Tailscale was to be opened: here it is as if one had come back from it. */

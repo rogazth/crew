@@ -5,7 +5,8 @@ import { Spinner } from "../../../kit/Signal";
 import { Tag } from "../../../kit/Tag";
 import { useLanding } from "../../../kit/useLanding";
 import { reconnect } from "../../../lib/client/registry";
-import { useIsCentral, type MachineNow } from "../../../state/machineList";
+import { useCentralMove, useIsCentral } from "../../../state/centralMove";
+import type { MachineNow } from "../../../state/machineList";
 import { goInSettings } from "../../../state/settings";
 import { MachineTile } from "./MachineTile";
 import { useFigures } from "./figures";
@@ -17,8 +18,12 @@ import { useLine } from "./words";
 /** One of the person's machines, in their list: which it is, how many services it runs and what it uses. One that is off lies flat. */
 export function MachineCard({ machine, here, from }: { machine: MachineNow; here: boolean; from: boolean }) {
   const open = useLanding<HTMLButtonElement>(from);
-  const { line, bad, busy, waits } = useLine(machine, here);
+  const said = useLine(machine, here);
   const { id, name, local, standing, newer, error } = machine;
+  const move = useCentralMove((state) => (state.move?.to === id ? state.move.state : null));
+  const { busy, waits } = said;
+  const bad = said.bad || move === "stuck";
+  const line = move === "stuck" ? "Move not finished" : move === "going" ? "Moving Central here" : said.line;
   const off = standing === "off" && !busy;
   const on = standing === "on" && !busy;
   const figures = useFigures(id, on);
@@ -38,7 +43,7 @@ export function MachineCard({ machine, here, from }: { machine: MachineNow; here
         <MachineTile local={local} off={off} size={40} />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-2">
-            <span className={`truncate text-head font-medium ${off ? "text-t2" : "text-t1"}`}>{name}</span>
+            <span className={`truncate font-medium ${off ? "text-t2" : "text-t1"}`}>{name}</span>
             {central && <Tag>Central</Tag>}
           </span>
           <span data-line className={`truncate text-label ${bad ? "text-bad" : "text-t3"}`}>

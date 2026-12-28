@@ -14,12 +14,13 @@ const SPOTS = [
 
 /**
  * Things that are one network: something in the middle, and lines to what it reaches. They come one by one, and something goes along the lines, once,
- * or for as long as it is `live`.
- * `live` can be only the line of one, by its place. `apart`: there are no lines, for nothing is joined yet.
+ * or for as long as it is `live`: all of them, or that of one, by its place. `apart`: there are no lines, for nothing is joined yet. `snug`: no
+ * taller than how many there are.
  */
-export function Net({ middle, around, live = false, apart = false }: { middle: ReactNode; around: readonly ReactNode[]; live?: boolean | number; apart?: boolean }) {
+export function Net({ middle, around, live = false, apart = false, snug = false }: { middle: ReactNode; around: readonly ReactNode[]; live?: boolean | number; apart?: boolean; snug?: boolean }) {
+  const [top, high] = !snug || around.length > 4 ? [0, HIGH] : around.length > 2 ? [0, 128] : [56, 72];
   return (
-    <span aria-hidden data-live={live === true || undefined} style={{ width: WIDE, height: HIGH }} className="net relative block max-w-full flex-none">
+    <span aria-hidden data-live={live === true || undefined} style={{ width: WIDE, height: HIGH, marginTop: -top, marginBottom: top + high - HIGH }} className="net relative block max-w-full flex-none">
       <svg width={WIDE} height={HIGH} viewBox={`0 0 ${WIDE} ${HIGH}`} fill="none" className="absolute inset-0">
         {!apart &&
           around.slice(0, SPOTS.length).map((_, at) => {

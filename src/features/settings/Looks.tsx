@@ -24,7 +24,7 @@ export function Looks({ inside = false }: { inside?: boolean }) {
   const acts = useLooks((state) => state.acts);
   if (!acts) return null;
   return (
-    <div className={`flex items-center gap-2 text-label text-t3 ${inside ? "mt-6 border-t border-line pt-3" : "fixed right-6 bottom-5 z-20 rounded-r3 bg-card py-1.5 pr-1.5 pl-3 shadow-float in-data-phone:right-4 in-data-phone:bottom-[calc(16px+env(safe-area-inset-bottom))]"}`}>
+    <div className={`flex items-center gap-2 text-label text-t3 ${inside ? "border-t border-line px-5 py-2" : "fixed right-6 bottom-5 z-20 rounded-r3 bg-card py-1.5 pr-1.5 pl-3 shadow-float in-data-phone:right-4 in-data-phone:bottom-[calc(16px+env(safe-area-inset-bottom))]"}`}>
       {NAME}
       <Select label={NAME} options={LOOKS} value={look} className="w-52" onChange={acts.show} />
     </div>
