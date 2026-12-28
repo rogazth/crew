@@ -1,4 +1,5 @@
 import { Suspense, useEffect, useRef } from "react";
+import { PageSoon } from "../../kit/PageSoon";
 import { goInSettings, keysBeforeSettings, settingsOpen, stepOutOfSettings, useSettings } from "../../state/settings";
 import { useEscape } from "../../state/subviews";
 import { sectionOf } from "./sections";
@@ -9,7 +10,7 @@ if (settingsOpen()) void sectionOf(useSettings.getState().section).page.get().ca
 
 /** The open section, over the window's middle and its right side, which stay under it as they were. `alone`: the sidebar is out of sight, and the way back with it. */
 export function SettingsPage({ alone }: { alone: boolean }) {
-  const { page } = sectionOf(useSettings((state) => state.section));
+  const { page, name } = sectionOf(useSettings((state) => state.section));
   const sheet = useRef<HTMLElement>(null);
   useEscape(
     () => true,
@@ -24,7 +25,7 @@ export function SettingsPage({ alone }: { alone: boolean }) {
   return (
     <main ref={sheet} aria-label="Settings" tabIndex={-1} className="win-settings [--page-column:864px]">
       <div className="win-strip">{alone && <SettingsBack className="-ml-1.5" />}</div>
-      <Suspense>
+      <Suspense fallback={<PageSoon title={name} />}>
         <page.Part />
       </Suspense>
     </main>

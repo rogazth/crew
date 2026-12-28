@@ -5,6 +5,7 @@ import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { codeNow, followCode } from "./code.mjs";
 import { readOwner, refusal } from "./gate.mjs";
 import { currentOf, dropOld, pointTo, releasesIn } from "./releases.mjs";
 import { phoneServer } from "./server.mjs";
@@ -64,6 +65,38 @@ describe("who gets in", () => {
     const status = { Self: { UserID: 7, DNSName: "Box.tail1.ts.net." }, User: { 7: { LoginName: "Me@example.com" }, 8: { LoginName: "you@example.com" } } };
     expect(await readOwner(async () => JSON.stringify(status))).toEqual(OWNER);
     await expect(readOwner(async () => JSON.stringify({ Self: {} }))).rejects.toThrow("signed in");
+  });
+});
+
+describe("the code it is made of", () => {
+  const tick = (ms) => new Promise((over) => setTimeout(over, ms));
+
+  it("tells a change, and not one in a test", () => {
+    mkdirSync(join(home, "src"));
+    writeFileSync(join(home, "src/a.ts"), "1");
+    const before = codeNow(home);
+    writeFileSync(join(home, "src/a.test.ts"), "1");
+    expect(codeNow(home)).toBe(before);
+    writeFileSync(join(home, "src/a.ts"), "22");
+    expect(codeNow(home)).not.toBe(before);
+  });
+
+  it("compiles once it rests, and not again what did not come out", async () => {
+    let code = "a";
+    const compiled = [];
+    const made = { b: null, c: "c" };
+    const stop = followCode({ read: () => code, code: "a", look: 5, rest: 60, apart: 0, compile: async () => (compiled.push(code), made[code]) });
+    await tick(100);
+    expect(compiled).toEqual([]);
+    code = "half";
+    await tick(25);
+    code = "b";
+    await tick(200);
+    expect(compiled).toEqual(["b"]);
+    code = "c";
+    await tick(200);
+    stop();
+    expect(compiled).toEqual(["b", "c"]);
   });
 });
 
@@ -233,6 +266,7 @@ async function fakeCrewd() {
   fake.on("upgrade", (request, socket) => {
     sockets.add(socket);
     socket.on("error", () => {});
+    socket.on("end", () => socket.destroy());
     socket.on("close", () => sockets.delete(socket));
     const accept = createHash("sha1").update(`${request.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);

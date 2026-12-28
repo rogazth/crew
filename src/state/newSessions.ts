@@ -9,7 +9,7 @@ import type { Session } from "../lib/types";
 import { openChatDraft, send, sendWaiting } from "./composer";
 import { blankOf, forgetBlank, keepBlank, useBlanks } from "./blanks";
 import { followDraft } from "./draftFiles";
-import { draftOf, hasDraft, isBlank, moveDraft, startDraft, useDrafts } from "./drafts";
+import { canSend, draftOf, hasDraft, isBlank, moveDraft, startDraft, useDrafts } from "./drafts";
 import { passField, toField } from "./fieldFocus";
 import { machineName } from "./machines";
 import { agentsOn, choose, readInstalled, useAgents } from "./models";
@@ -299,7 +299,7 @@ export async function placeNew(id: string, where: { envId: string; worktree: str
 /** Sends what is written, as soon as there is a session to send it to. */
 export function sendWritten(id: string) {
   if (unsaidNow(id)?.made !== false) return send(id);
-  if (isBlank(draftOf(useDrafts.getState(), id))) return;
+  if (!canSend(draftOf(useDrafts.getState(), id))) return;
   eager.add(id);
   tryAgain(id);
 }

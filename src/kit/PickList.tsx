@@ -1,4 +1,5 @@
 import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
+import { byMouse, matches, PHONE } from "../lib/media";
 import { Card, CardRow } from "./Card";
 import { SearchField } from "./Field";
 import { Icon, type IconName } from "./Icon";
@@ -57,7 +58,9 @@ type PickListProps = {
 export function PickList({ label, hint, query, onQuery, view, choices, onPick, onOpen, onLeave, onComplete, onChoose, onGo, starts = true, above, head, children }: PickListProps) {
   const listId = useId();
   // Once nothing is over it, the keys are its.
-  const field = useLanding<HTMLInputElement>(!above);
+  // On a phone the keyboard would be over what there is to choose.
+  const types = !above && !matches(PHONE);
+  const field = useLanding<HTMLInputElement>(types);
   const [lit, setLit] = useState<string | null>(null);
   const at = Math.max(starts ? 0 : -1, choices.findIndex((choice) => choice.id === lit));
   const rowId = (row: number) => `${listId}-${row}`;
@@ -94,8 +97,9 @@ export function PickList({ label, hint, query, onQuery, view, choices, onPick, o
       {above && <div className="mb-3 flex-none">{above}</div>}
       <SearchField
         ref={field}
-        data-first
-        autoFocus={!above}
+        data-find
+        data-first={types || undefined}
+        autoFocus={types}
         role="combobox"
         aria-label={hint}
         aria-expanded
@@ -140,7 +144,7 @@ export function PickList({ label, hint, query, onQuery, view, choices, onPick, o
                     lit={first + row === at}
                     // The keys stay in the field.
                     onMouseDown={(event) => event.preventDefault()}
-                    onPointerMove={(event) => (event.movementX || event.movementY) && setLit(choice.id)}
+                    onPointerMove={(event) => byMouse(event) && (event.movementX || event.movementY) && setLit(choice.id)}
                     onClick={(event) => !choice.off && onPick(choice.id, event.detail > 1)}
                   >
                     {choice.said && <span className="flex-none text-label text-t3">{choice.said}</span>}

@@ -1,11 +1,14 @@
-import { endPeek } from "../../state/frame";
+import { matches, PHONE } from "../../lib/media";
+import { endPeek, startPeek } from "../../state/frame";
 import { goBack, goInside, subviewOf, useSubviews } from "../../state/subviews";
 import { activeTab, openPlace, openSession, stripOf, useTabs, type Place, type TabSide } from "../../state/tabs";
 import { activateWorkspace } from "../../state/workspaces";
 
 export function goToWorkspace(workspaceId: string) {
   activateWorkspace(workspaceId);
-  endPeek();
+  // On a phone a workspace is its list, and what is opened goes over it.
+  if (matches(PHONE)) startPeek(true);
+  else endPeek();
 }
 
 export function goToChat(workspaceId: string, id: string, side?: TabSide) {

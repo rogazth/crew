@@ -19,7 +19,7 @@ export function MoveInTree({ open, things, onClose, ...rest }: MoveInTreeProps) 
   const what = namesOf(things);
   return (
     <Dialog open={open} label={`Move ${what} to`} width={440} tall={440} head={<DialogTitle>{`Move ${what} to`}</DialogTitle>} foot={null} onSubmit={() => {}} onLeave={onClose} asks={NO_ASKS} goesOn={() => false}>
-      <div className="flex h-90 flex-col px-5 pt-3 pb-3">
+      <div className="dialog-list flex h-90 flex-col px-5 pt-3 pb-3">
         <Pick things={things} onClose={onClose} {...rest} />
       </div>
     </Dialog>

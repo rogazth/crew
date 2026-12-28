@@ -28,7 +28,7 @@ export function WorkspaceMenu() {
         <Icon name="chevron-down" size={13} className="text-faint group-hover:text-t2 group-data-popup-open:text-t2" />
       </Menu.Trigger>
       {/* No wider than the sidebar it hangs from: past that a name is cut, for one long one leaves all the others with a blank beside them. */}
-      <MenuPopup className="max-w-60! [--lead:20px]">
+      <MenuPopup label="Workspaces" className="max-w-60! [--lead:20px]">
         <Workspaces activeId={active.id} />
         {makes && (
           <>

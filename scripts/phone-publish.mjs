@@ -2,12 +2,14 @@
 // only if it comes out whole: its types hold, it builds, and a browser draws
 // it. If not, the phone goes on with the one it has.
 //
-// Never by itself on a change: what is half written in src/ can compile.
+// scripts/phone-host.mjs runs it by itself when the code changes and rests.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { codeNow } from "./phone/code.mjs";
+import { dress } from "./phone/dress.mjs";
 import { drawn } from "./phone/drawn.mjs";
 import { currentOf, dropOld, pointTo, releasesIn } from "./phone/releases.mjs";
 
@@ -24,31 +26,33 @@ if (process.argv.includes("--back")) {
   process.exit(0);
 }
 
+const name = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
+// Read before it is compiled: what changes meanwhile is for the next one.
+const from = codeNow(root);
+// What one that was stopped half way left.
+for (const left of readdirSync(home)) if (left.startsWith(".making-") && !runs(Number(left.slice(8)))) rmSync(join(home, left), { recursive: true, force: true });
 const making = join(home, `.making-${process.pid}`);
 process.on("exit", () => rmSync(making, { recursive: true, force: true }));
 
 run("typescript/bin/tsc", ["--noEmit"]);
 // A build made elsewhere at the same time is not touched: this has a folder of its own.
-run("vite/bin/vite.js", ["build", "--outDir", making, "--emptyOutDir", "--logLevel", "warn"], { VITE_PHONE: "1", VITE_PRETEND: "", CREW_WEB_DAEMON: "" });
-dress();
+run("vite/bin/vite.js", ["build", "--outDir", making, "--emptyOutDir", "--bypass-lock", "--logLevel", "warn"], { VITE_PRETEND: "", CREW_WEB_DAEMON: "" });
+dress(making, name);
 const wrong = await drawn(making);
 if (wrong) fail(wrong);
 
-const name = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
 renameSync(making, join(home, name));
 pointTo(home, name);
 dropOld(home);
-console.log(`phone:publish: the phone gets ${name} the next time it opens`);
+writeFileSync(join(home, "code"), from);
+console.log(`phone:publish: the phone gets ${name} now`);
 
-/** What makes it something to keep on the home screen, which no other window needs. */
-function dress() {
-  const from = join(root, "dev/phone");
-  for (const file of ["manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png", "icon-mask-512.png"]) writeFileSync(join(making, file), readFileSync(join(from, file)));
-  const page = join(making, "index.html");
-  const html = readFileSync(page, "utf8");
-  const viewport = /<meta name="viewport"[^>]*>/;
-  if (!viewport.test(html)) fail("index.html has no viewport to change");
-  writeFileSync(page, html.replace(viewport, () => readFileSync(join(from, "head.html"), "utf8").trim()));
+function runs(pid) {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
 }
 
 function run(bin, args, env = {}) {

@@ -8,6 +8,7 @@ import { Icon } from "../../kit/Icon";
 import { MenuPopup } from "../../kit/Menu";
 import { PartLabel } from "../../kit/PartLabel";
 import { useNear } from "../../kit/useNear";
+import { namesOf } from "../../lib/carry";
 import { moveFiles } from "../../state/libraryFiling";
 import { lookAtLibrary, useLibraryLook } from "../../state/libraryLook";
 import { pickedIn, unpick } from "../../state/picked";
@@ -114,7 +115,7 @@ function Shown({ scope, side }: { scope: Scope; side: TabSide }) {
           </FileShelf>
           {more && <Older key={keys.length} scope={scope} />}
         </ContextMenu.Trigger>
-        <MenuPopup>
+        <MenuPopup label={namesOf(asked.map(({ name }) => ({ name })))}>
           <FileItems workspaceId={workspaceId} scope={scope} side={side} files={asked} onMove={() => setMoving(true)} />
         </MenuPopup>
       </ContextMenu.Root>

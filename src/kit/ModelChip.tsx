@@ -2,6 +2,7 @@ import { Popover } from "@base-ui/react/popover";
 import { Suspense, type ReactNode } from "react";
 import { effortOf, EFFORTS, modelLabel, modelOf, providerName, type Choice, type Listed } from "../lib/models";
 import { Chip } from "./Chip";
+import { DrawerHead } from "./DrawerHead";
 import { Icon } from "./Icon";
 import { Mark } from "./Mark";
 import { POPUP } from "./popup";
@@ -37,6 +38,7 @@ export function ModelChip({ choice: { provider, model, effort }, listed, disable
       <Popover.Portal>
         <Popover.Positioner side={side} align={align} sideOffset={6} collisionPadding={8} className="no-drag z-40">
           <Popover.Popup aria-label="Model and effort" className={`${POPUP} w-62 p-0!`}>
+            <DrawerHead />
             <Suspense fallback={<div className="h-72" />}>{children}</Suspense>
           </Popover.Popup>
         </Popover.Positioner>

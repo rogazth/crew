@@ -13,7 +13,7 @@ const notTwice = (event: MouseEvent) => {
 /** A question, in what floats: its answers under it, at the right. */
 export function Asking({ question, fact, problem, children }: { question: string; /** What goes with it, and what stays. */ fact?: string; problem?: string | undefined; children: ReactNode }) {
   return (
-    <div onKeyDownCapture={once} onClickCapture={notTwice} className="flex max-w-72 min-w-52 flex-col gap-3 p-1.5 pl-2.5">
+    <div data-asks="" onKeyDownCapture={once} onClickCapture={notTwice} className="flex max-w-72 min-w-52 flex-col gap-3 p-1.5 pl-2.5">
       <span className="flex flex-col gap-1 pt-1">
         <span className="leading-5 font-medium text-pretty wrap-anywhere">{question}</span>
         {fact && <span className="text-label text-pretty text-t2">{fact}</span>}

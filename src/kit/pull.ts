@@ -2,7 +2,7 @@
 const PULL = 5;
 
 /** What there is to know of a press, React's or the page's own. */
-type Press = Pick<PointerEvent, "button" | "ctrlKey" | "clientX" | "clientY">;
+type Press = Pick<PointerEvent, "button" | "ctrlKey" | "clientX" | "clientY" | "pointerType">;
 
 /** What a drag carries. */
 export type Held = {
@@ -19,6 +19,8 @@ export type Held = {
 export function pull(press: Press, element: HTMLElement, lift: (lost: () => void, handed: () => void) => Held) {
   // With Control, a Mac makes it a right click.
   if (press.button !== 0 || press.ctrlKey) return;
+  // On a phone a finger that moves is scrolling.
+  if (press.pointerType === "touch" && document.documentElement.hasAttribute("data-phone")) return;
   const from = { x: press.clientX, y: press.clientY };
   const heard = new AbortController();
   const listen = { signal: heard.signal, capture: true };

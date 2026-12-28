@@ -2,6 +2,7 @@ import { Select as Base } from "@base-ui/react/select";
 import { Fragment, type ReactNode } from "react";
 import { Icon } from "./Icon";
 import { closesBehind } from "./closesBehind";
+import { DrawerHead } from "./DrawerHead";
 import { Glide } from "./Glide";
 import { Lead, MenuHead } from "./Menu";
 import { FIELD, FIELD_MORE, ITEM, POPUP } from "./popup";
@@ -35,6 +36,7 @@ export function Select<T extends string>({ label, options, value, disabled = fal
       <Base.Portal>
         <Base.Positioner alignItemWithTrigger={false} align="start" sideOffset={6} collisionPadding={8} className="no-drag z-40">
           <Base.Popup ref={closesBehind} className={`${POPUP} min-w-[min(var(--anchor-width),224px)]`}>
+            <DrawerHead title={label} />
             <Base.List className="relative flex max-h-72 flex-col gap-px overflow-y-auto outline-none [scrollbar-width:none] [&>[data-glide]]:w-full!">
               <Glide />
               {options.map((option) => (

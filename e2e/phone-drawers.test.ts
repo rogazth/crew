@@ -1,0 +1,239 @@
+// The drawers of a phone are cards of a pile: what opens from one takes its place, that one going down as the other comes up, and going back
+// undoes it. They are looked at frame by frame, for nothing of them ever goes to a side and what is behind stays as dim.
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import type { Locator, Page } from "playwright-core";
+import type { Session } from "../src/lib/types.ts";
+import { launchCrew, waitFor, type Crew } from "./harness.ts";
+import { openPhone, type Phone } from "./phone.ts";
+
+let crew: Crew;
+let opened: Phone;
+let phone: Page;
+
+before(async () => {
+  crew = await launchCrew();
+  await crew.request<Session>("session_create", { workspaceId: crew.workspaces[0]!.id, kind: "terminal", name: "Trips", provider: "claude", model: "", description: "", autonomy: "auto", worktree: null });
+  opened = await openPhone(crew);
+  phone = opened.page;
+});
+
+after(async () => {
+  await opened?.close();
+  await crew?.close();
+});
+
+type Frame = { at: number; veil: number; /** What is seen of each card, by its name. */ cards: Record<string, number>; aside: string[] };
+
+/** Every frame of what a press does, until the drawers are still. */
+async function watch(press: () => Promise<unknown>): Promise<Frame[]> {
+  await phone.evaluate(() => {
+    const frames: Frame[] = [];
+    const was = new Map<Element, number>();
+    const start = performance.now();
+    let on = true;
+    const look = () => {
+      const aside: string[] = [];
+      const cards: Record<string, number> = {};
+      document.querySelectorAll<HTMLElement>("[data-drawer] > .floats, [data-drawer] > [role=dialog]").forEach((card, nth) => {
+        const top = card.getBoundingClientRect().top;
+        if (card.checkVisibility()) cards[`${nth} ${card.ariaLabel ?? ""}${card.dataset.copy ? " (gone)" : ""}`] = Math.round(Math.max(0, innerHeight - top));
+        for (const one of [card, ...card.querySelectorAll("*")]) {
+          if (!one.checkVisibility()) continue;
+          const { left, width } = one.getBoundingClientRect();
+          // Its middle: what only grows or shrinks where it is goes nowhere.
+          const x = left + width / 2;
+          const before = was.get(one);
+          if (before !== undefined && Math.abs(before - x) > 0.5) aside.push(`${one.tagName}.${one.getAttribute("class")?.slice(0, 40)}: ${before} > ${x}`);
+          was.set(one, x);
+        }
+      });
+      const veil = document.querySelector(".drawer-veil");
+      frames.push({ at: Math.round(performance.now() - start), veil: veil ? Number(getComputedStyle(veil).opacity) : 0, cards, aside });
+      if (on) requestAnimationFrame(look);
+    };
+    look();
+    (window as unknown as { stopLooking: () => Frame[] }).stopLooking = () => {
+      on = false;
+      return frames;
+    };
+  });
+  await press();
+  await phone.waitForTimeout(900);
+  const frames = await phone.evaluate(() => (window as unknown as { stopLooking: () => Frame[] }).stopLooking());
+  if (process.env.E2E_SHOW_FRAMES) console.log(frames.filter((_, at) => at % 3 === 0).map((frame) => JSON.stringify(frame)).join("\n"));
+  return frames;
+}
+
+/** One card took the place of another: two were seen at once, neither went to a side, and what is behind was as dim all along. */
+async function turns(what: string, press: () => Promise<unknown>) {
+  const frames = await watch(press);
+  assert.deepEqual(frames.flatMap(({ aside }) => aside).slice(0, 5), [], `${what}: nothing goes to a side`);
+  assert.ok(frames.every(({ veil }) => veil === 1), `${what}: what is behind stays as dim`);
+  const seen = (cards: Record<string, number>) => Object.values(cards).filter((high) => high > 0).length;
+  assert.ok(frames.some(({ cards }) => seen(cards) === 2), `${what}: one goes as the other comes`);
+  assert.equal(seen(frames.at(-1)!.cards), 1, `${what}: one is left`);
+}
+
+/** Nothing of the drawer on top is marked but what is chosen, and the keyboard was not called. */
+async function plain(what: string) {
+  const { focus, lit } = await phone.evaluate(() => {
+    const card = [...document.querySelectorAll("[data-drawer]:not([data-under])")].at(-1)!;
+    const lines = [...card.querySelectorAll<HTMLElement>("[data-glide], [role=option], [role^=menuitem].group\\/item, [data-lit]")].filter((one) => one.checkVisibility());
+    return { focus: document.activeElement!.matches("input, textarea, [role^=menuitem], [role=option]"), lit: lines.filter((one) => one.matches("[data-glide]") || getComputedStyle(one).backgroundColor !== "rgba(0, 0, 0, 0)").map((one) => one.textContent) };
+  });
+  assert.deepEqual(lit, [], `${what}: no line is lit`);
+  assert.equal(focus, false, `${what}: the drawer has the focus, not a line nor a search`);
+}
+
+const back = () => phone.locator(".drawer-back:visible").last().tap();
+const none = () => waitFor(async () => (await phone.locator("[data-drawer]").count()) === 0 && (await phone.locator(".drawer-veil[data-on]").count()) === 0, { message: "none is open" });
+/** Over the highest of them. */
+const outside = () => phone.touchscreen.tap(195, 5);
+const button = (name: string, of: Page | Locator = phone) => of.getByRole("button", { name, exact: true });
+const line = (name: string) => phone.getByRole("menuitem", { name, exact: true });
+
+test("Apps, and what can be added", async () => {
+  await button("Trips", phone.getByRole("complementary", { name: "Sidebar" })).tap();
+  await button("Apps").tap();
+  await line("Add new").waitFor();
+  await phone.waitForTimeout(700);
+  await plain("Apps");
+  await turns("Add new", () => line("Add new").tap());
+  await plain("Add new");
+  await turns("back to Apps", back);
+  await plain("Apps again");
+  await turns("Add new, again", () => line("Add new").tap());
+  await outside();
+  await none();
+});
+
+test("a line is lit only while it is pressed", async () => {
+  await phone.getByRole("button", { name: /^Model:/ }).tap();
+  const model = phone.getByRole("option").filter({ visible: true }).first();
+  await model.waitFor();
+  await phone.waitForTimeout(700);
+  await plain("Model");
+  const ground = () => model.evaluate((row) => getComputedStyle(row).backgroundColor);
+  const { x, y } = (await model.boundingBox())!;
+  const finger = await phone.context().newCDPSession(phone);
+  const touch = (type: "touchStart" | "touchMove" | "touchEnd", at?: number) => finger.send("Input.dispatchTouchEvent", { type, touchPoints: at === undefined ? [] : [{ x: x + 60, y: at }] });
+  // Chromium does not say `:active` for a touch that is acted out: it is told to.
+  await finger.send("DOM.enable");
+  await finger.send("CSS.enable");
+  const { root } = await finger.send("DOM.getDocument");
+  await model.evaluate((row) => row.setAttribute("data-pressed-here", ""));
+  const { nodeId } = await finger.send("DOM.querySelector", { nodeId: root.nodeId, selector: "[data-pressed-here]" });
+  const pressed = (is: boolean) => finger.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: is ? ["active"] : [] });
+  await pressed(true);
+  assert.notEqual(await ground(), "rgba(0, 0, 0, 0)", "it is lit under the finger");
+  await pressed(false);
+  await touch("touchStart", y + 12);
+  // Up: the list's scroll, and not the drawer's way down.
+  for (const by of [10, 20, 30, 40]) await touch("touchMove", y + 12 - by);
+  await touch("touchEnd");
+  await waitFor(async () => (await ground()) === "rgba(0, 0, 0, 0)", { message: "it is not once the finger is gone" });
+  await plain("Model, scrolled");
+  // It gave a little to the finger, over the little there is outside.
+  await phone.waitForTimeout(600);
+  await outside();
+  await none();
+});
+
+test("it follows the finger, and goes as it is thrown", async () => {
+  const finger = await phone.context().newCDPSession(phone);
+  const touch = (type: "touchStart" | "touchMove" | "touchEnd", at?: number) => finger.send("Input.dispatchTouchEvent", { type, touchPoints: at === undefined ? [] : [{ x: 195, y: at }] });
+  await button("Apps").tap();
+  await line("Add new").waitFor();
+  await phone.waitForTimeout(700);
+  const card = phone.locator('[data-drawer="popup"] > .floats');
+  const top = () => card.evaluate((one) => one.getBoundingClientRect().top);
+  const rest = await top();
+  const drag = async (by: number) => {
+    await touch("touchStart", rest + 20);
+    for (let step = 1; step <= 6; step++) await touch("touchMove", rest + 20 + (by * step) / 6);
+  };
+  await drag(-120);
+  await phone.waitForTimeout(60);
+  assert.ok((await top()) < rest && (await top()) > rest - 25, "up it gives a little");
+  await touch("touchEnd");
+  await phone.waitForTimeout(700);
+  assert.ok(Math.abs((await top()) - rest) < 0.5, "and comes back");
+  await drag(60);
+  await phone.waitForTimeout(200);
+  assert.ok(Math.abs((await top()) - rest - 60) <= 1, "it is where the finger is");
+  await touch("touchEnd");
+  await phone.waitForTimeout(700);
+  assert.ok(Math.abs((await top()) - rest) < 0.5, "a finger that stopped throws nothing");
+  await drag(70);
+  await touch("touchEnd");
+  await none();
+});
+
+test("what a form opens, and back to it", async () => {
+  await phone.goBack();
+  await button("New", phone.getByRole("complementary", { name: "Sidebar" })).tap();
+  await line("New bot").waitFor();
+  await phone.waitForTimeout(700);
+  await plain("New");
+  await turns("New bot", () => line("New bot").tap());
+  const form = phone.getByRole("dialog", { name: "New bot" });
+  await turns("its model", () => form.getByRole("button", { name: /^Model:/ }).tap());
+  await plain("its model");
+  await turns("back to the form", back);
+  await turns("its permissions", () => form.getByRole("button", { name: /^Permissions:/ }).tap());
+  await plain("its permissions");
+  // The form may hold something half done: it stays.
+  await turns("outside", outside);
+  await button("Close", form).tap();
+  await none();
+});
+
+test("a drawer with a search stays where it is as the keyboard comes and goes", async () => {
+  await phone.evaluate(() => {
+    // As an iPhone does: the window is as high as it was, and what is seen of it is said once the keyboard is up.
+    const view = window.visualViewport!;
+    let up = false;
+    Object.defineProperty(view, "height", { get: () => window.innerHeight - (up ? 336 : 0) });
+    (window as unknown as { keyboard: (on: boolean) => void }).keyboard = (on) => {
+      up = on;
+      view.dispatchEvent(new Event("resize"));
+    };
+  });
+  const keyboard = (on: boolean) => phone.evaluate((up) => (window as unknown as { keyboard: (on: boolean) => void }).keyboard(up), on);
+  await button("Trips", phone.getByRole("complementary", { name: "Sidebar" })).tap();
+  // The second time it is known how high it was, and is not waited for.
+  for (const time of ["the first time", "the second"]) {
+    await button("Apps").tap();
+    await line("Add new").tap();
+    const search = phone.getByRole("dialog", { name: "Add new" }).locator("input");
+    await search.waitFor();
+    await phone.waitForTimeout(800);
+    await search.evaluate((field) => {
+      const places = new Set<string>();
+      const look = () => {
+        if (!field.isConnected) return;
+        places.add([field.closest(".floats")!, field, document.querySelector(".win")!].map((one) => [one.getBoundingClientRect().top, one.getBoundingClientRect().height].join("+")).join(" "));
+        requestAnimationFrame(look);
+      };
+      look();
+      (window as unknown as { places: Set<string> }).places = places;
+    });
+    await search.tap();
+    assert.ok(await search.evaluate((field) => field === document.activeElement), "it is written in");
+    await phone.waitForTimeout(400);
+    await keyboard(true);
+    await phone.waitForTimeout(400);
+    await phone.keyboard.type("nothing is called this");
+    await phone.waitForTimeout(500);
+    const room = await search.evaluate((field) => parseFloat(getComputedStyle(field.closest(".floats")!.querySelector("[role=menu]")!).paddingBottom));
+    assert.ok(room >= 336, `${time}: the end of what is found can be brought over the keyboard`);
+    await search.evaluate((field) => (field as HTMLElement).blur());
+    await keyboard(false);
+    await phone.waitForTimeout(800);
+    const places = await phone.evaluate(() => [...(window as unknown as { places: Set<string> }).places]);
+    assert.equal(places.length, 1, `${time}: ${places.join(" | ")}`);
+    await outside();
+    await none();
+  }
+});

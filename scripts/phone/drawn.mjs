@@ -4,13 +4,15 @@ import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
+import { pointTo } from "./releases.mjs";
 import { phoneServer } from "./server.mjs";
 
 const OWNER = { login: "me@example.com", name: "phone.invalid" };
 
 export async function drawn(folder) {
   const home = mkdtempSync(join(tmpdir(), "crew-phone-"));
-  symlinkSync(resolve(folder), join(home, "current"));
+  symlinkSync(resolve(folder), join(home, "0"));
+  pointTo(home, "0");
   // Nobody answers where it points.
   const machines = { installed: { name: "here", where: () => ({ url: "ws://127.0.0.1:9", token: "none" }) } };
   const server = phoneServer({ owner: async () => OWNER, machines, releases: home });

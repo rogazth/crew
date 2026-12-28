@@ -28,7 +28,7 @@ export function Find({ sessionId, children }: { sessionId: string; children: Rea
   };
 
   return (
-    <div ref={place} data-finding={open || undefined} className="relative flex min-h-0 flex-1 flex-col">
+    <div ref={place} data-finding={open || undefined} className="chat-body relative flex min-h-0 flex-1 flex-col">
       {children}
       {open && <Bar sessionId={sessionId} onClosed={giveBack} />}
     </div>

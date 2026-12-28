@@ -1,6 +1,7 @@
 import { Dialog as Base } from "@base-ui/react/dialog";
 import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { Button } from "./Button";
+import { DrawerGrip } from "./DrawerHead";
 import { followHeight } from "./followHeight";
 import { IconButton } from "./IconButton";
 import { InDialog } from "./inDialog";
@@ -89,6 +90,7 @@ export function Dialog({ open, label, width, tall, steady = false, head, foot, o
             style={{ "--top": `max(20px, calc(50vh - ${tall / 2}px))`, width: `min(${width}px, calc(100% - 32px))`, ...(steady && { height: `min(${tall}px, calc(100vh - 40px))` }) } as CSSProperties}
             className={`${CARD} [--surface:var(--sheet)] top-(--top) flex max-h-[calc(100vh-var(--top)-20px)] flex-col overflow-hidden group-data-starting-style/dialog:translate-y-2.5 group-data-starting-style/dialog:scale-98 ${asking ? AWAY : ""}`}
           >
+            <DrawerGrip />
             <header className="flex flex-none items-start gap-3 pt-3 pr-3 pl-5">
               <div className="min-w-0 flex-1">{head}</div>
               {onLeave && <Base.Close data-leaves="" render={<IconButton icon="x" label="Close" />} />}

@@ -4,6 +4,7 @@ import { Heading } from "../kit/Heading";
 import { MenuItem, MenuPopup } from "../kit/Menu";
 import { placeBot, type Place } from "../state/pinned";
 import { openProfile } from "../state/profiles";
+import { useSessions } from "../state/sessions";
 import { dragBot, moveBots } from "./botDrag";
 import { stepped } from "./botLayout";
 import { BotCell, BotRow } from "./BotRow";
@@ -21,6 +22,7 @@ const STEP: Record<string, 1 | -1> = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1,
 export function BotSection({ workspaceId, pinned, rest, hold }: { workspaceId: string; pinned: string[]; rest: string[]; hold: boolean }) {
   const [all, setAll] = useState(false);
   const [on, setOn] = useState<string | null>(null);
+  const name = useSessions((state) => (on === null ? undefined : state.rows[on]?.name));
   const [order, holdAgain] = useHeldOrder(rest, hold);
   const { long, shown } = useShownRows(workspaceId, order, SIZE, all);
 
@@ -78,7 +80,7 @@ export function BotSection({ workspaceId, pinned, rest, hold }: { workspaceId: s
         </div>
         {long && (all || shown.length < order.length) && <ShowMore all={all} data-bot-tail onClick={() => setAll(!all)} />}
       </ContextMenu.Trigger>
-      <MenuPopup>
+      <MenuPopup label={name}>
         {on !== null && (
           <MenuItem icon="profile" onClick={() => openProfile(workspaceId, on)}>
             Profile

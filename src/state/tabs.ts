@@ -4,8 +4,8 @@ import { client } from "../lib/client";
 import { newIdOf } from "../lib/client/registry";
 import { fileKey, type FilePlace } from "../lib/filePlace";
 import type { CentralJoinPair } from "../lib/protocol";
-import { togglePanel, useFrame } from "./frame";
-import { matches, onMedia, TIGHT } from "./media";
+import { endPeek, togglePanel, useFrame } from "./frame";
+import { matches, onMedia, PHONE, TIGHT } from "../lib/media";
 import { onSessionsGone, onSessionsWhole } from "./sessions";
 import { useWorkspaces } from "./workspaces";
 
@@ -97,6 +97,12 @@ export function passed<T extends Keyed>(strip: Strip<T>, tab: T): Strip<T> {
   const tabs = strip.tabs.flatMap((held) => (held === gone ? [tab] : held.kind === "new" && held.key === active ? [] : [held]));
   const way = active === gone.key ? trail : [...trail, active];
   return { tabs, active: tab.key, trail: way.filter((key) => tabs.some((held) => held.key === key)) };
+}
+
+/** On a phone each is a screen over the last one, which stays as it was: nothing takes the place of another. */
+function stacked(strip: Strip, tab: Tab): Strip {
+  if (strip.tabs.some(({ key }) => key === tab.key)) return wentTo(strip, tab.key);
+  return kept({ tabs: [...strip.tabs, tab], active: tab.key, trail: [...(strip.trail ?? []), strip.active] }, tab.key);
 }
 
 /** The strip with that tab there to stay. */
@@ -210,7 +216,8 @@ type Tabs = {
 
 export const useTabs = create<Tabs>()(
   persist((): Tabs => ({ strips: {}, side: "middle" }), {
-    name: "crew:tabs",
+    // On a phone they are the screens there are to go back to, and no tabs.
+    name: typeof window !== "undefined" && matches(PHONE) ? "crew:phone-screens" : "crew:tabs",
     version: 5,
     partialize: ({ strips }) => ({ strips: keptStrips(strips) }),
     migrate: (old, version) => {
@@ -285,6 +292,11 @@ function lastGoes(workspaceId: string, goes: (tab: Tab) => boolean) {
 
 /** Opens a tab in a side, or goes to the side that already has it: a chat, a place and the history are in one at most. `moveTab` changes its side. */
 export function openTab(workspaceId: string, tab: Tab, side: TabSide = "middle") {
+  if (matches(PHONE)) {
+    change(workspaceId, "middle", (strip) => stacked(strip, tab));
+    showSide("middle");
+    return endPeek();
+  }
   const at = (tab.kind !== "new" && sideOf(sidesOf(useTabs.getState(), workspaceId), tab.key)) || side;
   change(workspaceId, at, (strip) => (tab.kind === "file" && tab.passing ? passed(strip, tab) : opened(strip, tab)));
   showSide(at);

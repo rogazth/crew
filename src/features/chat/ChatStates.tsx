@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Button } from "../../kit/Button";
 import { Empty } from "../../kit/Empty";
 import { Icon } from "../../kit/Icon";
@@ -12,7 +13,7 @@ import { reloadChat } from "../../state/transcripts";
 /** Nothing for a moment, as most open sooner, and then where the words will be. */
 export function ChatLoading() {
   return (
-    <div role="status" aria-label="Loading" className="chat-loading">
+    <div role="status" aria-label="Loading" className="chat-body chat-loading">
       {[62, 100, 92, 48, 38, 100, 84].map((width, at) => (
         <i key={at} style={{ width: `${width}%` }} />
       ))}
@@ -23,7 +24,16 @@ export function ChatLoading() {
 export function ChatEmpty({ sessionId }: { sessionId: string }) {
   const name = useSessions((state) => state.rows[sessionId]?.name ?? "");
   const provider = useSessions((state) => (state.rows[sessionId]?.kind === "bot" ? null : state.rows[sessionId]?.provider));
-  return <Empty lead={provider ? <Mark provider={provider} /> : <BotFace sessionId={sessionId} size={26} />} title={name} />;
+  return (
+    <Nothing>
+      <Empty lead={provider ? <Mark provider={provider} /> : <BotFace sessionId={sessionId} size={26} />} title={name} />
+    </Nothing>
+  );
+}
+
+/** In the place of what is said. */
+function Nothing({ children }: { children: ReactNode }) {
+  return <div className="chat-body flex flex-1 flex-col">{children}</div>;
 }
 
 /** Nothing of it could be read, and it goes on trying: with its machine off, that is what is said. */
@@ -32,16 +42,18 @@ export function ChatFailed({ sessionId }: { sessionId: string }) {
   // The line under it says which machine.
   if (off)
     return (
-      <Empty lead={<Icon name="laptop" />} title="Nothing here yet">
-        <Button onClick={() => wakeChatMachine(sessionId)}>Try again</Button>
-      </Empty>
+      <Nothing>
+        <Empty lead={<Icon name="laptop" />} title="Nothing here yet">
+          <Button onClick={() => wakeChatMachine(sessionId)}>Try again</Button>
+        </Empty>
+      </Nothing>
     );
   return (
-    <Empty lead={<Icon name="alert" size={20} />} title="Could not open this chat">
-      <Button onClick={() => reloadChat(sessionId)}>
-        Try again
-      </Button>
-    </Empty>
+    <Nothing>
+      <Empty lead={<Icon name="alert" size={20} />} title="Could not open this chat">
+        <Button onClick={() => reloadChat(sessionId)}>Try again</Button>
+      </Empty>
+    </Nothing>
   );
 }
 

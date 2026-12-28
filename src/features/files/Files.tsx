@@ -1,10 +1,12 @@
 import { useEffect, useRef, type KeyboardEvent } from "react";
 import { create } from "zustand";
 import { MatchField } from "../../kit/MatchField";
-import { ListedPage } from "../../kit/Page";
+import { ListedPage, PageHead } from "../../kit/Page";
 import { onScreen } from "../../kit/onScreen";
+import { useMedia } from "../../kit/useMedia";
 import { fileKey, isWithin } from "../../lib/filePlace";
 import { LOOSE, type Matching } from "../../lib/matching";
+import { matches, PHONE } from "../../lib/media";
 import { onDiskNews } from "../../state/diskNews";
 import { fileRootOf, mainFolder, pickRoot, rootWith, useFileRoot, type FileRoot } from "../../state/fileRoots";
 import { doneAsking, useFileTabs } from "../../state/fileTabs";
@@ -21,6 +23,7 @@ const useMatchings = create<Record<string, Matching>>()(() => ({}));
 
 /** The files of a workspace: a field that finds one, by its name or by what it says, and under it the folders. */
 export default function Files({ workspaceId, side }: { workspaceId: string; side: TabSide }) {
+  const phone = useMedia(PHONE);
   const root = useFileRoot(workspaceId);
   const query = useQueries((state) => state[workspaceId] ?? "");
   const setQuery = (query: string) => useQueries.setState({ [workspaceId]: query });
@@ -45,7 +48,11 @@ export default function Files({ workspaceId, side }: { workspaceId: string; side
   useEffect(() => {
     if (!ask) return;
     doneAsking(workspaceId);
-    if (!ask.folder) return field.current?.select();
+    if (!ask.folder) {
+      // On a phone the keyboard comes for a tap on the field alone.
+      if (!matches(PHONE)) field.current?.select();
+      return;
+    }
     useQueries.setState({ [workspaceId]: "" });
     void showInTree(rootFor(workspaceId, ask.folder), ask.folder.path, true);
     // The tree takes the place of what was found first.
@@ -61,11 +68,12 @@ export default function Files({ workspaceId, side }: { workspaceId: string; side
   };
 
   return (
-    // It has no title, and its field starts where they do.
+    // It has no title but on a phone, where nothing else says it, and its field starts where they do.
     <ListedPage
       ref={page}
       top={
         <div className="flex flex-col gap-1.5">
+          {phone && <PageHead title="Files" />}
           <MatchField
             ref={field}
             matching={matching}

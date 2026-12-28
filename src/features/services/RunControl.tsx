@@ -1,6 +1,7 @@
 import { Popover } from "@base-ui/react/popover";
 import { useRef } from "react";
 import { ButtonGroup, GroupButton } from "../../kit/ButtonGroup";
+import { DrawerHead } from "../../kit/DrawerHead";
 import { Icon } from "../../kit/Icon";
 import { MenuHead, MenuItem } from "../../kit/Menu";
 import { More } from "../../kit/More";
@@ -58,6 +59,7 @@ export function RunControl({ service, disabled, held = false, page = false }: Ru
             {/* Under the whole group, as its menu: in a narrow side it stays inside. */}
             <Popover.Positioner anchor={() => arrow.current?.parentElement ?? null} align="end" sideOffset={6} collisionPadding={8} className="no-drag z-40">
               <Popover.Popup aria-label={`Where ${name} runs`} className={`${POPUP} max-w-80 min-w-56`}>
+                <DrawerHead />
                 <MenuHead>Runs in</MenuHead>
                 <div className="flex max-h-72 flex-col overflow-y-auto [scrollbar-width:none]">
                   {spots.map((spot) => (

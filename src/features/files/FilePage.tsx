@@ -1,10 +1,13 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Button } from "../../kit/Button";
 import { onScreen } from "../../kit/onScreen";
+import { PageHead } from "../../kit/Page";
 import { Segmented } from "../../kit/Segmented";
+import { useMedia } from "../../kit/useMedia";
 import { Waiting } from "../../kit/Waiting";
 import { fileKey, type FilePlace } from "../../lib/filePlace";
 import { viewOf } from "../../lib/fileViews";
+import { PHONE } from "../../lib/media";
 import { fileOf } from "../../lib/paths";
 import { onDiskNews } from "../../state/diskNews";
 import { controlFile, type FileControls } from "../../state/fileControls";
@@ -51,13 +54,23 @@ export default function FilePage(props: FilePageProps) {
 }
 
 function Frame({ workspaceId, side, file, controls, end, children }: FilePageProps & { controls: FileControls | null; end: React.ReactNode; children: React.ReactNode }) {
+  const more = <More workspaceId={workspaceId} side={side} tab={`file:${file.envId}:${file.path}`} file={file} controls={controls} />;
   return (
     <div role="region" aria-label={fileOf(file.path)} className="@container relative flex min-h-0 flex-1 flex-col">
-      <header className="flex h-11 flex-none items-center gap-1 pr-2.5 pl-4">
-        <Steps workspaceId={workspaceId} side={side} file={file} />
-        <More workspaceId={workspaceId} side={side} tab={`file:${file.envId}:${file.path}`} file={file} controls={controls} />
-        <span className="ml-auto flex flex-none items-center gap-2 pl-2">{end}</span>
-      </header>
+      {useMedia(PHONE) ? (
+        <div className="px-4 pt-(--page-top) pb-3">
+          <PageHead title={fileOf(file.path)}>
+            {end}
+            {more}
+          </PageHead>
+        </div>
+      ) : (
+        <header className="flex h-11 flex-none items-center gap-1 pr-2.5 pl-4">
+          <Steps workspaceId={workspaceId} side={side} file={file} />
+          {more}
+          <span className="ml-auto flex flex-none items-center gap-2 pl-2">{end}</span>
+        </header>
+      )}
       {children}
     </div>
   );

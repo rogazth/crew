@@ -36,7 +36,7 @@ export function More({ of, problem, disabled = false, verb = "Delete", fact, onR
   return (
     <Menu.Root modal={false} onOpenChange={(open) => open && setStep("lines")}>
       <Menu.Trigger ref={button} disabled={disabled} render={<GroupButton icon="more" label={`More for ${of}`} data-tip="More" />} />
-      <MenuPopup align="end">
+      <MenuPopup align="end" page={step === "lines" ? undefined : { name: verb, onBack: () => setStep("lines") }}>
         {step === "lines" ? (
           <>
             {children}

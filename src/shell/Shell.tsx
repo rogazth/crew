@@ -7,7 +7,8 @@ import { Boundary, FailedPlace } from "../kit/Failed";
 import { IconButton } from "../kit/IconButton";
 import { crewHost } from "../lib/host";
 import { closeOver, leavePeek, startPeek, toggleSidebar, useFrame } from "../state/frame";
-import { NARROW, TIGHT, useMedia } from "../state/media";
+import { useMedia } from "../kit/useMedia";
+import { byMouse, NARROW, PHONE, TIGHT } from "../lib/media";
 import { useSettings } from "../state/settings";
 import { turnRightSide } from "../state/tabs";
 import { closePalette, usePalette } from "../state/palette";
@@ -22,6 +23,7 @@ import { Middle } from "./Middle";
 import { Notices } from "./Notices";
 import { Pages } from "./Pages";
 import { Panel } from "./Panel";
+import { PhoneBack } from "./phone/PhoneBack";
 import { PLACE } from "./places";
 import { SessionMark } from "./SessionMark";
 import { Sidebar } from "./Sidebar";
@@ -64,8 +66,9 @@ function SearchOver() {
 /** The window: the sidebar, the middle and the right panel, and what opens and closes the two sides. */
 export function Shell() {
   const { layout, sidebar, panel, sideWidth, panelWidth, peek, panelOver, moving } = useFrame();
-  const narrow = useMedia(NARROW);
-  const tight = useMedia(TIGHT);
+  const phone = useMedia(PHONE);
+  const narrow = useMedia(NARROW) || phone;
+  const tight = useMedia(TIGHT) || phone;
   const workspaceId = useWorkspaces((state) => state.activeId);
   // Over the middle and the right side, which stay as they are, as wide as they were.
   const inSettings = useSettings((state) => state.open && state.of === "app");
@@ -85,19 +88,19 @@ export function Shell() {
     <div
       className="win"
       data-buttons={(IS_MAC && crewHost() !== undefined) || undefined}
-      data-layout={layout}
+      data-layout={phone ? "flat" : layout}
       data-side={sideOn ? "on" : "off"}
       data-peek={sideOn ? "no" : peek}
       data-panel={panelAt}
-      data-moving={moving || undefined}
+      data-moving={moving ?? undefined}
       data-settings={inSettings || undefined}
       style={{ "--side-width": `${sideWidth}px`, "--panel-width": `${panelWidth}px` } as CSSProperties}
     >
-      <main className="win-main" inert={inSettings} onPointerDown={closeOver}>
+      <main className="win-main" inert={inSettings || (phone && seen)} onPointerDown={closeOver}>
         <Middle workspaceId={workspaceId} />
       </main>
-      {!sideOn && <div className="win-edge" onPointerEnter={() => startPeek()} />}
-      <aside aria-label="Sidebar" className="win-side" inert={!seen} onPointerLeave={leavePeek}>
+      {!sideOn && !phone && <div className="win-edge" onPointerEnter={(event) => byMouse(event) && startPeek()} />}
+      <aside aria-label="Sidebar" className="win-side" inert={!seen} onPointerLeave={(event) => byMouse(event) && leavePeek()}>
         <div className="win-turn">
           <div inert={inSettings}>
             <Boundary what="sidebar" fallback={(retry) => <SideFailed onRetry={retry} />}>
@@ -114,28 +117,34 @@ export function Shell() {
         </div>
       </aside>
       <aside aria-label="Right side" className="win-panel" inert={panelAt === "off" || inSettings}>
-        {workspaceId && <Panel workspaceId={workspaceId} />}
+        {workspaceId && !phone && <Panel workspaceId={workspaceId} />}
       </aside>
       <Sheet>
-        {inSettings && <SettingsPage alone={!sideOn} />}
+        {inSettings && <SettingsPage alone={!sideOn && !phone} />}
       </Sheet>
+      <span aria-hidden className="win-cap" data-of="side" />
+      <span aria-hidden className="win-cap" data-of="panel" />
       <Over what="browser" title="Could not show the browser">
         <Pages />
       </Over>
       <Over what="notices" title="Could not show notices">
         <Notices />
       </Over>
-      {!seen && (
+      {!seen && !phone && (
         <span className="win-mark">
           <BrowserMark over />
         </span>
       )}
       {sideOn && <Grip of="side" />}
       {panelAt === "on" && !inSettings && <Grip of="panel" />}
-      <span className="win-switch" data-of="side">
-        <IconButton icon="sidebar" label={sideOn ? "Hide sidebar" : "Show sidebar"} onClick={() => toggleSidebar(narrow)} />
-      </span>
-      {workspaceId && !inSettings && (
+      {phone ? (
+        (!seen || inSettings) && <PhoneBack />
+      ) : (
+        <span className="win-switch" data-of="side">
+          <IconButton icon="sidebar" label={sideOn ? "Hide sidebar" : "Show sidebar"} onClick={() => toggleSidebar(narrow)} />
+        </span>
+      )}
+      {workspaceId && !inSettings && !phone && (
         <span className="win-switch" data-of="panel">
           <IconButton icon="panel" label={panelAt === "off" ? "Show the right side" : "Hide the right side"} onClick={turnRightSide} />
         </span>

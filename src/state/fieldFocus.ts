@@ -1,12 +1,16 @@
+import type { Extra } from "../lib/extras";
+import { matches, PHONE } from "../lib/media";
+
 /** Where a message is written. What has the keys may be another element by the time they are given. */
-export type WritingField = { element: HTMLElement; focus: () => void };
+export type WritingField = { element: HTMLElement; focus: () => void; hold: (extras: readonly Extra[], words?: string) => void };
 
 /** The chat whose field takes the keys once it shows, and those that show. */
 let wanted: string | null = null;
 const shown = new Map<string, WritingField>();
 
-/** Takes the keys to a chat's field, now or as soon as it shows. */
+/** Takes the keys to a chat's field, now or as soon as it shows. On a phone only a tap on it does: its keyboard would come over what was opened. */
 export function toField(sessionId: string) {
+  if (matches(PHONE)) return;
   const field = shown.get(sessionId);
   wanted = field ? null : sessionId;
   field?.focus();
@@ -25,6 +29,9 @@ export function whileFieldShows(sessionId: string, field: WritingField): () => v
     if (shown.get(sessionId) === field) shown.delete(sessionId);
   };
 }
+
+/** The field of a chat, while it shows. */
+export const fieldOf = (sessionId: string): WritingField | undefined => shown.get(sessionId);
 
 /** The field that can be seen: the one that is `better`, if there is one. */
 export function fieldSeen(better: (element: HTMLElement) => boolean): WritingField | undefined {

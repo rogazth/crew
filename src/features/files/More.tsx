@@ -2,6 +2,8 @@ import { Menu } from "@base-ui/react/menu";
 import { useState } from "react";
 import { IconButton } from "../../kit/IconButton";
 import { MenuItem, MenuLine, MenuPopup } from "../../kit/Menu";
+import { useMedia } from "../../kit/useMedia";
+import { PHONE } from "../../lib/media";
 import { rendersAsPage } from "../../lib/browser/files";
 import type { FilePlace } from "../../lib/filePlace";
 import { fileOf } from "../../lib/paths";
@@ -26,6 +28,7 @@ export function More({ workspaceId, side, tab, file, controls }: MoreProps) {
   const [opened, setOpened] = useState(0);
   const record = useLibraryRecord(workspaceId, file, useInLibrary(workspaceId, file), opened);
   const page = browserHost() !== null && rendersAsPage(file.path);
+  const phone = useMedia(PHONE);
   const other = side === "middle" ? "right" : "middle";
   return (
     <Menu.Root
@@ -74,10 +77,14 @@ export function More({ workspaceId, side, tab, file, controls }: MoreProps) {
         )}
         {/* Only of a file of the Library, whose machine says whether it is kept. */}
         {record?.kept !== undefined && <KeepItem workspaceId={workspaceId} files={[record]} onDone={() => setOpened((times) => times + 1)} />}
-        <MenuLine />
-        <MenuItem icon="panel" onClick={() => moveTab(workspaceId, tab, other)}>
-          {other === "right" ? "Move to the right side" : "Move to the middle"}
-        </MenuItem>
+        {!phone && (
+          <>
+            <MenuLine />
+            <MenuItem icon="panel" onClick={() => moveTab(workspaceId, tab, other)}>
+              {other === "right" ? "Move to the right side" : "Move to the middle"}
+            </MenuItem>
+          </>
+        )}
       </MenuPopup>
     </Menu.Root>
   );

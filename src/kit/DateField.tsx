@@ -2,6 +2,7 @@ import { Popover } from "@base-ui/react/popover";
 import { useRef, useState, type KeyboardEvent } from "react";
 import { dayFrom, DAY_NAMES, isoDay } from "../lib/schedule";
 import { dateOf } from "../lib/time";
+import { DrawerHead } from "./DrawerHead";
 import { Icon } from "./Icon";
 import { IconButton } from "./IconButton";
 import { POPUP } from "./popup";
@@ -71,6 +72,7 @@ export function DateField({ label, value, disabled = false, className, onChange 
       <Popover.Portal>
         <Popover.Positioner align="start" sideOffset={6} collisionPadding={8} className="no-drag z-40">
           <Popover.Popup aria-label={label} initialFocus={() => grid.current?.querySelector<HTMLElement>("[tabindex='0']") ?? true} className={`${POPUP} p-2`}>
+            <DrawerHead />
             <div className="flex items-center gap-1 pb-1">
               <span aria-live="polite" className="min-w-0 flex-1 truncate pl-2 font-medium">
                 {MONTH.format(month)}

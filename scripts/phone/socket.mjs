@@ -31,7 +31,8 @@ export async function carry(request, socket, early, where) {
   upstream.on("error", () => upstream.destroy());
   upstream.once("close", () => {
     clearTimeout(dial);
-    if (joined) socket.destroy();
+    // What crewd said last is on its way still.
+    if (joined) socket.end(() => socket.destroy());
     else refuse(socket, 502);
   });
   // A socket has no half left: whoever ends takes the other along.

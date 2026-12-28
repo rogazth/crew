@@ -25,6 +25,7 @@ type Heard = {
 };
 
 export type Scroll = {
+  /** Goes to the end, and stops what a finger left going. */
   toEnd: () => void;
   /** Rows came or went: puts the view right at once. Later, the browser may have moved it, and where the reader was is lost. */
   settle: () => void;
@@ -92,6 +93,10 @@ export function followScroll(view: HTMLElement, from: Place, heard: Heard): Scro
   let laid: HTMLElement | null = null;
   /** It is where the chat was opened, and not somewhere gone to since. */
   let asOpened = false;
+  /** A finger was the last to move it. */
+  let byFinger = false;
+  /** Holds it where it was just put, until what was left going has stopped. */
+  let holding = 0;
 
   const offsetOf = (row: Element) => row.getBoundingClientRect().top - view.getBoundingClientRect().top;
   const hold = () => {
@@ -128,7 +133,34 @@ export function followScroll(view: HTMLElement, from: Place, heard: Heard): Scro
   };
   const settle = () => (atEnd ? toEnd() : putRight());
 
+  const letGo = () => {
+    cancelAnimationFrame(holding);
+    holding = 0;
+    view.style.removeProperty("overflow-y");
+  };
+  /**
+   * What goes by itself after the finger goes on whatever is written meanwhile, in Safari above all, and takes the view with it. It stops where
+   * nothing scrolls, once that was drawn. For what the person asked to go to: what only keeps the lines still leaves them their scroll.
+   */
+  const stopGoing = () => {
+    // Whether it still goes is not known: a busy page hears of it late.
+    if (!byFinger) return;
+    letGo();
+    view.style.setProperty("overflow-y", "hidden");
+    const drawn = (frames: number) => {
+      holding = requestAnimationFrame(() => {
+        settle();
+        if (frames > 0) return drawn(frames - 1);
+        letGo();
+        settle();
+        look();
+      });
+    };
+    drawn(1);
+  };
+
   const scrolled = () => {
+    if (holding) return settle();
     // Rows come out lower than they were taken to be, and the browser goes up with them: a reader at the end is still there.
     if (atEnd && view.scrollHeight < tall && performance.now() - movedAt > THEIRS_MS) toEnd();
     tall = view.scrollHeight;
@@ -140,7 +172,9 @@ export function followScroll(view: HTMLElement, from: Place, heard: Heard): Scro
     hold();
     look();
   };
-  const moved = () => {
+  const moved = ({ type }: Event) => {
+    byFinger = type === "touchmove" || (byFinger && type === "pointerdown");
+    if (holding) letGo();
     shown = null;
     movedAt = performance.now();
   };
@@ -188,6 +222,7 @@ export function followScroll(view: HTMLElement, from: Place, heard: Heard): Scro
       atEnd = isAtEnd();
       return hold();
     }
+    stopGoing();
     showInside(view, words);
     if (!inSight(view, words)) view.scrollTop += words.getBoundingClientRect().top - view.getBoundingClientRect().top - view.clientHeight * SHOWN_AT;
     atEnd = false;
@@ -198,7 +233,10 @@ export function followScroll(view: HTMLElement, from: Place, heard: Heard): Scro
   };
 
   const scroll: Scroll = {
-    toEnd,
+    toEnd: () => {
+      stopGoing();
+      toEnd();
+    },
     settle,
     look,
     show,
@@ -209,6 +247,7 @@ export function followScroll(view: HTMLElement, from: Place, heard: Heard): Scro
       return held && { row: held.row.dataset.row!, offset: held.offset };
     },
     stop: () => {
+      letGo();
       view.removeEventListener("scroll", scrolled);
       view.removeEventListener("click", pressed, true);
       for (const move of MOVES) view.removeEventListener(move, moved);

@@ -1,5 +1,10 @@
+import { useEffect } from "react";
 import { Icon } from "../../kit/Icon";
+import { PageHead } from "../../kit/Page";
 import { Row } from "../../kit/Row";
+import { useMedia } from "../../kit/useMedia";
+import { endPeek } from "../../state/frame";
+import { matches, PHONE } from "../../lib/media";
 import { goInSettings, stepOutOfSettings, useSettings } from "../../state/settings";
 import { sectionOf, sections } from "./sections";
 
@@ -15,22 +20,40 @@ export function SettingsBack({ className = "" }: { className?: string }) {
   );
 }
 
-/** What the sidebar has while Settings are open: the way back, and their sections. */
+/** What the sidebar has while Settings are open: the way back, and their sections. On a phone they are a page as any other. */
 export function SettingsSide() {
   const at = useSettings((state) => sectionOf(state.section).id);
+  const phone = useMedia(PHONE);
+  useEffect(() => {
+    // On its network each would be waited for.
+    if (phone) for (const { page } of sections()) void page.get().catch(() => {});
+  }, [phone]);
   return (
     <>
-      <div className="win-head" />
-      <SettingsBack className="mb-3 self-start" />
+      {phone ? (
+        <div className="phone-top">
+          <PageHead title="Settings" />
+        </div>
+      ) : (
+        <>
+          <div className="win-head" />
+          <SettingsBack className="mb-3 self-start" />
+        </>
+      )}
       <nav aria-label="Settings">
         {sections().map(({ id, name, icon }) => (
           <Row
             key={id}
             lead={<Icon name={icon} />}
             name={name}
-            current={id === at}
+            current={!phone && id === at}
             // On the one that is open, it goes back to where that starts.
-            onClick={() => (id === at ? goInSettings(null) : useSettings.setState({ section: id, inside: null, from: null, errand: null }))}
+            onClick={() => {
+              if (id === at) goInSettings(null);
+              else useSettings.setState({ section: id, inside: null, from: null, errand: null });
+              // On a phone they are a page of their own, and the section is the next.
+              if (matches(PHONE)) endPeek();
+            }}
           />
         ))}
       </nav>

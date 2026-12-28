@@ -1,13 +1,17 @@
-import { Suspense, useEffect } from "react";
+import { Suspense, useEffect, type ComponentType } from "react";
 import { LibraryShapes } from "../features/library/LibraryShapes";
 import { NewTab } from "../features/newTab/NewTab";
 import { ToolRow } from "../features/newTab/ToolRow";
 import { aheadPage, useAhead } from "../kit/ahead";
 import { Boundary, FailedPlace } from "../kit/Failed";
+import { PageSoon } from "../kit/PageSoon";
+import { useMedia } from "../kit/useMedia";
+import { PHONE } from "../lib/media";
 import { useBlanks } from "../state/blanks";
 import { pageOf } from "../state/newSessions";
 import { toField } from "../state/fieldFocus";
 import { loadsFiles } from "../state/fileTabs";
+import { subviewOf, useSubviews } from "../state/subviews";
 import { activeTab, stripOf, useTabs, type Place, type Tab, type TabSide } from "../state/tabs";
 import { takesKeys } from "../state/takesKeys";
 import { AsLeft } from "./AsLeft";
@@ -19,14 +23,22 @@ import { SessionMark } from "./SessionMark";
 const CHAT = aheadPage(() => import("../features/chat/ChatPage").then(({ ChatPage }) => ({ default: ChatPage })));
 const OVERVIEW = aheadPage(() => import("../features/overview/Overview"));
 const LIBRARY = aheadPage(() => import("../features/library/Library"), LibraryShapes);
-const ROUTINES = aheadPage(() => import("../features/routines/Routines"));
-const SERVICES = aheadPage(() => import("../features/services/Services"));
-const FILES = aheadPage(() => import("../features/files/Files"));
-const SEARCH = aheadPage(() => import("../features/search/Search"));
+const ROUTINES = aheadPage(() => import("../features/routines/Routines"), listSoon("Routines", "routines"));
+const SERVICES = aheadPage(() => import("../features/services/Services"), listSoon("Services", "services"));
+const FILES = aheadPage(() => import("../features/files/Files"), () => <PageSoon title="Files" />);
+const SEARCH = aheadPage(() => import("../features/search/Search"), () => <PageSoon title="Search" />);
 const FILE = aheadPage(() => import("../features/files/FilePage"));
 const BROWSER = aheadPage(() => import("../features/browser/BrowserPage"));
-const HISTORY = aheadPage(() => import("../features/browser/HistoryPage"));
+const HISTORY = aheadPage(() => import("../features/browser/HistoryPage"), () => <PageSoon title="History" />);
 const TERMINAL = aheadPage(() => import("../features/terminal/TerminalPage"));
+
+/** One that was left open in it has a title of its own. */
+function listSoon(title: string, place: Place): ComponentType<{ workspaceId: string; side: TabSide }> {
+  return function Soon({ workspaceId }) {
+    const inside = useSubviews((state) => subviewOf(state, workspaceId, place).id !== null);
+    return !inside && <PageSoon title={title} />;
+  };
+}
 
 /** What a new tab has under its composer, on each side. */
 const underOn = (side: TabSide) =>
@@ -61,9 +73,11 @@ export function TabPage({ workspaceId, side }: { workspaceId: string; side: TabS
   useAhead(CHAT);
   useAhead(OVERVIEW);
   useAhead(LIBRARY);
+  const phone = useMedia(PHONE);
   return (
     <Boundary what={`page:${tab.kind}`} of={`${workspaceId} ${tab.key}`} fallback={(retry) => <FailedPlace title="Could not show this page" onRetry={retry} />}>
       <Page workspaceId={workspaceId} side={side} tab={tab} />
+      {phone && <PlacesSoon />}
     </Boundary>
   );
 }
@@ -109,6 +123,14 @@ function pageIn(workspaceId: string, side: TabSide, tab: Tab) {
 loadsFiles(() => void FILE.get().catch(() => {}));
 function FileSoon() {
   useAhead(FILE);
+  return null;
+}
+
+/** On a phone's network each would be waited for. */
+function PlacesSoon() {
+  useAhead(FILES);
+  useAhead(ROUTINES);
+  useAhead(SERVICES);
   return null;
 }
 

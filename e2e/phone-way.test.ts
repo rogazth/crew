@@ -1,0 +1,277 @@
+// The screens of a phone are one pile, with one way back: the button, which is the browser's own going back. What is under is as it was left,
+// titles do not change their place, and one gives its place to another without anything being laid out again.
+import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+import { after, before, test } from "node:test";
+import type { Page } from "playwright-core";
+import type { Connector, SignIn } from "../src/lib/protocol.ts";
+import type { Session } from "../src/lib/types.ts";
+import { allowFakes } from "./connectors.ts";
+import { fakeConnector, type FakeConnector } from "./fakeConnector.ts";
+import { launchCrew, waitFor, type Crew } from "./harness.ts";
+import { openPhone, type Phone } from "./phone.ts";
+
+let crew: Crew;
+let opened: Phone;
+let phone: Page;
+let notes: FakeConnector;
+const names = Array.from({ length: 24 }, (_, at) => `Service ${String(at + 1).padStart(2, "0")}`);
+
+before(async () => {
+  notes = await fakeConnector();
+  allowFakes();
+  crew = await launchCrew({ repos: ["app"] });
+  const workspaceId = crew.workspaces[0]!.id;
+  await crew.request<Session>("session_create", { workspaceId, kind: "terminal", name: "Trips", provider: "claude", model: "", description: "", autonomy: "auto", worktree: null });
+  for (const name of names) await crew.request("process_create", { workspaceId, name, command: "true", cwd: "", env: {}, autoRestart: false });
+  const { id: connectorId } = await crew.request<Connector>("connector_add", { registryName: null, builtin: null, url: notes.url, name: "Notes" });
+  const { state, authUrl } = await crew.request<SignIn>("connector_connect", { connectorId, accountId: null, label: null, loginHint: null, workspaces: [workspaceId] });
+  await crew.request("vault_callback", { state, url: (await fetch(authUrl, { redirect: "manual" })).headers.get("location") });
+  opened = await openPhone(crew);
+  phone = opened.page;
+  await side().getByRole("button", { name: "Trips", exact: true }).waitFor();
+});
+
+after(async () => {
+  await opened?.close();
+  await crew?.close();
+  await notes?.close();
+});
+
+const side = () => phone.getByRole("complementary", { name: "Sidebar" });
+const sections = () => phone.getByRole("navigation", { name: "Settings" });
+const button = (name: string) => phone.getByRole("button", { name, exact: true });
+const back = () => button("Back").tap();
+const inSide = (name: string) => side().getByRole("button", { name, exact: true }).tap();
+
+type Kept = { way: { screen: { on: string; section?: string | null; tab?: { key: string }; inside?: unknown } }[] };
+const way = () => phone.evaluate(() => (history.state as Kept).way.map(({ screen }) => [screen.on, screen.section, screen.tab?.key, screen.inside && "inside"].filter(Boolean).join(" ")));
+const wayIs = async (...steps: string[]) => {
+  let last: string[] = [];
+  await waitFor(async () => (last = await way()).join() === steps.join(), { message: `the way is ${steps.join(" > ")}` }).catch((error: unknown) => {
+    throw new Error(`${String(error)}, and it is ${last.join(" > ")}`);
+  });
+  // It is still.
+  await phone.waitForTimeout(500);
+};
+const photo = async (name: string) => {
+  const into = process.env.E2E_SHOTS;
+  if (!into) return;
+  mkdirSync(into, { recursive: true });
+  await phone.screenshot({ path: path.join(into, `${name}.png`) });
+};
+
+/** Where the title in front is. */
+const title = () =>
+  phone.evaluate(() => {
+    const seen = [...document.querySelectorAll("h1")].filter((one) => {
+      const { left, width } = one.getBoundingClientRect();
+      return one.checkVisibility({ visibilityProperty: true }) && document.elementFromPoint(left + Math.min(width, 20) / 2, one.getBoundingClientRect().top + 5)?.closest("h1") === one;
+    });
+    return seen.map((one) => `${one.textContent} ${Math.round(one.getBoundingClientRect().left)},${Math.round(one.getBoundingClientRect().top)}`);
+  });
+
+test("a page whose code is still coming has its title", async () => {
+  let letGo = () => {};
+  const held = new Promise<void>((go) => (letGo = go));
+  // Of its own, with nothing read ahead.
+  const context = await phone.context().browser()!.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: "block", extraHTTPHeaders: { "tailscale-user-login": "me@example.com" } });
+  try {
+    const other = await context.newPage();
+    let asked = false;
+    await context.route(/\/Files-[^/]*\.js/, async (route) => {
+      asked = true;
+      await held;
+      await route.continue();
+    });
+    await other.goto(phone.url());
+    await other.getByRole("complementary", { name: "Sidebar" }).getByRole("button", { name: "New", exact: true }).tap();
+    await other.getByRole("menuitem", { name: "New session" }).tap();
+    await other.getByRole("toolbar", { name: "Open" }).getByRole("button", { name: "Files" }).tap();
+    await other.getByRole("heading", { name: "Files", level: 1 }).waitFor();
+    assert.ok(asked, "its code was asked for");
+    assert.equal(await other.getByRole("tabpanel").locator("input").count(), 0, "and has not come");
+    letGo();
+    await other.getByRole("tabpanel").locator("input").first().waitFor();
+  } finally {
+    letGo();
+    await context.close();
+  }
+});
+
+test("a page takes the step of the drawer it was opened from", async () => {
+  await inSide("New");
+  await phone.getByRole("menuitem", { name: "New session" }).tap();
+  await wayIs("list", "page new");
+  await phone.getByRole("toolbar", { name: "Open" }).getByRole("button", { name: "Files" }).tap();
+  await phone.getByRole("heading", { name: "Files", level: 1 }).waitFor();
+  await phone.waitForTimeout(500);
+  await photo("files");
+  assert.equal((await way()).length, 3);
+  await back();
+  await wayIs("list", "page new");
+  await back();
+  await wayIs("list");
+});
+
+test("every title is in the same place, under one way back", async () => {
+  const places = new Set<string>();
+  const look = async (name: string) => {
+    await waitFor(async () => (await title()).some((one) => one.startsWith(`${name} `)), { message: `${name} is in front` });
+    await phone.waitForTimeout(500);
+    const [only, ...more] = await title();
+    assert.deepEqual(more, [], `${name}: one title`);
+    places.add(only!.slice(name.length + 1));
+    assert.equal(await phone.getByRole("button", { name: "Back", exact: true }).filter({ visible: true }).count(), 1, `${name}: one way back`);
+    await photo(name.toLowerCase());
+  };
+  for (const name of ["Library", "Routines", "Services"]) {
+    await inSide(name);
+    await look(name);
+    await back();
+    await wayIs("list");
+  }
+  await inSide("Settings");
+  await look("Settings");
+  for (const name of ["Connectors", "Machines", "Providers"]) {
+    await sections().getByRole("button", { name, exact: true }).tap();
+    await look(name);
+    await back();
+    await wayIs("list", "settings");
+  }
+  await back();
+  await wayIs("list");
+  assert.equal(places.size, 1, `one place: ${[...places].join(" and ")}`);
+});
+
+test("a service goes back to Services, as it was scrolled, and that to the list", async () => {
+  await inSide("Services");
+  const last = button(names.at(-1)!).or(phone.getByRole("link", { name: names.at(-1)! })).first();
+  await last.scrollIntoViewIfNeeded();
+  await phone.waitForTimeout(300);
+  const top = () => last.evaluate((one) => Math.round(one.getBoundingClientRect().top));
+  const was = await top();
+  await last.tap();
+  await phone.getByRole("heading", { name: names.at(-1)!, level: 1 }).waitFor();
+  await wayIs("list", "page place:services", "page place:services inside");
+  assert.equal(await phone.getByRole("button", { name: /^(Back|Services)$/ }).filter({ visible: true }).count(), 1, "one way back");
+  await photo("service");
+  await back();
+  await wayIs("list", "page place:services");
+  assert.ok(Math.abs((await top()) - was) <= 1, `it was at ${was}, and is at ${await top()}`);
+  await back();
+  await wayIs("list");
+});
+
+test("what was changed and not saved is asked about before it is left", async () => {
+  await inSide("Services");
+  await button(names[0]!).first().tap();
+  const name = phone.getByRole("textbox", { name: "Name", exact: true });
+  await name.fill("Another name");
+  await back();
+  const question = phone.getByText("Discard your changes?", { exact: true });
+  await question.waitFor();
+  await button("Discard").tap();
+  await question.waitFor({ state: "hidden" });
+  await phone.waitForTimeout(500);
+  if ((await way()).length === 3) await back();
+  await wayIs("list", "page place:services");
+  await back();
+  await wayIs("list");
+});
+
+test("what was typed in a chat is there after going back, and what is opened from it goes back to it", async () => {
+  await inSide("Trips");
+  const field = phone.getByRole("textbox").filter({ visible: true }).last();
+  await field.tap();
+  await phone.keyboard.type("Not sent yet");
+  await back();
+  await wayIs("list");
+  await inSide("Trips");
+  await waitFor(async () => (await field.textContent())?.includes("Not sent yet") === true, { message: "it is still typed" });
+  await phone.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await phone.getByRole("button", { name: /^(Apps|Connectors|Notes)/ }).last().tap();
+  await phone.waitForTimeout(700);
+  await phone.locator('[aria-label="Manage connectors"]').tap();
+  await waitFor(async () => (await way()).at(-1)!.startsWith("settings "), { message: "a section of the settings is over the chat" });
+  await phone.waitForTimeout(500);
+  await back();
+  await phone.waitForTimeout(500);
+  const [list, chat, ...more] = await way();
+  assert.deepEqual([list, chat?.startsWith("page session:"), more], ["list", true, []]);
+  assert.ok((await field.textContent())?.includes("Not sent yet"));
+  await back();
+  await wayIs("list");
+});
+
+type Moved = { css: string[]; own: string[]; length: number[] };
+/** What moves of the screens while something is pressed. */
+async function watch(press: () => Promise<unknown>): Promise<Moved> {
+  await phone.evaluate(() => {
+    const moved: Moved = { css: [], own: [], length: [] };
+    const screens = ".win-side, .win-turn > *, .win-main > *, .win-settings > *";
+    const run = ({ target, propertyName }: TransitionEvent) => {
+      if ((target as Element).matches(screens)) moved.css.push(propertyName);
+    };
+    document.addEventListener("transitionrun", run, true);
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (frames, timing) {
+      if (this.matches(screens)) {
+        moved.own.push(...Object.keys(frames as object));
+        moved.length.push((timing as KeyframeAnimationOptions).duration as number);
+      }
+      return animate.call(this, frames, timing);
+    };
+    (window as unknown as { moved: () => Moved }).moved = () => {
+      document.removeEventListener("transitionrun", run, true);
+      Element.prototype.animate = animate;
+      return moved;
+    };
+  });
+  await press();
+  await phone.waitForTimeout(700);
+  return phone.evaluate(() => (window as unknown as { moved: () => Moved }).moved());
+}
+const SAFE = ["transform", "translate", "opacity", "visibility"];
+
+test("one screen gives its place to another by where it is drawn alone", async () => {
+  await inSide("Services");
+  await wayIs("list", "page place:services");
+  for (const [what, press] of [
+    ["into a service", () => button(names[0]!).first().tap()],
+    ["back to Services", back],
+  ] as const) {
+    const { css, own, length } = await watch(press);
+    assert.ok(own.includes("transform") && own.includes("opacity"), `${what}: it moves, and is seen little by little: ${own.join()}`);
+    assert.deepEqual([...css, ...own].filter((one) => !SAFE.includes(one)), [], what);
+    assert.deepEqual([...new Set(length)], [320], what);
+  }
+  const { css } = await watch(back);
+  assert.ok(css.includes("transform") || css.includes("translate"), `the list comes over it: ${css.join()}`);
+  assert.deepEqual(css.filter((one) => !SAFE.includes(one)), []);
+  await wayIs("list");
+});
+
+test("nothing moves for who asked for less of it, nor when the phone moved it itself", async () => {
+  const still = async (what: string, press: () => Promise<unknown>) => {
+    const { css, own } = await watch(press);
+    assert.deepEqual([css.filter((one) => one !== "visibility"), own], [[], []], what);
+  };
+  await phone.emulateMedia({ reducedMotion: "reduce" });
+  await still("the list to Services", () => inSide("Services"));
+  await still("Services to one", () => button(names[0]!).first().tap());
+  await phone.emulateMedia({ reducedMotion: null });
+  // As a swipe from the edge ends: the finger went down there, and the history goes back with nothing pressed.
+  const swipe = async () => {
+    const hand = await phone.context().newCDPSession(phone);
+    await hand.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 4, y: 500 }] });
+    await hand.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await phone.evaluate(() => history.back());
+  };
+  await still("a swipe to Services", swipe);
+  await wayIs("list", "page place:services");
+  await still("a swipe to the list", swipe);
+  await wayIs("list");
+  assert.deepEqual(opened.errors, []);
+});

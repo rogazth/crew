@@ -1,6 +1,7 @@
 import { Popover } from "@base-ui/react/popover";
 import { Suspense, useState, type ReactNode } from "react";
 import { closesBehind } from "../../kit/closesBehind";
+import { DrawerHead } from "../../kit/DrawerHead";
 import { Icon } from "../../kit/Icon";
 import { Mark } from "../../kit/Mark";
 import { FIELD, FIELD_MORE, POPUP } from "../../kit/popup";
@@ -32,6 +33,7 @@ export function ModelField({ envId, choice, disabled, menu }: ModelFieldProps) {
       <Popover.Portal>
         <Popover.Positioner align="start" sideOffset={6} collisionPadding={8} className="no-drag z-40">
           <Popover.Popup ref={closesBehind} aria-label="Model and effort" className={`${POPUP} w-62 p-0!`}>
+            <DrawerHead />
             <Suspense fallback={<div className="h-72" />}>{menu(() => setOpen(false))}</Suspense>
           </Popover.Popup>
         </Popover.Positioner>

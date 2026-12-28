@@ -1,0 +1,598 @@
+/* Fingers move what is there and never make the page larger, with two or with a double tap. Each part, and not only the page: in Safari what
+   scrolls starts over. In a layer, so what has a zoom or a drag of its own says its own (features/pictures/viewer.css). */
+@layer base {
+  [data-phone],
+  [data-phone] * {
+    touch-action: pan-x pan-y;
+  }
+}
+
+/* The window on a phone (lib/media.ts, PHONE): `data-phone` is on the page while it is one (start.ts). Its list and what is opened from it
+   are two screens, one over the other. What is said here is outside the layers, so it goes over what each part says of itself. */
+[data-phone] {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-foot: env(safe-area-inset-bottom, 0px);
+
+  /* A press says it with the part's own light, and holding a row opens its menu, not the system's. */
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  overscroll-behavior: none;
+
+  body {
+    font-size: 16px;
+    line-height: 22px;
+    -webkit-touch-callout: none;
+  }
+  /* What was closed gives the focus back, which here is nobody's place. */
+  button:focus-visible {
+    outline: none;
+    box-shadow: revert-layer;
+  }
+
+  /* Nothing is pointed at, so there are no tips: what only one of them says is under what has it, and what went wrong is said whole. */
+  [data-tells]::after {
+    display: block;
+    color: var(--t3);
+    content: attr(data-tells);
+    font-size: 14.5px;
+    font-weight: 400;
+    line-height: 19px;
+    white-space: normal;
+  }
+  [data-tip][data-tells]::after {
+    margin-block: 5px 1px;
+  }
+  [role="alert"][title] {
+    white-space: normal;
+  }
+
+  /* The scale of the words, to be read at arm's length. Under 16 px an iPhone zooms the page in as a field is written in. */
+  .text-mini {
+    font-size: 13px;
+    line-height: 17px;
+  }
+  :is(.text-small, .text-label) {
+    font-size: 14.5px;
+    line-height: 19px;
+  }
+  .text-body {
+    font-size: 16px;
+    line-height: 22px;
+  }
+  .text-head {
+    font-size: 17px;
+    line-height: 22px;
+  }
+  .text-name {
+    font-size: 18px;
+    line-height: 24px;
+  }
+  :is(textarea, input, select, [contenteditable="true"], .cm-content),
+  :is(textarea, input):is(.text-mini, .text-small, .text-label) {
+    font-size: 16px;
+  }
+
+  /* Under a thumb. A control keeps its look, and is pressed as far as 44 around it. */
+  :is(.h-7, .h-8, .h-\[30px\]):is(button, a, label, :has(> input)) {
+    height: 40px;
+  }
+  :is([role="radio"], i).h-7,
+  [role="radiogroup"] > .h-6 {
+    height: 36px;
+  }
+  .size-\[30px\]:is(button) {
+    width: 40px;
+    height: 40px;
+  }
+  .size-7:is(button) {
+    width: 36px;
+    height: 36px;
+
+    /* One that floats, as the way back to the end of a chat, keeps its place and takes no room. */
+    &:not(.absolute) {
+      position: relative;
+    }
+
+    &::after {
+      position: absolute;
+      inset: -4px;
+      content: "";
+    }
+  }
+  /* In a row of two lines, at the end of one of them: more would be over the other. */
+  .over-rows .h-7:is(button) {
+    position: relative;
+    height: 30px;
+
+    &::after {
+      position: absolute;
+      inset: -7px -3px;
+      content: "";
+    }
+  }
+  .group\/item:is(button, [role^="menuitem"], [role="option"]) {
+    height: auto;
+    min-height: 44px;
+
+    &:has([data-tells]) {
+      padding-block: 8px;
+    }
+  }
+}
+
+/* With the keyboard over it the window ends where that starts. One for a drawer leaves it as it is. */
+[data-phone][data-keyboard="drawer"] .win {
+  inset: 0 0 auto;
+  height: var(--whole);
+}
+[data-phone][data-keyboard="win"] {
+  --safe-foot: 0px;
+
+  .win {
+    inset: var(--seen-top) 0 auto;
+    height: var(--seen-height);
+  }
+  /* A new session is written down there too, as any other, so what it finds has room over it. */
+  .chat[data-fresh] {
+    &::before {
+      flex: 1 0 0;
+    }
+    .chat-under {
+      display: none;
+    }
+    .sheet {
+      inset: auto 0 calc(100% + 8px);
+    }
+    .sheet-rows {
+      max-height: min(290px, var(--seen-height) - 240px);
+    }
+  }
+}
+
+[data-phone] .win {
+  --top: var(--safe-top);
+  --strip: 52px;
+  --gap: 8px;
+  --sw: 100vw;
+  --side-r: 16px;
+  --pw: 100vw !important;
+  --page-top: 0px;
+  --turn: 320ms;
+  --before: 52px;
+  --after: 52px;
+}
+
+/* The list. */
+[data-phone] {
+  .win-side,
+  .win-turn > * {
+    padding-inline: 16px;
+  }
+  .win-turn {
+    margin-inline: -16px;
+  }
+  .win-side {
+    z-index: 5;
+    background: var(--ground);
+  }
+  .win-side::before,
+  .win-side::after {
+    display: none;
+  }
+  .win-head {
+    height: calc(var(--safe-top) + 10px) !important;
+  }
+  .win-first {
+    height: 44px;
+    margin-right: -6px;
+  }
+  .win .win-side {
+    padding-bottom: 0 !important;
+    left: 0 !important;
+    translate: 0;
+    visibility: visible;
+    /* Over the one it has in a window, where it is shown for a moment. */
+    transition:
+      translate var(--turn) var(--ease),
+      visibility 0s !important;
+  }
+  .win:not([data-peek="yes"]) .win-side {
+    translate: -100%;
+    visibility: hidden;
+    transition-delay: 0s, var(--turn) !important;
+  }
+  .win-list {
+    --row: 44px;
+
+    padding-bottom: calc(14px + var(--safe-foot));
+  }
+}
+
+/* The phone moved the screens itself, or nothing is to move (pass.ts). */
+[data-phone][data-at-once] .win :is(.win-side, .win-turn > *) {
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-phone] .win :is(.win-side, .win-turn > *) {
+    transition: none !important;
+  }
+}
+
+/* What is opened from it. */
+[data-phone] {
+  .win-main {
+    left: 0;
+    right: 0;
+    border: 0;
+  }
+  .win-strip,
+  .win-settings > .win-strip {
+    height: calc(var(--strip) + var(--safe-top));
+    padding: var(--safe-top) 52px 0;
+  }
+  .win-settings {
+    left: 0;
+    right: 0;
+    border: 0;
+  }
+  .win .win-panel {
+    inset: 0;
+    width: 100vw;
+    border-radius: 0;
+    box-shadow: none;
+    background: var(--sheet);
+  }
+  .win[data-panel="off"] .win-panel {
+    left: 100vw;
+    right: -100vw;
+  }
+  .win-page {
+    border-radius: 0;
+    box-shadow: none;
+    background: var(--sheet);
+  }
+}
+/* Every page: a row with the way back alone, always in its place, and the title under it (kit/Page.tsx). Settings start in the list's own. */
+.phone-top {
+  flex: none;
+  padding: calc(var(--strip) + var(--safe-top) + var(--page-top)) 0 12px;
+}
+/* A chat has its name in the row: it opens what there is to do with it. */
+.phone-head {
+  position: relative;
+  justify-content: center;
+}
+.phone-title {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  height: 44px;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 10px;
+  border-radius: 12px;
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 22px;
+  color: var(--t1);
+}
+:is(.phone-back, .phone-new) {
+  position: absolute;
+  z-index: 7;
+  top: calc(var(--safe-top) + 4px);
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border-radius: 12px;
+  color: var(--t2);
+}
+.phone-back {
+  left: 6px;
+  z-index: 9; /* over the list of the settings, which is the sidebar shown over the window (8) */
+}
+.phone-new {
+  right: 6px;
+}
+:is(.phone-back, .phone-new, .phone-title):is(button):active {
+  background: var(--on);
+}
+
+/* A chat. */
+[data-phone] {
+  .talk-rows {
+    font-size: 16px;
+    line-height: 24px;
+  }
+  .talk-view {
+    padding-inline: 16px;
+  }
+  .chat-under {
+    padding: 8px 8px calc(8px + var(--safe-foot));
+  }
+  /* The title says who it is, and its menu goes to it. */
+  .chat-door {
+    display: none;
+  }
+  .chat-door + .chat-body > .talk > .talk-view {
+    padding-top: 18px;
+  }
+
+  /* A tap on what was said shows when, and Copy (touches.ts). They are under it: beside it there is no room. */
+  :is(.talk-text, .talk-bubble) > .talk-actions {
+    inset: calc(100% - 4px) 0 auto auto !important;
+    z-index: 2;
+    flex-direction: row;
+    padding: 0 0 0 12px;
+    border-radius: 10px;
+    background: var(--pop);
+    box-shadow: var(--lift);
+    font-size: 14px;
+    translate: 0;
+    pointer-events: none;
+
+    time {
+      display: block;
+    }
+    button {
+      width: 44px;
+      height: 40px;
+    }
+  }
+  :is(.talk-text, .talk-bubble)[data-touched] > .talk-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .ask {
+    width: 100%;
+    font-size: 16px;
+    line-height: 22px;
+
+    footer button {
+      height: 44px;
+      padding-inline: 18px;
+      font-size: 16px;
+    }
+    .rounded-r2:is(button) {
+      min-height: 44px;
+    }
+  }
+  .ask-words[data-prose] {
+    font-size: 16px;
+    line-height: 22px;
+  }
+  .ask-facts {
+    font-size: 15px;
+  }
+
+  .write {
+    padding: 12px 8px 8px 14px;
+  }
+  .write-grow,
+  .write-grow textarea {
+    font-size: 16px;
+    line-height: 23px;
+  }
+  .write-tools {
+    margin: 6px 0 0 -8px;
+  }
+  .write-tools :is(button, a),
+  .write-tray :is(button, a) {
+    min-width: 36px;
+    height: 40px;
+  }
+  .write-tools > button:first-child {
+    width: 44px;
+  }
+  .write-tools .write-send {
+    width: 44px;
+    height: 44px;
+    border-radius: 14px;
+
+    > svg {
+      scale: 1.25;
+    }
+  }
+  .write-tray {
+    padding-block: 0;
+    font-size: 14.5px;
+  }
+  .write-file :is(.write-remove, .write-retry) {
+    width: 30px;
+    height: 30px;
+    opacity: 1;
+  }
+  :is(.write-quote, .write-file:not([data-picture])) .write-remove {
+    position: relative;
+
+    &::after {
+      content: "";
+      position: absolute;
+      inset: -7px;
+    }
+  }
+  .write-quote {
+    padding-block: 7px;
+
+    .write-remove {
+      width: 30px;
+      height: 30px;
+      margin-block: -3px;
+    }
+  }
+  .talk-ask {
+    inset: auto auto 12px 50%;
+    border-radius: 22px;
+    translate: -50% 0;
+
+    > button {
+      height: 44px;
+      border-radius: 22px;
+      padding-inline: 18px;
+      font-size: 16px;
+    }
+  }
+  .talk-end[data-on] ~ .talk-ask {
+    bottom: 64px;
+  }
+  .write-file[data-picture] {
+    width: 76px;
+    height: 76px;
+  }
+  .write-file[data-picture] .write-retry {
+    inset: 23px auto auto 23px;
+  }
+  .sheet-rows {
+    max-height: min(290px, var(--seen-height) - 240px);
+  }
+}
+
+/* Notices come under the head, where a thumb that writes or answers is not: the newest is the highest, and they go down from it. Over the
+   list they stand on its foot, so what one came to open is not under them. */
+[data-phone] {
+  .win .win-notices {
+    inset: auto 0 calc(76px + var(--safe-foot));
+    z-index: 8;
+  }
+  .notices {
+    right: 8px;
+    left: 8px;
+    width: auto;
+  }
+  .notice-x {
+    display: none;
+  }
+}
+[data-phone] .win:not([data-peek="yes"]) {
+  .win-notices {
+    inset: calc(var(--strip) + var(--safe-top) + 4px) 0 auto;
+  }
+  .notices {
+    inset: 0 8px auto;
+  }
+  .notice {
+    --at: calc(var(--toast-index) * 8px);
+
+    inset: 0 0 auto;
+    transform-origin: bottom;
+  }
+  .notices[data-apart] .notice {
+    --at: calc(var(--toast-offset-y) + var(--toast-index) * 10px);
+  }
+  .notices .notice[data-starting-style] {
+    transform: translateY(-16px) scale(0.98);
+  }
+}
+
+/* The menu of a card is always on it: nothing points at it. */
+[data-phone] .group\/card > button[aria-haspopup="menu"].opacity-0 {
+  opacity: 1;
+}
+[data-phone] .group\/card .w-28 {
+  width: auto;
+  margin-right: 28px;
+}
+
+/* What comes over the window comes up from its foot too, as what floats does (kit/drawer.css), and ends where the keyboard starts. */
+[data-phone] {
+  .group\/dialog > :is([role="dialog"], [role="alertdialog"]),
+  [role="dialog"][aria-label="Search"] {
+    inset: auto 0 calc(100% - var(--whole) + var(--covered));
+    width: 100% !important;
+    max-width: none;
+    max-height: calc(var(--seen-height) - var(--safe-top) - 12px);
+    padding-bottom: var(--safe-foot);
+    border-radius: 20px 20px 0 0;
+    margin: 0;
+    transition:
+      translate 480ms var(--spring),
+      bottom 250ms cubic-bezier(0.38, 0.7, 0.125, 1);
+    translate: 0 0;
+  }
+  .group\/dialog > [role="dialog"] {
+    padding-top: 12px;
+  }
+  .group\/dialog > [role="alertdialog"] {
+    height: auto;
+
+    button {
+      height: 48px;
+      flex: 1;
+      font-size: 16px;
+    }
+  }
+  /* One goes down as the other comes up, and what one of them opens takes its place too. */
+  .group\/dialog > [role="alertdialog"]:not([aria-hidden]),
+  [data-turned]:not([data-under]) > [role="dialog"] {
+    transition-delay: 90ms;
+  }
+  .group\/dialog > [aria-hidden="true"],
+  .group\/dialog[data-under] > [role="dialog"],
+  [role="dialog"][aria-label="Search"][data-under],
+  .group\/dialog:is([data-starting-style], [data-ending-style]) > :is([role="dialog"], [role="alertdialog"]),
+  [role="dialog"][aria-label="Search"]:is([data-starting-style], [data-ending-style]) {
+    opacity: 1;
+    scale: none;
+    translate: 0 100%;
+  }
+  /* What it waits for as it goes is on it, and what is seen to move, inside. */
+  .group\/dialog:is([data-starting-style], [data-ending-style]) {
+    opacity: 0.99;
+  }
+  /* With a search, its field stays where it is with the keyboard too, which goes over the end of what is found (kit/drawer.css). */
+  .group\/dialog > [role="dialog"]:has([data-find]),
+  [role="dialog"][aria-label="Search"] {
+    inset: calc(var(--safe-top) + 12px) 0 auto;
+    height: calc(var(--whole) - var(--safe-top) - 12px) !important;
+    max-height: none;
+
+    /* Only what is found scrolls. */
+    > [data-fade],
+    > [data-fade] > .flow-root,
+    > [data-fade] > .flow-root > .dialog-list {
+      display: flex;
+      height: auto !important;
+      min-height: 0;
+      flex: 1;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    [data-fade]:has(> [role="listbox"]) {
+      padding-bottom: max(8px, var(--covered));
+      scroll-padding-bottom: var(--covered);
+    }
+  }
+  [role="dialog"][aria-label="Search"] {
+    display: flex;
+    flex-direction: column;
+    padding-top: 14px;
+
+    [data-fade]:has(> [role="listbox"]) {
+      max-height: none !important;
+      min-height: 0;
+      flex: 1;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-phone] {
+    .group\/dialog > :is([role="dialog"], [role="alertdialog"]) {
+      transition: opacity 160ms linear;
+    }
+    .group\/dialog > [aria-hidden="true"],
+    .group\/dialog[data-under] > [role="dialog"],
+    .group\/dialog:is([data-starting-style], [data-ending-style]) > :is([role="dialog"], [role="alertdialog"]) {
+      opacity: 0;
+      translate: none;
+    }
+  }
+}
+
+/* Lying down there is no height for them: the list says the same with its marks. */
+@media (max-height: 500px) and (orientation: landscape) {
+  [data-phone]:not([data-keyboard]) .win .win-notices {
+    display: none;
+  }
+}

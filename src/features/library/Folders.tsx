@@ -129,7 +129,7 @@ function Shelf({ scope, folders, sources, all, kind }: { scope: Scope; folders: 
             ))}
           </FolderShelf>
         </ContextMenu.Trigger>
-        <MenuPopup>
+        <MenuPopup label={asked ? nameOf(asked.path) : source?.name}>
           <MenuItem icon="folder" onClick={() => openFolder(workspaceId, asked ? `/${asked.path}` : source!.id)}>
             Open
           </MenuItem>

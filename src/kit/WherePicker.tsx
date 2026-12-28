@@ -49,7 +49,7 @@ export function WherePicker({ label, now, all, onPick, chevron = false, another 
         <span className="truncate">{here?.name}</span>
         {chevron && <Icon name="chevron-down" size={14} className="flex-none text-t3" />}
       </Menu.Trigger>
-      <MenuPopup>
+      <MenuPopup page={asking && another ? { name: another.name, onBack: () => setAsking(false) } : undefined}>
         {asking && another ? (
           another.ask(pick)
         ) : (

@@ -1,0 +1,279 @@
+/* What floats, on a phone (DrawerHead.tsx): it comes up from the foot of the window, as wide as it. What it opens from does not matter, so its
+   place is none of Base UI's: `data-drawer` is on the box that has it. One is seen at a time, as cards of a pile (drawers.ts): what opens another goes
+   down as that comes up, and comes back as it leaves. They only go up and down. Nothing of this is ever on a desktop. */
+:root {
+  /* A spring of mass 1, stiffness 400 and damping 42, in 480 ms, as one curve: iOS draws a `linear()` of many points on the main thread, at 60. */
+  --spring: cubic-bezier(0.3, 0.555, 0.05, 0.995);
+}
+/* What is behind all of them, dimmed once: it stays as one takes the place of another. */
+.drawer-veil {
+  position: fixed;
+  z-index: 30;
+  inset: 0 0 auto;
+  height: var(--whole);
+  background: var(--veil);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 240ms var(--ease) 60ms;
+
+  &[data-on] {
+    opacity: 1;
+    transition-delay: 0s;
+  }
+}
+[data-phone] .bg-veil {
+  background: transparent;
+}
+
+[data-drawer="popup"] {
+  position: fixed !important;
+  inset: var(--seen-top) 0 auto !important;
+  display: flex;
+  width: 100vw !important;
+  height: var(--seen-height) !important;
+  max-width: none !important;
+  flex-direction: column;
+  justify-content: flex-end;
+  transform: none !important;
+
+  &[data-closed] {
+    pointer-events: none;
+  }
+  /* What is written in it rises as the keyboard does. */
+  transition: height 250ms cubic-bezier(0.38, 0.7, 0.125, 1);
+}
+[data-keyboard="drawer"] [data-drawer]:not(:has([data-find])) {
+  --safe-foot: 0px;
+}
+/* One with a search is as high as it can be from the start, its field at the top: with the keyboard, or whatever is found, neither moves. The
+   keyboard goes over the end of what is found, which has that much more after it. */
+[data-drawer="popup"]:has([data-find]) {
+  top: 0 !important;
+  height: var(--whole) !important;
+  transition: none !important;
+
+  > .floats.floats {
+    height: calc(100% - var(--safe-top) - 12px);
+    overflow: hidden;
+  }
+  [data-find] + .overflow-y-auto,
+  [data-find] + * > .overflow-y-auto {
+    max-height: none;
+    padding-bottom: max(8px, var(--covered));
+    scroll-padding-bottom: var(--covered);
+  }
+}
+/* On its own: a rule with `:has()` that ends in `*` has the browser style the whole page again whenever anything is put in it. */
+[data-drawer="popup"] [data-find][data-find] + * {
+  height: auto;
+  max-height: none;
+  min-height: 0;
+  flex: 1;
+}
+
+/* Before the layer where one says how wide it is and means it. */
+@layer base {
+  [data-drawer="popup"] > .floats {
+    width: 100% !important;
+    max-width: none !important;
+  }
+}
+
+[data-drawer="popup"] > .floats.floats {
+  position: relative;
+  inset: auto;
+  min-width: 0;
+  max-height: calc(100% - var(--safe-top) - 12px);
+  padding: 0 8px 8px;
+  border-radius: 20px 20px 0 0;
+  animation: none;
+  opacity: 1;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scale: none;
+  scrollbar-width: none;
+  /* Pulled up, there is more of it under its end. */
+  box-shadow: 0 48px 0 var(--pop);
+  transition: translate 480ms var(--spring);
+
+  &[data-starting-style],
+  &[data-ending-style],
+  [data-under] > & {
+    opacity: 1;
+    scale: none;
+    translate: 0 100%;
+  }
+  /* It lets the one it takes the place of go first. */
+  [data-turned]:not([data-under]) > &:not([data-ending-style]) {
+    transition-delay: 90ms;
+  }
+  &::after {
+    height: var(--safe-foot);
+    flex: none;
+    content: "";
+  }
+}
+/* What was in a card that has something else now (switchCard). */
+[data-drawer] > [data-copy] {
+  pointer-events: none;
+
+  [data-drawer="popup"] > &.floats.floats {
+    position: absolute;
+    inset: auto 0 0;
+  }
+  &[data-copy="under"] {
+    z-index: -1;
+  }
+}
+[data-dragged] {
+  transition: none !important;
+}
+
+/* Its head stays as what is under it scrolls. */
+.drawer-head {
+  position: sticky;
+  z-index: 3;
+  top: 0;
+  display: grid;
+  min-height: 22px;
+  flex: none;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: center;
+  padding-top: 16px;
+  margin-inline: -8px;
+  background: var(--pop);
+  touch-action: none;
+}
+.drawer-head::before,
+.drawer-grip {
+  position: absolute;
+  z-index: 4;
+  top: 7px;
+  left: calc(50% - 18px);
+  width: 36px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--faint);
+  content: "";
+}
+.drawer-title {
+  overflow: hidden;
+  grid-column: 2;
+  padding-block: 4px 10px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 22px;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  /* A question says itself what it is about. */
+  &:empty,
+  .floats:has([data-asks]) & {
+    display: none;
+  }
+}
+.drawer-back {
+  display: none;
+  width: 44px;
+  height: 44px;
+  margin: -6px 0 -2px 4px;
+  place-items: center;
+  border-radius: 12px;
+  color: var(--t2);
+
+  &:active {
+    background: var(--on);
+  }
+  &[data-on],
+  [data-within] & {
+    display: grid;
+  }
+}
+
+/* Nothing in it is marked for the keys, nor stays lit as what it opened goes back to it: only what is pressed is, while it is. */
+[data-drawer] {
+  [data-glide] {
+    display: none;
+  }
+  .group\/item {
+    background: none;
+    outline: none;
+  }
+  .group\/item:active:not([data-disabled]),
+  [role="option"]:active {
+    background: var(--on);
+  }
+  .line-row[data-lit]:not(:active) {
+    background: none;
+    color: var(--t2);
+  }
+}
+
+/* What had a height of its own for a small card takes what there is, and scrolls in it. */
+[data-drawer="popup"] > .floats {
+  > .overflow-y-auto,
+  > .min-h-0 > .overflow-y-auto {
+    max-height: none;
+    flex-shrink: 1;
+  }
+  > label {
+    height: 48px;
+  }
+  form {
+    width: 100%;
+
+    :is(input, button) {
+      height: 44px;
+    }
+  }
+}
+
+/* What is said of the words that are being written stays over them, with the keyboard: as wide as what they are written in. */
+[data-docked] > .floats {
+  max-width: none;
+
+  > div {
+    height: 44px;
+
+    > :first-child {
+      flex: 1;
+    }
+    > button {
+      width: 44px;
+      height: 44px;
+    }
+  }
+  form {
+    width: 100%;
+  }
+}
+
+/* A question: it is read across, and its answers are as wide as each other. */
+[data-drawer] [data-asks] {
+  max-width: none;
+  gap: 18px;
+  padding: 0 8px 8px;
+
+  > :last-child {
+    gap: 8px;
+
+    > * {
+      height: 48px;
+      flex: 1;
+      font-size: 16px;
+    }
+  }
+}
+
+/* With less motion they give their place to one another where they are. */
+@media (prefers-reduced-motion: reduce) {
+  .drawer-veil,
+  [data-drawer="popup"] > .floats.floats {
+    transition: opacity 160ms linear;
+  }
+  [data-drawer="popup"] > .floats.floats:is([data-starting-style], [data-ending-style], [data-under] > *) {
+    opacity: 0;
+    translate: none;
+  }
+}

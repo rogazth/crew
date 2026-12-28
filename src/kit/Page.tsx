@@ -2,15 +2,17 @@ import { Fragment, useContext, type ComponentProps, type ReactNode } from "react
 import { Icon } from "./Icon";
 import { IconButton } from "./IconButton";
 import { InDialog } from "./inDialog";
+import { PHONE } from "../lib/media";
 import { sayCut } from "./sayCut";
 import { useLanding } from "./useLanding";
 import { useLeft } from "./useLeft";
+import { useMedia } from "./useMedia";
 
 /**
  * Where every page's head stands, so none of it moves from one to another: 40 from the top and 32 from the edge, or 24 and 16 where there is little
  * room, in one column as wide as `--page-column` (Settings have their own). What is in a page may be narrower, from its left.
  */
-const COLUMN = "mx-auto flex w-full max-w-(--page-column,1158px) flex-col px-4 pt-6 @min-[560px]:px-8 @min-[560px]:pt-10";
+const COLUMN = "mx-auto flex w-full max-w-(--page-column,1158px) flex-col px-4 pt-(--page-top,24px) @min-[560px]:px-8 @min-[560px]:pt-(--page-top,40px)";
 /** In a dialog it goes on from the head of that, as wide as its room. */
 const WITHIN = "flex w-full flex-col px-5 pt-3";
 /** A bar that takes room has it before there is anything to scroll. */
@@ -72,12 +74,13 @@ const KEPT = 4;
 /** The middle of a way: where there is little room only its ends are there, and of a very long one neither in a wide page. */
 const gone = (at: number, count: number) => (at === 0 || at === count - 1 ? "" : count - 1 > KEPT ? "hidden" : "hidden @min-[560px]:flex");
 
-/** A page's title, with what is done from here at the end of its line. */
+/** A page's title, with what is done from here at the end of its line. On a phone the way back is the window's own (shell/phone), the same over every page. */
 export function PageHead({ title, picture, lead, back, naming, fact, children }: PageHeadProps) {
   const within = useContext(InDialog);
+  const phone = useMedia(PHONE);
   return (
     <header className="flex flex-none flex-col">
-      {back && !within && (
+      {back && !within && !phone && (
         // In the air that is over every title, so it moves none. A long way is on its one line, and gives up its middle.
         <div className="-mt-6 -ml-1.5 flex h-6 max-w-full items-center self-start text-label text-t3 @min-[560px]:-mt-9 @min-[560px]:mb-2 @min-[560px]:h-7">
           {[...(back.over ?? []), back].map(({ name, go, mark }, at, all) => (
@@ -104,7 +107,8 @@ export function PageHead({ title, picture, lead, back, naming, fact, children }:
           ))}
         </div>
       )}
-      <div className="flex min-h-8 items-center gap-4">
+      {/* As high with a button as without one, which there is 40: the title is in the same place. */}
+      <div className={`flex items-center gap-4 ${phone && !within ? "min-h-10" : "min-h-8"}`}>
         {/* There is no air over the title for it there. */}
         {back && within && <IconButton icon="back" label={`Back to ${back.name}`} className="-mr-2.5 -ml-1.5" onClick={back.go} />}
         <div className="flex h-8 min-w-0 flex-1 items-center gap-2.5">

@@ -1,8 +1,8 @@
-/// <reference types="vite/client" />
 import type { RemoteEnv } from "./protocol";
 
-/** The page compiled for the phone (scripts/phone-publish.mjs), served over the tailnet by scripts/phone-host.mjs. */
-export const ON_PHONE: boolean = import.meta.env.VITE_PHONE === "1";
+/** Which page this is of those scripts/phone-host.mjs serves over the tailnet, by the word it leaves in each (scripts/phone/dress.mjs). Null in any other window. */
+export const PHONE_RELEASE: string | null = (globalThis.document?.querySelector?.('meta[name="crew-release"]') as HTMLMetaElement | null | undefined)?.content ?? null;
+export const ON_PHONE = PHONE_RELEASE !== null;
 
 /** Its host carries each socket to a crewd and says the token itself: the page never has one. */
 const NO_TOKEN = "-";

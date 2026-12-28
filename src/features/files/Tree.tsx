@@ -13,7 +13,7 @@ import { fileKey } from "../../lib/filePlace";
 import { folderOf } from "../../lib/paths";
 import { carriedBy } from "../../state/carry";
 import { isPicked, keyToPick, pressToPick, takeFrom, unpick, usePicked } from "../../state/picked";
-import type { Carried } from "../../lib/carry";
+import { namesOf, type Carried } from "../../lib/carry";
 import { problemText } from "../../lib/fileProblem";
 import { rowsOf, treeMove, typedRow, type TreeRow } from "../../lib/fileTree";
 import { downIn, foldersIn, goToRow, keepDownIn, openFolder, readShown, useFolders } from "../../state/folders";
@@ -237,7 +237,7 @@ export function Tree({ workspaceId, side, root }: { workspaceId: string; side: T
             </div>
           )}
         </ContextMenu.Trigger>
-        <MenuPopup>
+        <MenuPopup label={asked.things.length > 0 ? namesOf(asked.things) : "Files"}>
           <TreeItems
             things={asked.things}
             moves={moves}

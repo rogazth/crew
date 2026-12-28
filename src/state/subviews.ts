@@ -56,6 +56,12 @@ export const goInside = (workspaceId: string, place: Place, id: string, start: o
 export const goBack = (workspaceId: string, place: Place, /** What that one is in, in turn. */ within: string | null = null) =>
   change(workspaceId, place, (view) => (view.id === null ? {} : view.edit ? { asking: "back" } : { ...LIST, id: view.within, within, from: view.id }));
 
+/** Has a place at its list (null) or at one of its own, as it was left: what is come back to on a phone. */
+export const showInside = (workspaceId: string, place: Place, id: string | null, within: string | null = null) => {
+  const view = subviewOf(useSubviews.getState(), workspaceId, place);
+  if (view.id !== id) change(workspaceId, place, () => ({ ...LIST, id, visit: id === null ? 0 : ++visits, within, from: view.id }));
+};
+
 /** What is open, or what it was opened in, goes by another id, or is no more (null). */
 export const renameInside = (workspaceId: string, place: Place, to: (view: Subview) => Pick<Subview, "id" | "within">) => change(workspaceId, place, to);
 

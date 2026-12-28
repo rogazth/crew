@@ -29,7 +29,7 @@ export const MoveFolder = ({ folder, ...rest }: MoveToProps & { folder: Folder }
 function MoveTo({ open, workspaceId, what, can, top = false, onPick, onClose }: MoveToProps & { what: string; can: (folder: Folder) => boolean; /** It can go in none. */ top?: boolean }) {
   return (
     <Dialog open={open} label={`Move ${what} to`} width={440} tall={440} head={<DialogTitle>{`Move ${what} to`}</DialogTitle>} foot={null} onSubmit={() => {}} onLeave={onClose} asks={NO_ASKS} goesOn={() => false}>
-      <div className="flex h-90 flex-col px-5 pt-3 pb-3">
+      <div className="dialog-list flex h-90 flex-col px-5 pt-3 pb-3">
         <Pick
           workspaceId={workspaceId}
           can={can}

@@ -1,3 +1,5 @@
+import { moves } from "../../lib/windowMoves";
+
 /** How long what a chat starts with takes to its place: the composer, from the middle of a new session's page, or the face of a bot just made. */
 export const MOVE = { duration: 200, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
 
@@ -28,6 +30,7 @@ export function footMove(chat: HTMLElement): FootMove {
       // What was under it goes where it was, out of the way of what is said.
       under()?.style.setProperty("top", `${lower}px`);
       if (by === 0 || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      moves(MOVE.duration);
       foot.animate({ transform: [`translateY(${by}px)`, "none"] }, MOVE);
       // What is said shows as the foot leaves its place.
       chat.querySelector(".talk")?.animate({ opacity: [0, 1] }, MOVE);

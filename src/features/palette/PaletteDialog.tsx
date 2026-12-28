@@ -1,5 +1,6 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { DrawerGrip } from "../../kit/DrawerHead";
 import { closePalette, usePalette } from "../../state/palette";
 import { readShelf } from "../../state/paletteFiles";
 import { watchEveryChat } from "../../state/paletteReach";
@@ -56,6 +57,7 @@ export default function PaletteDialog({ window }: { window: Window }) {
           onKeyDown={press}
           className="no-drag fixed top-[14%] left-1/2 z-30 w-[min(600px,calc(100%-40px))] -translate-x-1/2 overflow-hidden rounded-r3 bg-sheet shadow-dialog outline-none transition-[opacity,scale] duration-160 ease-out data-ending-style:scale-98 data-ending-style:opacity-0 data-ending-style:duration-120 data-starting-style:scale-98 data-starting-style:opacity-0"
         >
+          <DrawerGrip />
           <Pages
             key={time}
             window={window}
