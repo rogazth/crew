@@ -1,5 +1,5 @@
 import { useState, type PointerEvent as Press } from "react";
-import { setWidth, useFrame, WIDTHS, type Side } from "../state/frame";
+import { settle, setWidth, useFrame, WIDTHS, type Side } from "../state/frame";
 
 /** How far an arrow key moves it. */
 const STEP = 24;
@@ -38,6 +38,7 @@ export function Grip({ of }: { of: Side }) {
 
   const hold = (event: Press<HTMLDivElement>) => {
     if (event.button !== 0) return;
+    settle();
     const grip = event.currentTarget;
     const win = windowOf(grip);
     const from = { x: event.clientX, width: drawnWidth(win, of) };

@@ -1,24 +1,9 @@
 import type { ITheme } from "@xterm/xterm";
 import { DARK, LIGHT } from "../../lib/terminalPalette";
+import { isDark } from "../../lib/windowLook";
 
 /** The match shown, from 1, and how many there are. */
 export type AtMatch = { at: number; count: number } | null;
-
-const DARK_MODE = matchMedia("(prefers-color-scheme: dark)");
-const CALM = matchMedia("(prefers-reduced-motion: reduce)");
-
-export const isDark = () => DARK_MODE.matches;
-export const isCalm = () => CALM.matches;
-
-/** Hears the window turn light or dark, or calm. */
-export function onLook(listener: () => void): () => void {
-  DARK_MODE.addEventListener("change", listener);
-  CALM.addEventListener("change", listener);
-  return () => {
-    DARK_MODE.removeEventListener("change", listener);
-    CALM.removeEventListener("change", listener);
-  };
-}
 
 /** A pixel, to read what colours over one another come to: the terminal wants each one whole. */
 const pixel = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true })!;

@@ -1,6 +1,6 @@
 /* The window's frame: the sidebar, the middle and the right panel, in its two layouts. Flat: side by side, a line between them.
    Inset: the middle and the panel are two sheets on the ground, 8 from the window and 4 apart.
-   A side slides past the window's edge as one sheet, and the middle's edge goes with it. The numbers are the design's, measured
+   A side slides past the window's edge as one sheet, and the middle's edge goes with it: see "A side that opens or closes". The numbers are the design's, measured
    (dev/prototype/crew/BRIEF.md, "Shell"). What is inside a side never asks which layout it is in: it reads these. */
 .win {
   /* The sidebar's column. Beside it there is always room for the middle and for the panel at its least, open or not: so opening the
@@ -16,6 +16,12 @@
   --cy: calc(var(--top) + var(--strip) / 2);
   --sl: var(--sw); /* the middle's edges, from the window's */
   --pr: var(--pw);
+  --sl-off: -1px; /* with nothing beside it there, its line is past the window's edge */
+  --pr-off: -1px;
+  --ml: var(--sl); /* where its box is laid out, */
+  --mr: var(--pr);
+  --ll: var(--sl); /* and where it is at its narrowest: while a side moves neither is where it is drawn */
+  --lr: var(--pr);
   --pi: var(--pw); /* the panel's own width, in its column */
   --side-r: 10px; /* the room at the sidebar's right and foot */
   --tlx: calc(var(--sw) - 38px); /* the switches: from the window's left, and from its right */
@@ -38,6 +44,8 @@
   --top: 9px; /* 8 of ground, and 1 of edge */
   --strip: 36px;
   --gap: 4px; /* the sheet's corner less a tab's: one goes round the other */
+  --sl-off: 8px;
+  --pr-off: 8px;
   --pi: calc(var(--pw) - 12px);
   --side-r: 8px;
   --tlx: calc(var(--sw) - 36px);
@@ -46,19 +54,13 @@
 }
 
 .win[data-side="off"] {
-  --sl: -1px; /* its line is past the window's edge: it has no neighbour there */
+  --sl: var(--sl-off);
   --tlx: calc(16px + var(--lights));
   --pw: clamp(332px, var(--panel-width), calc(100vw - 420px));
 }
-.win[data-layout="inset"][data-side="off"] {
-  --sl: 8px;
-}
 
 .win:not([data-panel="on"]) {
-  --pr: -1px;
-}
-.win[data-layout="inset"]:not([data-panel="on"]) {
-  --pr: 8px;
+  --pr: var(--pr-off);
 }
 
 /* No room beside the middle: the panel lies over the window. media.ts has the same numbers. */
@@ -111,6 +113,26 @@
   inherits: false;
   initial-value: 0px;
 }
+@property --ml {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --mr {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --ll {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --lr {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
 @property --pi {
   syntax: "<length>";
   inherits: false;
@@ -132,6 +154,10 @@
   --pw: inherit;
   --sl: inherit;
   --pr: inherit;
+  --ml: inherit;
+  --mr: inherit;
+  --ll: inherit;
+  --lr: inherit;
   --pi: inherit;
   --tlx: inherit;
 }
@@ -163,6 +189,7 @@
   left: 0;
   width: var(--sw);
   padding: 0 var(--side-r) 0 10px;
+  translate: var(--side-x, 0);
 }
 /* What it lies on when it is shown over the window. */
 .win-side::before {
@@ -193,13 +220,13 @@
   grid-area: 1 / 1;
   padding: 0 var(--side-r) 0 10px;
   transition:
-    translate 180ms var(--ease),
+    translate var(--turn, 180ms) var(--ease),
     visibility 0s;
 }
 .win:not([data-settings]) .win-turn > :last-child,
 .win[data-settings] .win-turn > :first-child {
   visibility: hidden;
-  transition-delay: 0s, 180ms;
+  transition-delay: 0s, var(--turn, 180ms);
 }
 .win:not([data-settings]) .win-turn > :last-child {
   translate: 100%;
@@ -212,6 +239,7 @@
   right: 0;
   width: var(--pi);
   overflow: hidden;
+  translate: var(--panel-x, 0);
   background: var(--tabs);
 }
 
@@ -219,8 +247,8 @@
 .win-main {
   position: absolute;
   inset-block: 0;
-  left: var(--sl);
-  right: var(--pr);
+  left: var(--ml);
+  right: var(--mr);
   display: flex;
   flex-direction: column;
   contain: layout paint;
@@ -245,7 +273,7 @@
 .win-settings {
   position: absolute;
   inset-block: 0;
-  left: var(--sl);
+  left: var(--ml);
   right: -1px;
   z-index: 3;
   display: flex;
@@ -293,47 +321,175 @@
 /* A side that is off is past the window's edge, whole, and takes no focus (Shell.tsx sets inert). The sidebar goes exactly as far as the
    middle's edge does. */
 .win[data-side="off"] .win-side {
-  left: calc(var(--sl) - var(--sw));
+  --side-x: calc(var(--sl) - var(--sw));
   visibility: hidden;
 }
 .win[data-panel="off"] .win-panel {
-  right: calc(var(--pi) * -1 - 1px);
+  --panel-x: calc(var(--pi) + 9px); /* in Inset it stands 8 from the window's edge */
   visibility: hidden;
 }
 
-/* Only a side that opens or closes moves: going somewhere else, or a window that changes size, is a cut. Everything goes on one curve,
-   and by its edges, never a transform: that would run apart from the middle's layout, and the two would part when a slide turns back. */
-.win[data-moving] {
-  .win-side {
+/* A side that opens or closes. Only that moves: going somewhere else, or a window that changes size, is a cut.
+   Nothing is laid out on the way, all of it is transforms on one curve. From its first frame to its last the middle's box is as wide as it is
+   without that side, which goes over it, and what is in it keeps the width it has beside the side. So its lines break once, as the side starts to
+   open or when it has closed, and a slide that turns back lays out nothing. `data-moving`: which side it is. `data-set`: all is laid out
+   for it, and it has not set out yet (state/frame.ts). */
+.win:is([data-moving="side"], [data-moving="both"]) {
+  --ml: var(--sl-off);
+  --ll: var(--sw);
+}
+.win:is([data-moving="panel"], [data-moving="both"]) {
+  --mr: var(--pr-off);
+  --lr: var(--pw);
+}
+.win[data-moving]:not([data-set]) {
+  :is(.win-side, .win-panel) {
     transition:
-      left 420ms var(--ease),
-      padding 420ms var(--ease),
+      translate 420ms var(--ease),
       visibility 0s;
   }
   /* Pinned from over the window, it keeps what it lies on until the middle is out from under it. */
   .win-side::before {
     transition: opacity 200ms 160ms;
   }
+  .win-panel::after,
+  .win-switch,
+  .win-notices,
+  .win-cap,
+  .win-main > .win-strip,
+  .win-settings > .win-strip,
+  .win-settings > [role="region"],
+  [data-slides] {
+    transition: translate 420ms var(--ease);
+  }
+}
+.win[data-moving] {
+  .win-side {
+    z-index: 5;
+  }
+  .win-notices {
+    translate: calc(var(--mr) - var(--pr));
+  }
+  .win-grip {
+    pointer-events: none;
+  }
+
+  /* What fills the middle, as a page of the browser, goes with its left edge. */
+  [data-slides] {
+    --sl: inherit;
+    --pr: inherit;
+    --ml: inherit;
+    --ll: inherit;
+    --lr: inherit;
+
+    translate: calc(var(--sl) - var(--ml));
+  }
+  /* A page that is a column goes with its middle, so the column does not jump as the page takes the width it has beside the side. */
+  .win-settings > [role="region"],
+  [data-slides="page"],
+  [data-slides="chat"] {
+    --sl: inherit;
+    --ml: inherit;
+    --pr: inherit;
+    --ll: inherit;
+    --lr: inherit;
+    --fits: 1158px; /* the column: kit/Page.tsx */
+    --room: calc(100vw - var(--sl) - var(--pr) - 2px);
+    --least: calc(100vw - var(--ll) - var(--lr) - 2px);
+
+    width: var(--least);
+    translate: calc(var(--sl) - var(--ml) + (max(0px, var(--room) - var(--fits)) - max(0px, var(--least) - var(--fits))) / 2);
+  }
+  [data-slides="chat"] {
+    --fits: 728px;
+  }
+  .win-settings > [role="region"] {
+    --pr: -1px;
+    --lr: -1px;
+    --fits: 864px;
+  }
+
+  /* The tabs go with the left edge as well, from the room that a switch or a Mac's buttons take to the room there is beside the sidebar. */
+  :is(.win-main, .win-settings) > .win-strip {
+    --start: var(--before);
+
+    translate: calc(var(--sl) - var(--ml) + var(--before) - var(--start));
+    padding-left: var(--start);
+  }
+}
+.win:is([data-moving="side"], [data-moving="both"]) :is(.win-main, .win-settings) > .win-strip {
+  --start: var(--strip-off);
+}
+.win:is([data-moving="panel"], [data-moving="both"]) .win-main > .win-strip {
+  padding-right: calc(var(--gap) + 36px);
+}
+.win[data-moving][data-layout="inset"] .win-settings > [role="region"] {
+  --pr: 8px;
+  --lr: 8px;
+}
+/* The panel is narrower beside the sidebar if there is no more room, and then its edge goes with that one's. */
+.win[data-moving="side"]:not([data-set]) {
+  .win-main {
+    transition: right 420ms var(--ease);
+  }
   .win-panel {
     transition:
-      right 420ms var(--ease),
-      width 420ms var(--ease),
-      visibility 0s;
-  }
-  :is(.win-main, .win-settings, .win-notices, .win-switch, .win-grip) {
-    transition:
-      left 420ms var(--ease),
-      right 420ms var(--ease);
-  }
-  .win-strip {
-    transition:
-      padding 420ms var(--ease),
-      mask-position 420ms var(--ease);
+      translate 420ms var(--ease),
+      width 420ms var(--ease);
   }
 }
 .win[data-moving][data-side="off"][data-peek="no"] .win-side,
 .win[data-moving][data-panel="off"] .win-panel {
-  transition-delay: 0s, 0s, 420ms;
+  transition-delay: 0s, 420ms;
+}
+
+/* The middle's edge as it goes over its box, with a side that slides: the ground there is beside the middle, its line and its round corners. */
+.win-cap {
+  position: absolute;
+  inset-block: 0;
+  z-index: 2;
+  display: none;
+  overflow: clip;
+  pointer-events: none;
+}
+.win[data-moving] .win-cap {
+  display: block;
+}
+.win-cap[data-of="side"] {
+  left: 0;
+  z-index: 4;
+  width: calc(var(--sw) + 13px);
+  translate: calc(var(--sl) - var(--sw));
+}
+.win-cap[data-of="panel"] {
+  right: 0;
+  width: calc(var(--pw) + 13px);
+  translate: calc(var(--pw) - var(--pr));
+}
+.win-cap::before {
+  position: absolute;
+  inset-block: 0;
+  width: 13px;
+  border: solid var(--line);
+  border-width: 0 0 0 1px;
+  box-shadow: 0 0 0 100vw var(--ground);
+  content: "";
+}
+.win-cap[data-of="side"]::before {
+  right: 0;
+}
+.win-cap[data-of="panel"]::before {
+  left: 0;
+  border-width: 0 1px 0 0;
+}
+.win[data-layout="inset"] .win-cap::before {
+  inset-block: 8px;
+  border-width: 1px 0 1px 1px;
+  border-radius: 12px 0 0 12px;
+}
+.win[data-layout="inset"] .win-cap[data-of="panel"]::before {
+  border-width: 1px 1px 1px 0;
+  border-radius: 0 12px 12px 0;
 }
 
 /* The sidebar, off, shown over the window while the pointer is on it. It is the same sheet, 8 to the right, so pinning it moves no row
@@ -348,7 +504,7 @@
   transition: none;
 }
 .win[data-side="off"][data-peek="yes"] .win-side {
-  left: 8px;
+  --side-x: 8px;
   visibility: visible;
 }
 /* The ground at its left is part of it: a pointer that came from the window's edge has to leave it, however fast it goes. */
@@ -358,11 +514,11 @@
   content: "";
 }
 .win[data-side="off"][data-peek="leaving"] .win-side {
-  left: calc(var(--sw) * -1 - 24px); /* and its shadow */
+  --side-x: calc(var(--sw) * -1 - 24px); /* and its shadow */
 }
 .win[data-side="off"]:not([data-peek="no"], [data-moving]) .win-side {
   transition:
-    left 300ms var(--ease),
+    translate 300ms var(--ease),
     visibility 0s;
 }
 .win[data-side="off"][data-peek="leaving"]:not([data-moving]) .win-side {
@@ -425,12 +581,18 @@
   height: 0;
   visibility: hidden;
 }
-/* The panel's switch stays where it is while the panel slides under it: the tabs end before it, wherever the strip is. */
-.win-panel .win-strip {
-  mask: linear-gradient(to left, transparent calc(var(--gap) + 26px), #000 calc(var(--gap) + 34px)) no-repeat;
-}
-.win[data-panel="off"] .win-panel .win-strip {
-  mask-position: calc(var(--pw) * -1 - 1px) 0;
+/* The panel's switch stays where it is while the panel slides under it: the tabs end before it, wherever the strip is. So what is under it goes
+   against the panel. */
+.win-panel::after {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: calc(var(--gap) + 34px);
+  height: calc(var(--strip) - 1px);
+  background: linear-gradient(to left, var(--tabs) calc(var(--gap) + 26px), transparent);
+  content: "";
+  pointer-events: none;
+  translate: calc(var(--panel-x, 0px) * -1);
 }
 
 /* The tabs scroll in all the room but the New tab button's, which follows the last one until the strip is full. The fade over an edge
@@ -617,7 +779,8 @@
   translate: 0 -50%;
 }
 .win-switch[data-of="side"] {
-  left: var(--tlx);
+  left: 0;
+  translate: var(--tlx) -50%;
 }
 .win-switch[data-of="panel"] {
   right: var(--trx);
@@ -644,8 +807,8 @@
 
   position: absolute;
   bottom: calc(anchor(--chat-body bottom, calc(var(--foot) - 8px)) + 8px);
-  left: var(--sl);
-  right: var(--pr);
+  left: var(--ml);
+  right: var(--mr);
   z-index: 7;
   pointer-events: none;
 }
@@ -660,8 +823,8 @@
   right: 8px;
 }
 /* What is over the foot, and not the foot: that one glides there from the middle of the page. The panel's comes after the middle's, which it lies over. */
-.win-main .chat:not([data-fresh]) > :nth-child(1 of :not(.chat-door)),
-.win[data-panel="over"] .win-panel .chat:not([data-fresh]) > :nth-child(1 of :not(.chat-door)) {
+.win-main .chat-body,
+.win[data-panel="over"] .win-panel .chat-body {
   anchor-name: --chat-body;
 }
 

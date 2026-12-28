@@ -23,7 +23,8 @@ import { atWorkIn, keepTerminal, keptOf, onTerminalClosed, placeOf, setAloud, se
 import { lookForLeft } from "../../state/terminalsLeft";
 import { useTerminalTabs } from "../../state/terminalTabs";
 import { bringFiles } from "./bring";
-import { isCalm, isDark, lookOf, onLook } from "./look";
+import { isCalm, isDark, onLook } from "../../lib/windowLook";
+import { lookOf } from "./look";
 import { forgetSaid, say, saidOf } from "./said";
 import { Watch } from "./watch";
 import { drawsFast } from "./webgl";

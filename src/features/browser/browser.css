@@ -32,8 +32,41 @@
 .win[data-panel="off"] .pg[data-side="right"] {
   display: none;
 }
-.win[data-panel="off"][data-moving] .pg[data-side="right"] {
-  transition: display 0s 420ms allow-discrete;
+
+/* While a side slides its place is moved by a transform (shell.css), and an anchor is not where a transform has it at each moment: it goes the
+   same way by itself. The panel's keeps its width, and the middle's is under the edge that goes with a side (.win-cap). */
+.win[data-moving]:not([data-settings]) .pg[data-shown] {
+  --sl: inherit;
+  --ml: inherit;
+  --mr: inherit;
+  --pi: inherit;
+  --panel-x: inherit;
+
+  left: calc(var(--ml) + 1px);
+  right: calc(var(--mr) + 1px);
+  translate: calc(var(--sl) - var(--ml));
+}
+.win[data-moving]:not([data-set]) .pg {
+  transition: translate 420ms var(--ease);
+}
+/* Only as its side closes: one whose tab is gone has no place any more, and would be drawn with no size. */
+.win[data-moving][data-panel="off"]:not([data-set]) .pg[data-side="right"][data-shown] {
+  transition:
+    translate 420ms var(--ease),
+    display 0s 420ms allow-discrete;
+}
+.win[data-moving]:not([data-settings]):not([data-panel="over"]) .pg[data-side="right"][data-shown] {
+  left: auto;
+  right: 0;
+  width: var(--pi);
+  translate: 0;
+}
+.win[data-moving][data-layout="inset"]:not([data-settings]):not([data-panel="over"]) .pg[data-side="right"][data-shown] {
+  right: 9px;
+  width: calc(var(--pi) - 2px);
+}
+.win[data-moving][data-panel="off"]:not([data-settings]) .pg[data-side="right"][data-shown] {
+  translate: calc(var(--pi) + 9px);
 }
 
 /* One an agent has goes on being drawn under them. */
@@ -97,7 +130,7 @@
 /* One an agent has is drawn also out of sight, or it takes no picture and has no size to be clicked in: under the side that is there, as wide as it is on
    its own, so it is not laid out again each time its tab is gone to. A side that closes takes it along first. */
 .pg[data-driven]:not([data-shown]),
-.win[data-panel="off"] .pg[data-driven][data-side="right"] {
+.win[data-panel="off"]:not([data-moving="panel"], [data-moving="both"]) .pg[data-driven][data-side="right"] {
   --sl: inherit;
   --pr: inherit;
   --pi: inherit;
@@ -107,16 +140,13 @@
   border-radius: 0;
 }
 .pg[data-driven][data-side="right"]:not([data-shown]),
-.win[data-panel="off"] .pg[data-driven][data-side="right"] {
+.win[data-panel="off"]:not([data-moving="panel"], [data-moving="both"]) .pg[data-driven][data-side="right"] {
   left: auto;
   right: 10px;
   width: calc(var(--pi) - 2px);
 }
-.win[data-panel="off"][data-moving] .pg[data-driven][data-side="right"][data-shown] {
-  transition:
-    inset 0s 420ms,
-    width 0s 420ms,
-    z-index 0s 420ms;
+.win[data-moving]:not([data-settings]) .pg[data-driven][data-side="right"][data-shown] {
+  display: block;
 }
 
 /* Over a page an agent has: it takes every press, and draws a thin edge that reads on any page. */
