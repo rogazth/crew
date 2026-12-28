@@ -5,8 +5,10 @@ import { ToolRow } from "../features/newTab/ToolRow";
 import { aheadPage, useAhead } from "../kit/ahead";
 import { Boundary, FailedPlace } from "../kit/Failed";
 import { PageSoon } from "../kit/PageSoon";
+import * as things from "../kit/ThingsLook.pretend";
 import { useMedia } from "../kit/useMedia";
 import { PHONE } from "../lib/media";
+import { PRETENDS } from "../lib/pretend";
 import { useBlanks } from "../state/blanks";
 import { pageOf } from "../state/newSessions";
 import { toField } from "../state/fieldFocus";
@@ -117,7 +119,14 @@ function pageIn(workspaceId: string, side: TabSide, tab: Tab) {
   if (tab.kind === "file") return <FILE.Part key={tab.key} workspaceId={workspaceId} side={side} file={{ envId: tab.envId, path: tab.path }} />;
   if (tab.kind === "terminal") return <TERMINAL.Part key={tab.key} workspaceId={workspaceId} terminalId={tab.terminalId} />;
   if (tab.kind === "place") return <PlacePage key={`${workspaceId} ${tab.place}`} place={tab.place} workspaceId={workspaceId} side={side} />;
-  return side === "right" && <NewTab key={workspaceId} workspaceId={workspaceId} places={PLACE} Mark={SessionMark} />;
+  return (
+    side === "right" && (
+      <>
+        <NewTab key={workspaceId} workspaceId={workspaceId} places={PLACE} Mark={SessionMark} />
+        {PRETENDS && <things.ThingsLook />}
+      </>
+    )
+  );
 }
 
 loadsFiles(() => void FILE.get().catch(() => {}));
