@@ -1,5 +1,7 @@
 import { MenuHead, MenuItem, MenuLine } from "../../kit/Menu";
+import { useMedia } from "../../kit/useMedia";
 import { nameOf } from "../../lib/libraryFolders";
+import { PHONE } from "../../lib/media";
 import { openFileOn } from "../../state/fileTabs";
 import { moveFiles } from "../../state/libraryFiling";
 import type { TabSide } from "../../state/tabs";
@@ -23,6 +25,8 @@ type FileItemsProps = {
 
 /** What is done to a file, or to all that are chosen. */
 export function FileItems({ workspaceId, scope, side, files, onMove, onTakenOut, onDeleted }: FileItemsProps) {
+  // It has one side.
+  const phone = useMedia(PHONE);
   const [file] = files;
   if (!file) return null;
   const inside = files.filter(({ folder }) => folder !== undefined);
@@ -39,7 +43,7 @@ export function FileItems({ workspaceId, scope, side, files, onMove, onTakenOut,
               Go to chat
             </MenuItem>
           )}
-          {opens(file) && (
+          {!phone && opens(file) && (
             <MenuItem icon="panel" onClick={() => openFileOn(workspaceId, file, side === "middle" ? "right" : "middle")}>
               Open beside
             </MenuItem>

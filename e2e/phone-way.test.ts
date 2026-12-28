@@ -275,3 +275,38 @@ test("nothing moves for who asked for less of it, nor when the phone moved it it
   await wayIs("list");
   assert.deepEqual(opened.errors, []);
 });
+
+test("a long name has two lines under the way back, and a short one stays where it was", async () => {
+  const name = `Watches ${"everything that comes in ".repeat(6)}`.trim();
+  await crew.request("process_create", { workspaceId: crew.workspaces[0]!.id, name, command: "true", cwd: "", env: {}, autoRestart: false });
+  const lines = async (of: string) => {
+    await button(of).first().tap();
+    const heading = phone.getByRole("heading", { name: of, level: 1 });
+    await heading.waitFor();
+    await phone.waitForTimeout(500);
+    await photo(of.slice(0, 10));
+    const found = await heading.evaluate((one) => ({ lines: Math.round(one.clientHeight / parseFloat(getComputedStyle(one).lineHeight)), cut: one.scrollHeight > one.clientHeight + 1 }));
+    await back();
+    await wayIs("list", "page place:services");
+    return found;
+  };
+  await inSide("Services");
+  assert.deepEqual(await lines(name), { lines: 2, cut: true });
+  assert.deepEqual(await lines(names[0]!), { lines: 1, cut: false });
+  await back();
+  await wayIs("list");
+});
+
+test("a file of the Library is not offered beside: there is one side", async () => {
+  await inSide("Library");
+  const choosing = phone.waitForEvent("filechooser");
+  await button("Add").first().tap();
+  await phone.getByRole("menuitem", { name: /file/i }).first().tap();
+  await (await choosing).setFiles({ name: "guests.csv", mimeType: "text/csv", buffer: Buffer.from("Name,Coming\nMarta,yes\n") });
+  await button("Open guests.csv").first().tap();
+  await phone.getByRole("heading", { name: "guests.csv", level: 1 }).waitFor();
+  await button("More").filter({ visible: true }).last().tap();
+  await phone.getByRole("menuitem", { name: "Copy path" }).waitFor();
+  await photo("file-menu");
+  assert.equal(await phone.getByRole("menuitem", { name: "Open beside" }).count(), 0);
+});

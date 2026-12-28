@@ -78,6 +78,8 @@ const gone = (at: number, count: number) => (at === 0 || at === count - 1 ? "" :
 export function PageHead({ title, picture, lead, back, naming, fact, children }: PageHeadProps) {
   const within = useContext(InDialog);
   const phone = useMedia(PHONE);
+  // Under the way back there, where a name has the width of the phone and no way to be read whole.
+  const twoLines = phone && !within && back !== undefined;
   return (
     <header className="flex flex-none flex-col">
       {back && !within && !phone && (
@@ -111,10 +113,10 @@ export function PageHead({ title, picture, lead, back, naming, fact, children }:
       <div className={`flex items-center gap-4 ${phone && !within ? "min-h-10" : "min-h-8"}`}>
         {/* There is no air over the title for it there. */}
         {back && within && <IconButton icon="back" label={`Back to ${back.name}`} className="-mr-2.5 -ml-1.5" onClick={back.go} />}
-        <div className="flex h-8 min-w-0 flex-1 items-center gap-2.5">
+        <div className={`flex min-w-0 flex-1 items-center gap-2.5 ${twoLines ? "min-h-8" : "h-8"}`}>
           {lead && <span className="flex-none">{lead}</span>}
           {naming || (
-            <h1 onPointerEnter={(event) => sayCut(event.currentTarget)} className={`min-w-0 truncate font-medium text-t1 ${within ? "text-name" : "text-title"}`}>
+            <h1 onPointerEnter={(event) => sayCut(event.currentTarget)} className={`min-w-0 font-medium text-t1 ${twoLines ? "line-clamp-2 wrap-anywhere" : "truncate"} ${within ? "text-name" : "text-title"}`}>
               {title}
             </h1>
           )}
