@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { followHeight } from "../../../kit/followHeight";
 import { Glide } from "../../../kit/Glide";
 import { Icon } from "../../../kit/Icon";
+import { useHasLogo } from "../../../kit/lostLogos";
 import { MenuHead } from "../../../kit/Menu";
 import { LIST } from "../../../kit/popup";
 import type { Account } from "../../../lib/connectors";
@@ -46,6 +47,7 @@ export default function AppsMenu({ sessionId, envId, workspaceId, apps, turns: {
   const place = useRef<HTMLDivElement>(null);
   useEffect(() => showApps(envId), [envId]);
 
+  const hasLogo = useHasLogo();
   const empty = here.length === 0;
   const rows = empty ? [] : all.filter((account) => isOn(account) || leaving.has(account.id));
   const isTwice = ({ id, connector }: Account) => rows.some((other) => other.id !== id && other.connector === connector);
@@ -67,7 +69,7 @@ export default function AppsMenu({ sessionId, envId, workspaceId, apps, turns: {
         {!adding && <Glide />}
         {empty ? (
           <div className="flex flex-col pb-1.5 text-center">
-            <AppsFan cards={cardsOf(all, apps, sessionId)} />
+            <AppsFan cards={cardsOf(all, apps, sessionId).filter(({ logo }) => hasLogo(logo))} />
             <span className="px-2.5 font-medium">{all.length > 0 ? "Bring your apps in" : "Connect your first app"}</span>
           </div>
         ) : (

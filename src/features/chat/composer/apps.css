@@ -18,6 +18,10 @@
   flex: 1 1 auto;
   justify-content: start;
   margin-left: 4px;
+
+  &[hidden] {
+    display: none;
+  }
 }
 .apps-logo {
   position: relative;

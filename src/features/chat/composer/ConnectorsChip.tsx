@@ -5,6 +5,7 @@ import { appLogo } from "../../../kit/appLogos";
 import { Chip } from "../../../kit/Chip";
 import { heldAt } from "../../../kit/heldAt";
 import { Logo } from "../../../kit/Logo";
+import { useHasLogo } from "../../../kit/lostLogos";
 import { MenuPopup } from "../../../kit/Menu";
 import { envOfSession } from "../../../lib/client/registry";
 import type { Account } from "../../../lib/connectors";
@@ -55,16 +56,21 @@ export function ConnectorsChip({ sessionId }: { sessionId: string }) {
     if (inside) goInSettings(inside);
   };
 
+  const hasLogo = useHasLogo();
   const { shown } = appsFor(pageOf(sessionId), apps ?? KNOWN);
   const used = accounts.filter((account) => isIn(account, workspaceId, turns.wanted));
   // With none on here, those there are to turn on. Two accounts of an app are one logo.
   const from = used.length > 0 ? used : accounts;
-  const each = from.filter(({ connector }, at) => from.findIndex((other) => other.connector === connector) === at);
+  // One with no logo is only in the menu, where its name is.
+  const each = from
+    .filter(({ connector }, at) => from.findIndex((other) => other.connector === connector) === at)
+    .map(({ id, connector, logo }) => ({ key: id, name: connector, image: logoOf({ connector, logo }) }))
+    .filter(({ image }) => hasLogo(image));
   const more = used.length > 0 ? each.length - SHOWN : 0;
   const face = (
     <Said more={more}>
       {accounts.length > 0
-        ? each.slice(0, SHOWN).map(({ id, connector, logo }) => ({ key: id, name: connector, image: logoOf({ connector, logo }) }))
+        ? each.slice(0, SHOWN)
         : shown.map(({ key, name }) => ({ key, name, image: appLogo(name) }))}
     </Said>
   );
@@ -120,11 +126,11 @@ export function ConnectorsChip({ sessionId }: { sessionId: string }) {
 
 type SaidProps = { more: number; children: readonly { key: string; name: string; image: string | null }[] };
 
-/** The word, and the logos after it: with no room for them side by side they go one over another (apps.css). */
+/** The word, and the logos after it, if any: with no room for them side by side they go one over another (apps.css). */
 const Said = ({ more, children }: SaidProps) => (
   <>
     <span className="flex-none">Apps</span>
-    <span ref={followWidth} className="apps-logos" style={{ gridTemplateColumns: `${"minmax(11px, 23px) ".repeat(Math.max(children.length - 1, 0))}16px auto` }}>
+    <span ref={followWidth} hidden={children.length === 0} className="apps-logos" style={{ gridTemplateColumns: `${"minmax(11px, 23px) ".repeat(Math.max(children.length - 1, 0))}16px auto` }}>
       {children.map(({ key, name, image }) => (
         <span key={key} className="apps-logo">
           <Logo name={name} image={image} size={16} />

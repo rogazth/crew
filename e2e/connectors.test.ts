@@ -401,19 +401,10 @@ test("the chat's chip has them, and the way to manage them", async () => {
   const chip = composer().getByRole("button", { name: "Apps", exact: true });
   await chip.getByText("Apps", { exact: true }).waitFor();
   await pictures("apps-lleno");
-  const logos = chip.locator(".apps-logo");
-  assert.equal(await logos.count(), 2);
-  // With no room they go one over another, and the word stays whole.
-  const seen = () =>
-    chip.evaluate((one) => {
-      const [first, second] = [...one.querySelectorAll(".apps-logo")].map((logo) => logo.getBoundingClientRect().left);
-      return { apart: second! - first!, whole: one.scrollWidth <= one.clientWidth };
-    });
-  assert.deepEqual(await seen(), { apart: 23, whole: true });
-  await chip.evaluate((one) => (one.parentElement!.style.width = "150px"));
-  await waitFor(async () => (await seen()).apart === 11, { message: "they are one over another" });
-  assert.equal((await seen()).whole, true);
-  await chip.evaluate((one) => (one.parentElement!.style.width = ""));
+  // Neither has a logo: the chip is the word alone, and in the menu they have an icon and no letter.
+  const logos = chip.locator(".apps-logos");
+  assert.equal(await logos.isVisible(), false);
+  assert.equal(await own.locator(".icon, svg").first().isVisible(), true);
   await settled();
   await line("Add new").hover();
   await settled();
@@ -421,7 +412,7 @@ test("the chat's chip has them, and the way to manage them", async () => {
   // Only its X takes an app out, of this workspace alone. The chip knows at once.
   await own.last().click({ position: { x: 60, y: 18 } });
   await own.last().getByRole("menuitem", { name: "Remove House" }).click();
-  await waitFor(async () => (await own.count()) === 1 && (await logos.count()) === 1, { message: "it is gone, and the chip knows" });
+  await waitFor(async () => (await own.count()) === 1, { message: "it is gone" });
   await waitFor(async () => (await lit(menu())) === "Add new", { message: "with none after it, the keys are on what adds" });
   await waitFor(async () => (await accountsOf("House")).every(({ workspaces }) => workspaces?.includes(app().id) === false), { message: "it is kept" });
   assert.equal((await accountsOf("House")).length, 1, "it is still connected");
@@ -429,7 +420,7 @@ test("the chat's chip has them, and the way to manage them", async () => {
   await own.getByRole("menuitem", { name: /^Remove / }).click();
   await menu().getByText("Bring your apps in").waitFor();
   await chip.getByText("Apps", { exact: true }).waitFor();
-  assert.equal(await logos.count(), 2);
+  assert.equal(await logos.isVisible(), false);
   await settled();
   await crew.window.mouse.move(2, 2);
   await line("Add new").hover();
@@ -534,7 +525,6 @@ test("the chat's chip has them, and the way to manage them", async () => {
   }
   await waitFor(async () => (await own.count()) === 2, { message: "both are of this workspace" });
   await closeMenu();
-  await waitFor(async () => (await logos.count()) === 2, { message: "the chip has them again" });
 
   // Its page is one press away, from the title.
   await chip.click();
@@ -688,7 +678,7 @@ test("two accounts of an app are told apart in the chat, and one that is signed 
   await menu().getByText("ben@fieldnotes.example").waitFor();
   // One logo for both, though they were connected with the chip not knowing.
   const logos = chip.locator(".apps-logo");
-  await waitFor(async () => (await logos.count()) === 3, { message: "the open chip has what the menu has" });
+  await waitFor(async () => (await logos.count()) === 1, { message: "the open chip has it, and none for those with no logo" });
   await pictures("apps-cuentas");
   // An app that has one is not offered, but it is found, for one account more. Connected, it is with the rest and the menus stay.
   await line("Add new").click();
@@ -707,16 +697,34 @@ test("two accounts of an app are told apart in the chat, and one that is signed 
   await search().waitFor();
   await closeMenu();
 
-  // Over three, how many more there are.
-  const more = await crew.request<Connector>("connector_add", { registryName: null, builtin: null, url: `${notes.url}?fourth`, name: "Zine" });
-  const signing = await crew.request<SignIn>("connector_connect", { connectorId: more.id, accountId: null, label: null, loginHint: null, workspaces: [app().id] });
-  await crew.request("vault_callback", { state: signing.state, url: (await fetch(signing.authUrl, { redirect: "manual" })).headers.get("location") });
+  // Over three, how many more there are. The one with no logo is not counted.
+  const more: Connector[] = [];
+  for (const name of ["Zine", "Linear", "Stripe", "Airtable"]) {
+    const made = await crew.request<Connector>("connector_add", { registryName: null, builtin: null, url: `${notes.url}?${name}`, name });
+    more.push(made);
+    const signing = await crew.request<SignIn>("connector_connect", { connectorId: made.id, accountId: null, label: null, loginHint: null, workspaces: [app().id] });
+    await crew.request("vault_callback", { state: signing.state, url: (await fetch(signing.authUrl, { redirect: "manual" })).headers.get("location") });
+  }
   await chip.click();
   await chip.getByText("+1", { exact: true }).waitFor();
   assert.equal(await logos.count(), 3);
+  // With no room they go one over another, and the word stays whole.
+  const seen = () =>
+    chip.evaluate((one) => {
+      const [first, second] = [...one.querySelectorAll(".apps-logo")].map((logo) => logo.getBoundingClientRect().left);
+      return { apart: second! - first!, whole: one.scrollWidth <= one.clientWidth };
+    });
+  await chip.evaluate((one) => (one.parentElement!.style.width = "300px"));
+  await waitFor(async () => (await seen()).apart === 23, { message: "they are side by side" });
+  assert.equal((await seen()).whole, true);
+  await chip.evaluate((one) => (one.parentElement!.style.width = "150px"));
+  await waitFor(async () => (await seen()).apart === 11, { message: "they are one over another" });
+  assert.equal((await seen()).whole, true);
+  await chip.evaluate((one) => (one.parentElement!.style.width = ""));
+  await settled();
   await pictures("apps-mas");
   await closeMenu();
-  await crew.request("connector_remove", { connectorId: more.id });
+  for (const { id } of more) await crew.request("connector_remove", { connectorId: id });
 
   notes.signOut();
   const held = (await connectorsOf(crew)).find(({ id }) => id === own)!.accounts.find(({ identity }) => identity?.startsWith("ben"))!;
