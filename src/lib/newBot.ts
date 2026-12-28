@@ -21,9 +21,9 @@ export function dealHand(had: readonly Face[], kept: readonly Face[] = []): Face
 
 export const isSame = (one: Face, other: Face): boolean => writeFace(one) === writeFace(other);
 
-/** Others in the place of those that were not chosen. The chosen one stays where it is. */
+/** Others in the place of those that were not chosen, none of them seen just now. The chosen one stays where it is. */
 export function dealAgain(hand: readonly Face[], face: Face, had: readonly Face[]): Face[] {
-  const [, ...fresh] = dealHand(had, [face]);
+  const [, ...fresh] = dealHand([...had, ...hand], [face]);
   return hand.map((held) => (isSame(held, face) ? held : fresh.shift()!));
 }
 
