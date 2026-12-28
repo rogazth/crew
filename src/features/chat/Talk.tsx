@@ -2,13 +2,14 @@ import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useRef, use
 import { sayWordsShown } from "../../kit/ahead";
 import { IconButton } from "../../kit/IconButton";
 import { useTap } from "../../kit/useTap";
+import { matches, PHONE } from "../../lib/media";
 import { useAccess } from "../../state/browserAccess";
 import { useSessions } from "../../state/sessions";
 import { chatOf, keepPlace, loadNewer, loadOlder, placeOf, showEnd, useChat } from "../../state/transcripts";
 import { AskSelected } from "./AskSelected";
 import { Outbox } from "./Outbox";
 import { Find } from "./find/Find";
-import { further, LAST, opening, within } from "./range";
+import { further, LAST, opening, STEP, within } from "./range";
 import { followScroll, type Scroll } from "./scroll";
 import { TalkRow } from "./TalkRow";
 import { Working } from "./Working";
@@ -49,17 +50,24 @@ function Stretch({ sessionId, visit }: { sessionId: string; visit: number }) {
   if (!drawn) setRange(opening(rows, null, later));
 
   const start = (view: HTMLDivElement | null) => {
-    const scroller = followScroll(view!, placeOf(sessionId), {
+    const phone = matches(PHONE);
+    const heard = {
       away: setAway,
-      near: (side) => {
+      more: () => {
+        const { rows, more } = chatOf(sessionId);
+        return more || view!.querySelector<HTMLElement>("[data-row]")?.dataset.row !== rows[0];
+      },
+      near: (side: "top" | "end") => {
         const { rows, later } = chatOf(sessionId);
         setRange((range) => further(rows, range, side, later));
         const drawn = view!.querySelectorAll<HTMLElement>("[data-row]");
         const edge = drawn[side === "top" ? 0 : drawn.length - 1]?.dataset.row;
-        if (side === "top" && (edge === undefined || edge === rows[0])) void loadOlder(sessionId);
+        // On a phone, before they run out: a finger is over them sooner than the ones before come through its network.
+        if (side === "top" && (edge === undefined || rows.indexOf(edge) <= (phone ? 2 * STEP : 0))) void loadOlder(sessionId);
         if (side === "end" && later && edge === rows.at(-1)) void loadNewer(sessionId);
       },
-    });
+    };
+    const scroller = followScroll(view!, placeOf(sessionId), heard, phone);
     scroll.current = scroller;
     place.current = view;
     return () => {

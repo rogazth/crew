@@ -347,6 +347,10 @@
   .talk-view {
     padding-inline: 16px;
   }
+  /* As high from the start as it is: taken for less until it is near, it pushes what is being read, and the finger goes faster than it is drawn. */
+  .talk-row[data-far] {
+    content-visibility: visible;
+  }
   .chat-under {
     padding: 8px 8px calc(8px + var(--safe-foot));
   }
