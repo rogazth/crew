@@ -246,9 +246,14 @@ test("what goes wrong says what to do, asks for what only the person knows, and 
   assert.equal(await found().nth(1).getAttribute("aria-checked"), "true", "it is still the one");
   await willBe({ waits: true });
   const high = async () => (await adding().boundingBox())!.height;
-  // It gets there as it moves.
-  let before = 0;
-  await waitFor(async () => before === (before = await high()), { message: "it is as high as what can be chosen" });
+  // It was as high as what failed, and gets there as it moves, which starts a frame later.
+  const still = () =>
+    adding().evaluate((card) => {
+      const box = card.querySelector<HTMLElement>("[data-fade]")!;
+      return box.offsetHeight === (box.firstElementChild as HTMLElement).offsetHeight && !box.getAnimations().some((one) => one instanceof CSSTransition);
+    });
+  await waitFor(still, { message: "it is as high as what can be chosen" });
+  const before = await high();
   await next("Continue").click();
   // In one line: what is done now, and how much of it.
   await adding().getByRole("status").getByText("Installing").waitFor();
