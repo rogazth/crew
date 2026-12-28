@@ -26,13 +26,10 @@ Traer al rediseño la mudanza que ya existe. Los dos fallos que tenía el daemon
 
 **Lo que ve la persona**
 
-1. En la página de una máquina que no es Central, el menú tiene «Make Central». No sale si las otras no pueden llegar a ella, por ejemplo si solo se entra por ssh.
-2. Una pregunta: «Use studio as Central?», con una línea según el caso:
-   - la anterior está encendida: las cuentas se mudan y siguen con la sesión iniciada;
-   - la anterior está apagada: las cuentas quedan en pausa hasta que vuelva;
-   - la nueva es un portátil: las demás la necesitan encendida.
-3. Mientras se muda, la página lo dice. Al terminar, la etiqueta Central cambia de máquina.
-4. Si usaba el teléfono, aparece el código nuevo para escanear.
+1. «Change», bajo la tarjeta del computador principal, o «Make main computer» en el ⋯ de otro. No sale si los otros no pueden llegar a él, por ejemplo si solo se entra por ssh.
+2. Un dialog con cuál, y qué pasa: los conectores se mudan con la sesión iniciada, o quedan en pausa hasta que vuelva el anterior si está apagado; la app no se puede usar mientras tanto; el teléfono recibe un código nuevo.
+3. Mientras se muda, el dialog cubre la app y no deja salir. Dice «Keep the app open until it’s done» y una sola línea con lo que se hace. Cerrar la app pregunta antes. Si se cerró igual, al abrirla sigue sola.
+4. Al terminar lo dice, con el código nuevo para escanear si usaba el teléfono.
 
 **Lo que pasa por debajo, en orden**
 
@@ -47,7 +44,7 @@ Traer al rediseño la mudanza que ya existe. Los dos fallos que tenía el daemon
 | Qué pasa | Cómo queda |
 |---|---|
 | Se corta antes de que la nueva guarde | La anterior sigue siendo Central |
-| No se sabe si la nueva guardó | La anterior queda en pausa y la página dice «Move not finished», con «Try again». La ventana pregunta hasta saberlo |
+| No se sabe si la nueva guardó | La anterior queda en pausa y el dialog dice «Move not finished», con «Try again» y «Finish later», que lo deja dicho en Devices. La ventana pregunta hasta saberlo |
 | Se corta antes de que la anterior borre | La nueva ya es Central. La anterior borra cuando vuelva |
 | La anterior estaba apagada | La nueva toma su lugar. Al volver, la anterior entrega sus cuentas. Donde ya se inició sesión de nuevo, queda la sesión nueva |
 | La anterior no vuelve nunca | Hay que iniciar sesión otra vez en cada conector |
