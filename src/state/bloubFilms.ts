@@ -50,6 +50,8 @@ type Film = {
   /** It is done once, and is drawn whole though nobody waits for it any more: the next time it is there. */
   once: boolean;
   viewers: Set<Viewer>;
+  /** Told once it has a picture: whoever shows several at once waits for all of them. */
+  asked: Set<() => void>;
 };
 
 type Viewer = {
@@ -71,7 +73,7 @@ function filmOf(scene: Scene): Film {
   const side = Math.round(scene.size * devicePixelRatio);
   const key = [writeFace(scene.face), scene.act, side, scene.dark].join();
   const kept = films.get(key);
-  const film = kept ?? { scene, side, strip: null, length: Math.round(lengthOf(scene.act) * RATE), drawn: 0, once: scene.act in GESTURE_LENGTH, viewers: new Set() };
+  const film = kept ?? { scene, side, strip: null, length: Math.round(lengthOf(scene.act) * RATE), drawn: 0, once: scene.act in GESTURE_LENGTH, viewers: new Set(), asked: new Set() };
   // The last asked for goes to the end: those that go first are the ones not seen in longest.
   films.delete(key);
   films.set(key, film);
@@ -93,6 +95,24 @@ export function showFilm(canvas: HTMLCanvasElement, scene: Scene, moves: boolean
   return () => {
     film.viewers.delete(viewer);
     unwatch(viewer);
+    makeRoom();
+  };
+}
+
+/** There is a picture of each of them. */
+export const areDrawn = (scenes: readonly Scene[]) => scenes.every((scene) => filmOf(scene).drawn > 0);
+
+/** Draws one picture of each and tells once all are there, until what it returns is called. */
+export function drawAll(scenes: readonly Scene[], onDrawn: () => void): () => void {
+  // The same one may be there more than once.
+  const left = new Set(scenes.map(filmOf).filter(({ drawn }) => !drawn));
+  let missing = left.size;
+  const tell = () => void (--missing || onDrawn());
+  for (const { asked } of left) asked.add(tell);
+  if (missing) void draw();
+  else onDrawn();
+  return () => {
+    for (const { asked } of left) asked.delete(tell);
     makeRoom();
   };
 }
@@ -172,20 +192,22 @@ function step(viewer: Viewer) {
 
 const movesOn = (film: Film) => film.once || [...film.viewers].some(({ moves }) => moves);
 
-/** What is happening now goes first, then whoever has nothing to show, and what may come next is the last. */
+/** What is happening now goes first, then whoever has nothing to show, then those that wait to be shown together, and what may come next is the last. */
 function next(): Film | undefined {
   let first: Film | undefined;
+  let asked: Film | undefined;
   let ahead: Film | undefined;
   let rest: Film | undefined;
   for (const film of films.values()) {
     if (film.drawn === film.length) continue;
     if (film.once && film.viewers.size) return film;
     if (film.once) ahead ??= film;
+    if (!film.drawn && film.asked.size) asked ??= film;
     if (!film.viewers.size) continue;
     if (!film.drawn) first ??= film;
     if (movesOn(film)) rest ??= film;
   }
-  return first ?? rest ?? ahead;
+  return first ?? asked ?? rest ?? ahead;
 }
 
 let drawing = false;
@@ -218,7 +240,7 @@ let pressed = -Infinity;
 addEventListener("keydown", () => void (pressed = performance.now()), { capture: true, passive: true });
 
 /** Somebody is at it now: it is something done once, or there is nothing of it to show yet. */
-const isAwaited = (film: Film) => film.viewers.size > 0 && (film.once || !film.drawn);
+const isAwaited = (film: Film) => (film.viewers.size > 0 && (film.once || !film.drawn)) || film.asked.size > 0;
 
 /** Until the window is still, and has nothing else to do. A window that always has something does not leave a face without what it is on. */
 async function quiet(awaited = false) {
@@ -267,7 +289,10 @@ async function drawSome(film: Film) {
   const strip = film.strip.getContext("2d")!;
   for (const [nth, at] of ats.entries()) strip.drawImage(pictures[nth]!, (at % ROW) * side, Math.floor(at / ROW) * side, side, side);
   film.drawn = from + ats.length;
-  if (!from) for (const viewer of film.viewers) show(viewer, 0);
+  if (from) return;
+  for (const viewer of film.viewers) show(viewer, 0);
+  for (const tell of film.asked) tell();
+  film.asked.clear();
 }
 
 /** What draws them once it is known that there is no WebGL. */
@@ -344,7 +369,7 @@ function penOf(coat: Face["coat"], size: number, nth: number): Pen {
 }
 
 function makeRoom() {
-  const idle = [...films].filter(([, { viewers }]) => !viewers.size);
+  const idle = [...films].filter(([, { viewers, asked }]) => !viewers.size && !asked.size);
   let bytes = idle.reduce((sum, [, film]) => sum + weigh(film), 0);
   for (const [key, film] of idle) {
     if (bytes <= ROOM_BYTES) return;

@@ -19,7 +19,7 @@ const button = (called: string | RegExp) => page().getByRole("button", { name: c
 /** What its face is made of. */
 const parts = () => crew.window.getByRole("dialog", { name: "Face", exact: true });
 const part = (called: string) => parts().locator(`[role=radio][aria-label="${called}"]`);
-const chosen = () => parts().locator("[role=radiogroup]:not([aria-label=Preview]) [role=radio][aria-checked=true]").evaluateAll((all) => all.map((one) => one.ariaLabel));
+const chosen = () => parts().locator("[role=radio][aria-checked=true]").evaluateAll((all) => all.map((one) => one.ariaLabel));
 /** Its face, as it is drawn large. */
 const drawn = () => page().locator("[data-big-face]").getAttribute("data-face");
 const drawnAs = (face: string) => waitFor(async () => (await drawn()) === face, { message: `it is ${face}` });

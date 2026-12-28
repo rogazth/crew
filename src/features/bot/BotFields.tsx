@@ -24,7 +24,7 @@ export function BotFields({ profile, name, taken, running, edit, faceLocked, lan
   const locked = useChatMachine(sessionId) !== null;
   return (
     <Page label="Bot">
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-5 pt-1">
+      <div data-flat className="grid grid-cols-[minmax(0,1fr)] gap-5 pt-1">
         <FaceField edit={edit} open={profile.facing} disabled={faceLocked} lands={lands} onOpen={(facing) => changeProfile({ facing })}>
           <NameField
             name={typed ?? name}
@@ -67,7 +67,7 @@ function Way({ name, lead, count, back = false, onPress }: { name: string; lead:
     <CardRow role="listitem" lead={{ logo: lead }} name={name} press className="[&_[data-way]]:absolute">
       <button ref={button} type="button" data-way aria-label={count === undefined ? name : `${name}, ${count}`} className="inset-0 rounded-r2" onClick={onPress} />
       <span className="text-t3 tabular-nums">{count}</span>
-      <Icon name="chevron-right" size={14} className="text-faint" />
+      <Icon name="chevron-right" size={14} className="-mr-[4.8px] text-faint" />
     </CardRow>
   );
 }

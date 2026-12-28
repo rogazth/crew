@@ -5,6 +5,7 @@ import { useGestures, type Gesturing } from "./botGestures";
 import { isBusy, moodOf, type BotMood } from "./botMood";
 import { useChatMachine } from "./chatMachine";
 import { useDoing } from "./doing";
+import { ROOM } from "./drawnFace";
 import { useFace } from "./faces";
 import { useSessions } from "./sessions";
 import { useWritingTo } from "./writingTo";
@@ -55,9 +56,6 @@ export function OwnFace({ sessionId, size }: { sessionId: string; size: number }
 }
 
 type DrawnProps = { /** Null while it is not known: its place is kept. */ face: Face | null; mood: BotMood; gesturing?: Gesturing | undefined; awake: boolean; size: number; big?: boolean };
-
-/** How much larger than its place it is drawn: around it there is room for one that jumps or leans, and none of it is cut. */
-const ROOM = 1.4;
 
 function Drawn({ face, mood, gesturing, awake, size, big = false }: DrawnProps) {
   const across = size * ROOM;

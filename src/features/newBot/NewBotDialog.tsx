@@ -8,6 +8,7 @@ import type { Face } from "../../lib/botFace";
 import { isTaken } from "../../lib/newBot";
 import { BigFace } from "../../state/BotFace";
 import { changeDraft, chooseFor, createBot, fitDraft, leaveNewBot, useBotNames, useMachineOf, useNewBot, useUnable, wentToBot, type BotDraft } from "../../state/newBots";
+import { EditorPreview } from "../face/EditorPreview";
 import { FaceField } from "../face/FaceField";
 import { FaceHead, FacePage } from "../face/FacePage";
 import { useFacePage } from "../face/useFacePage";
@@ -53,6 +54,7 @@ export default function NewBotDialog({ open, draft }: { open: boolean; draft: Bo
       asks={NO_ASKS}
       goesOn={wentToBot}
     >
+      <EditorPreview open={open && facing} />
       {page ? (
         <FacePage {...edit} />
       ) : (

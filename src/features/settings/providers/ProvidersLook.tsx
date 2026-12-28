@@ -1,5 +1,5 @@
 import { useProviders, type ProvidersLook as Look } from "../../../state/providerAccounts";
-import { LookCorner } from "../LookCorner";
+import { LookCorner } from "../../../kit/LookCorner";
 
 const LOOKS: { value: Look; label: string }[] = [
   { value: "accounts", label: "Accounts" },

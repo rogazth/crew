@@ -1,28 +1,18 @@
-import { Segmented } from "../../kit/Segmented";
+import { LookCorner } from "../../kit/LookCorner";
+import type { Option } from "../../kit/Select";
 import { useMedia } from "../../kit/useMedia";
 import { PHONE } from "../../lib/media";
-import { PRETENDS } from "../../lib/pretend";
-import { useEditors, type Editor } from "./whichEditor.pretend";
+import { useEditors, type Editor } from "./whichEditor";
 
-// eslint-disable-next-line no-restricted-syntax -- asked for by the person: the one control that says it, and only while the window is developed.
-const NAME = "Preview";
-const EDITORS: { id: Editor; label: string }[] = [
-  { id: "a", label: "A" },
-  { id: "b", label: "B" },
+const EDITORS: Option<Editor>[] = [
+  { value: "a", label: "A" },
+  { value: "b", label: "B" },
 ];
 
-/** To go from one editor of a face to the other with the face as it is. Only while the window is developed, and not on a phone. Once one is chosen,
- *  this goes, with whichEditor.pretend.ts and the other: FaceCard or FacePage. */
-export function EditorPreview() {
-  const which = useEditors((state) => state.which);
+/** To go from one editor of a face to the other while it is open, with the face as it is. Only while the window is developed, and not on a phone. Once
+ *  one is chosen, this goes, with whichEditor.ts, whichEditor.pretend.ts and the other: FaceCard or FacePage. */
+export function EditorPreview({ open }: { open: boolean }) {
+  const { which, pick } = useEditors();
   const phone = useMedia(PHONE);
-  return (
-    PRETENDS &&
-    !phone && (
-      <div className="flex items-center justify-between border-t border-line pt-2 pl-1 text-label text-t3">
-        {NAME}
-        <Segmented label={NAME} options={EDITORS} value={which} onChange={(next) => useEditors.setState({ which: next })} />
-      </div>
-    )
-  );
+  return pick && open && !phone && <LookCorner options={EDITORS} value={which} className="w-20" onChange={pick} />;
 }
