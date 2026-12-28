@@ -83,7 +83,7 @@ test("while it works a message is not read yet, and is read where it was", async
   await form().getByRole("button", { name: "Send" }).waitFor();
 });
 
-test("what waits for the turn to end says so once, and has nothing to press", async () => {
+test("what waits for the turn to end says so once, and can be taken back", async () => {
   const session = await chat("Waiting");
   await send("work 30");
   await working();
@@ -92,8 +92,7 @@ test("what waits for the turn to end says so once, and has nothing to press", as
   await waitFor(async () => (await unread().count()) === 2, { message: "both wait" });
   assert.deepEqual(await stands().allInnerTexts(), ["Queued"]);
   await pictures("cola-espera");
-  await unread().nth(1).hover();
-  assert.equal(await unread().getByRole("button").count(), 0);
+  assert.equal(await unread().getByRole("button", { name: "Remove" }).count(), 2);
   // A stop leaves them, and the next message takes them along, in order.
   await form().getByRole("button", { name: "Stop" }).click();
   await form().getByRole("button", { name: "Send" }).waitFor();
@@ -101,6 +100,33 @@ test("what waits for the turn to end says so once, and has nothing to press", as
   await send("three");
   await waitFor(async () => (await crew.request<ThreadLetter[]>("mailbox_pending", { sessionId: session.id })).length === 0, { message: "nothing waits" });
   await waitFor(async () => (await mine()).join("|") === ["work 30", "one", long, "three"].join("|"), { message: "all went, in order" });
+});
+
+test("⌘↵ while it works leaves the message for when the answer ends, and it can be removed before it goes", async () => {
+  const session = await chat("Queueing");
+  const pending = async () => (await crew.request<ThreadLetter[]>("mailbox_pending", { sessionId: session.id })).map(({ text, queue }) => `${queue} ${text}`);
+  // With nothing running it is only Send.
+  await field().fill("work 12");
+  await field().press(`${MOD}+Enter`);
+  await working();
+  for (const text of ["never", "after that"]) {
+    await field().fill(text);
+    await field().press(`${MOD}+Enter`);
+    await waitFor(async () => (await pending()).some((one) => one.endsWith(` ${text}`)), { message: `${text} waits` });
+  }
+  assert.ok((await pending()).every((one) => !one.startsWith("steering")), (await pending()).join());
+  await waitFor(async () => (await stands().allInnerTexts()).join() === "Queued", { message: "it says how it stands" });
+  // Under the line that says it works: it is of the next turn.
+  const line = (await page().getByText("Working", { exact: true }).boundingBox())!;
+  assert.ok((await unread().first().boundingBox())!.y > line.y);
+
+  const first = unread().filter({ hasText: "never" });
+  await first.locator(".talk-fill").hover();
+  await pictures("cola-quitar");
+  await first.getByRole("button", { name: "Remove" }).click();
+  await waitFor(async () => (await pending()).length === 1, { message: "it no longer waits" });
+  await said(/^Reply \d: after that$/).waitFor();
+  assert.deepEqual(await mine(), ["work 12", "after that"]);
 });
 
 test("what waits goes by itself when the turn ends", async () => {

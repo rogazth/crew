@@ -303,9 +303,9 @@ export async function placeNew(id: string, where: { envId: string; worktree: str
   await (unsaid.waits ? ready(next) : make(next));
 }
 
-/** Sends what is written, as soon as there is a session to send it to. */
-export function sendWritten(id: string) {
-  if (unsaidNow(id)?.made !== false) return send(id);
+/** Sends what is written, as soon as there is a session to send it to. `waits`: as `send` takes it. */
+export function sendWritten(id: string, waits = false) {
+  if (unsaidNow(id)?.made !== false) return send(id, waits);
   if (!canSend(draftOf(useDrafts.getState(), id))) return;
   eager.add(id);
   tryAgain(id);

@@ -1,10 +1,11 @@
 import { Fragment, type ReactNode } from "react";
 import { Button } from "../../kit/Button";
+import { IconButton } from "../../kit/IconButton";
 import { SentFile } from "../../kit/SentFile";
 import { withLinks } from "../../lib/composing";
 import { fileOf } from "../../lib/paths";
 import type { ThreadLetter } from "../../lib/protocol";
-import { hasLanded, namedIn, sendAgain, useComposing, writeAgain } from "../../state/composer";
+import { hasLanded, namedIn, sendAgain, takeBack, useComposing, writeAgain } from "../../state/composer";
 import { draftOf, useDrafts, type Attachment, type Outgoing } from "../../state/drafts";
 import { useChoice } from "../../state/models";
 import { useChat } from "../../state/transcripts";
@@ -37,9 +38,14 @@ export function Outbox({ sessionId, children }: { sessionId: string; children: R
   const steering = held.filter(({ queue }) => queue === "steering");
   const waiting = held.filter(({ queue }) => queue !== "steering");
   const going = out.filter(({ nonce, letterId }) => !landed.includes(nonce) && !letters.some(({ id }) => id === letterId));
-  const willWait = ({ during }: Outgoing) => during === true && WAITS.has(provider);
+  const willWait = ({ during, waits }: Outgoing) => waits === true || (during === true && WAITS.has(provider));
   const lettersOf = (some: ThreadLetter[]): One[] =>
-    some.map((letter) => ({ key: letter.id, unread: true, stands: "queued", body: <Letter sessionId={sessionId} letter={letter} /> }));
+    some.map((letter) => ({
+      key: letter.id,
+      unread: true,
+      stands: "queued",
+      body: <Letter sessionId={sessionId} letter={letter} />,
+    }));
   const sentOf = (some: Outgoing[]): One[] =>
     some.map((message) => ({
       key: message.nonce,
@@ -88,12 +94,25 @@ function Together({ gap, all }: { gap: string; all: One[] }) {
     });
 }
 
-/** One that crewd has. */
-function Letter({ sessionId, letter: { id, text, files = [] } }: { sessionId: string; letter: ThreadLetter }) {
+/** One that crewd has. While it waits for the answer to end it can be taken back; what goes into the running turn is the turn's already. */
+function Letter({ sessionId, letter: { id, text, queue, files = [] } }: { sessionId: string; letter: ThreadLetter }) {
+  const sent = files.length > 0 && <SaidFiles sessionId={sessionId} blockId={id} files={files.map((path) => ({ name: fileOf(path), path }))} />;
+  const remove = queue !== "steering" && (
+    <div className="talk-actions">
+      <IconButton icon="x" label="Remove" onClick={() => void takeBack(sessionId, id)} />
+    </div>
+  );
+  if (!text.trim())
+    return (
+      <div className="talk-bubble">
+        {sent}
+        {remove}
+      </div>
+    );
   return (
     <>
-      {files.length > 0 && <SaidFiles sessionId={sessionId} blockId={id} files={files.map((path) => ({ name: fileOf(path), path }))} />}
-      {text.trim() && <Bubble text={text.trim()} />}
+      {sent}
+      <Bubble text={text.trim()}>{remove}</Bubble>
     </>
   );
 }
@@ -146,12 +165,13 @@ function Files({ sessionId, files }: { sessionId: string; files: readonly Attach
   );
 }
 
-function Bubble({ text }: { text: string }) {
+function Bubble({ text, children }: { text: string; children?: ReactNode }) {
   return (
     <div className="talk-bubble">
       <div className="talk-fill">
         <MyWords text={text} />
       </div>
+      {children}
     </div>
   );
 }

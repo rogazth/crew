@@ -69,7 +69,7 @@ function deliver(sessionId: string, message: Outgoing) {
 /** By how long the chat is sure to show a message that crewd took. */
 const SHOWN_MS = 3000;
 
-async function tryOnce(sessionId: string, { nonce, text, files, named }: Outgoing) {
+async function tryOnce(sessionId: string, { nonce, text, files, named, waits }: Outgoing) {
   try {
     const sent = await Promise.all(files.map(async (file): Promise<AttachedFile> => ({ name: file.name, kind: file.kind, size: file.size, path: await pathOf(file) })));
     const asked = askedOf(text, /(?<!\S)\//.test(text) ? await commandsOf(sessionId) : []);
@@ -77,7 +77,7 @@ async function tryOnce(sessionId: string, { nonce, text, files, named }: Outgoin
     const said = asked.command ? text : withLinks(text, namedIn(sessionId), named);
     // crewd finds the folder by itself; one of 0.13 or before works in the one it is told.
     const cwd = folderOf(sessionId)?.cwd ?? "";
-    const start = () => client.request<TurnStarted>("turn_start", { sessionId, cwd, text: said, nonce, ...asked, ...(sent.length > 0 && { files: sent }) });
+    const start = () => client.request<TurnStarted>("turn_start", { sessionId, cwd, text: said, nonce, ...asked, ...(waits && { mode: "queue" }), ...(sent.length > 0 && { files: sent }) });
     // A link that drops says nothing of whether crewd got it. Asking again is safe: it takes a nonce once.
     const { delivery, letterId } = await start().catch((failure: unknown) => {
       if (failure instanceof Error && failure.name === "EnvDown") return start();
@@ -96,23 +96,24 @@ async function tryOnce(sessionId: string, { nonce, text, files, named }: Outgoin
   }
 }
 
-/** Sends what is written. It shows at once, and the field is empty for the next. */
-export function send(sessionId: string) {
+/** Sends what is written. It shows at once, and the field is empty for the next. `waits`: while the agent answers, it goes once the answer ends. */
+export function send(sessionId: string, waits = false) {
   const { text, files, named, extras } = draftOf(useDrafts.getState(), sessionId);
   if (!canSend({ text, files, extras: extras ?? [] })) return;
   const said = text.trim();
   const wrote = { text: said, named: follow(named, text, said) };
-  post(sessionId, extras?.length ? { ...withExtras(said, wrote.named, extras), files, wrote: { ...wrote, extras } } : { ...wrote, files }, BLANK);
+  post(sessionId, extras?.length ? { ...withExtras(said, wrote.named, extras), files, wrote: { ...wrote, extras } } : { ...wrote, files }, BLANK, waits);
 }
 
 /** Says something that was chosen, not written: what is in the field stays. */
 export const say = (sessionId: string, text: string) => post(sessionId, { text: text.trim(), files: [], named: [] }, {});
 
-function post(sessionId: string, said: Pick<Outgoing, "text" | "files" | "named" | "wrote">, left: Partial<Draft>) {
+function post(sessionId: string, said: Pick<Outgoing, "text" | "files" | "named" | "wrote">, left: Partial<Draft>, waits = false) {
   sayProblem(sessionId, null);
   // It goes at the end, wherever the chat was being read.
   showEnd(sessionId);
-  const message: Outgoing = { ...said, nonce: crypto.randomUUID(), at: Date.now(), problem: null, taken: false, after: lastSaid(chatOf(sessionId)), during: chatOf(sessionId).working };
+  const during = chatOf(sessionId).working;
+  const message: Outgoing = { ...said, nonce: crypto.randomUUID(), at: Date.now(), problem: null, taken: false, after: lastSaid(chatOf(sessionId)), during, ...(waits && during && { waits }) };
   changeDraft(sessionId, ({ out }) => ({ ...left, out: [...out, message] }));
   deliver(sessionId, message);
 }
@@ -209,6 +210,13 @@ function setLetters(sessionId: string, to: (held: ThreadLetter[]) => ThreadLette
   const held = useComposing.getState().letters[sessionId] ?? [];
   const next = to(held);
   if (JSON.stringify(held) !== JSON.stringify(next)) useComposing.setState(({ letters }) => ({ letters: { ...letters, [sessionId]: next } }));
+}
+
+/** Takes back a message that waits for the answer to end. */
+export async function takeBack(sessionId: string, letterId: string) {
+  // First, for it not to be taken for one that was read.
+  setLetters(sessionId, (held) => held.filter(({ id }) => id !== letterId));
+  if (!(await attempt(sessionId, () => client.request("mailbox_dispose", { sessionId, letterId })))) await readLetters(sessionId);
 }
 
 /** How many composers show each chat. */
