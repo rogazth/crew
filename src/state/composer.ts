@@ -175,6 +175,9 @@ export function lastSent(sessionId: string): { text: string; named: readonly Men
   return said ? unlinked(said) : null;
 }
 
+/** Letters wake it again. */
+export const resumeChat = (sessionId: string) => attempt(sessionId, () => client.request("session_resume", { sessionId }));
+
 export const stopTurn = (sessionId: string) => attempt(sessionId, () => client.request("turn_stop", { sessionId }));
 
 async function attempt(sessionId: string, act: () => Promise<unknown>): Promise<boolean> {

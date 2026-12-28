@@ -5,7 +5,7 @@ import { envOfSession } from "../../../lib/client/registry";
 import { isGone, modelLabel, providerName } from "../../../lib/models";
 import { dayName, timeOfDay } from "../../../lib/time";
 import { useChatMachine } from "../../../state/chatMachine";
-import { sayProblem, useComposing } from "../../../state/composer";
+import { resumeChat, sayProblem, useComposing } from "../../../state/composer";
 import { agentProblem, agentsOn, useAgents, useChoice } from "../../../state/models";
 import { tryAgain, useNotMade } from "../../../state/newSessions";
 import { useSessions } from "../../../state/sessions";
@@ -17,6 +17,7 @@ export function Notice({ sessionId, fresh, onModels }: { sessionId: string; fres
   const env = envOfSession(sessionId);
   const { provider, model } = useChoice(sessionId);
   const problem = useComposing((state) => state.problems[sessionId]);
+  const paused = useSessions((state) => state.rows[sessionId]?.paused === true);
   const limit = useSessions((state) => state.rows[sessionId]?.limitUntil ?? null);
   const unable = useAgents((state) => agentProblem(state, env, provider));
   const listed = useAgents((state) => agentsOn(state, env).listed);
@@ -42,6 +43,14 @@ export function Notice({ sessionId, fresh, onModels }: { sessionId: string; fres
   if (off) return null;
   if (unable) return <Line text={unable} />;
   if (limit !== null) return <Line text={`${who} reached its limit. This chat goes on by itself at ${at(limit)}`} />;
+  if (paused)
+    return (
+      <Line text="Paused after 20 turns on its own">
+        <Button small look="quiet" onClick={() => void resumeChat(sessionId)}>
+          Resume
+        </Button>
+      </Line>
+    );
   if (isGone(provider, model, listed))
     return (
       <Line text={`${modelLabel(provider, model, listed)} is no longer available`}>
