@@ -4,7 +4,7 @@ import { Spinner } from "./Signal";
 import "./waitLine.css";
 
 /** How far it is, as wide with one figure as with two: nothing moves as it goes on. */
-const partOf = (part: number) => `, ${`${Math.round(part * 100)}%`.padEnd(3, "\u2007")}`;
+const partOf = (part: number) => ` ${`${Math.round(part * 100)}%`.padEnd(3, "\u2007")}`;
 
 /** What is being waited for, in one line: what is done now beside the ring. Other words roll in from below as the last ones leave over them; a part
  *  that goes on is only written anew. It is as wide as its words, and stands where its box puts it. */

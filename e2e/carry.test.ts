@@ -268,7 +268,7 @@ test("one of another machine is copied first, and goes by itself when it comes l
   // Let go before it is here, nothing is left on the pointer: it is told of.
   await pull(row("again.md"), PAST);
   await letGo();
-  await notice("again.md is on this computer now").waitFor();
+  await notice("again.md is on this machine now").waitFor();
   assert.equal((await handed()).length, 1);
 
   await pull(row("folder"), PAST);
@@ -287,7 +287,7 @@ test("one of another machine is copied first, and goes by itself when it comes l
   await sidebar().getByRole("button", { name: "Far away", exact: true }).click();
   await page("middle").getByRole("form", { name: "Message" }).waitFor();
   await fromOutside([path.join(crew.root, "papers/Contracts")], await middleOf(page("middle")));
-  await crew.window.getByRole("alert").filter({ hasText: "Folders of this computer can’t be attached to a chat on devbox" }).waitFor();
+  await crew.window.getByRole("alert").filter({ hasText: "Folders of this machine can’t be attached to a chat on devbox" }).waitFor();
   await shot("folder");
   assert.equal(await attached().count(), 0);
   // What it was held under may still be on its way out, beside why it could not be taken.

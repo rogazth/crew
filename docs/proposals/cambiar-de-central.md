@@ -26,7 +26,7 @@ Traer al rediseño la mudanza que ya existe. Los dos fallos que tenía el daemon
 
 **Lo que ve la persona**
 
-1. «Change», bajo la tarjeta del computador principal, o «Make main computer» en el ⋯ de otro. No sale si los otros no pueden llegar a él, por ejemplo si solo se entra por ssh.
+1. «Change», bajo la tarjeta del computador principal, o «Make main machine» en el ⋯ de otro. No sale si los otros no pueden llegar a él, por ejemplo si solo se entra por ssh.
 2. Un dialog con cuál, y qué pasa: los conectores se mudan con la sesión iniciada, o quedan en pausa hasta que vuelva el anterior si está apagado; la app no se puede usar mientras tanto; el teléfono recibe un código nuevo.
 3. Mientras se muda, el dialog cubre la app y no deja salir. Dice «Keep the app open until it’s done» y una sola línea con lo que se hace. Cerrar la app pregunta antes. Si se cerró igual, al abrirla sigue sola.
 4. Al terminar lo dice, con el código nuevo para escanear si usaba el teléfono.

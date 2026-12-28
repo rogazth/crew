@@ -49,7 +49,7 @@ function Listed({ inside }: { inside: string | null }) {
       <PageHead title="Devices" {...useBackToWorkspace()}>
         {able && (
           <Button icon="plus" onClick={() => goInSettings(NEW)}>
-            Add computer
+            Add machine
           </Button>
         )}
       </PageHead>
@@ -57,7 +57,7 @@ function Listed({ inside }: { inside: string | null }) {
       {lack === "nothing" && (
         <div className="flex flex-col gap-3 pt-7">
           <OnPhone still={inside !== null} />
-          <div role="list" aria-label="Computers" className="flex flex-col gap-3">
+          <div role="list" aria-label="Machines" className="flex flex-col gap-3">
             {machines.map((machine) => (
               <MachineCard key={machine.id} machine={machine} here={here} from={from === machine.id} />
             ))}

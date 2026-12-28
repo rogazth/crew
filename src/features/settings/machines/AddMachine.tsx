@@ -50,7 +50,7 @@ export function AddMachine({ open }: { open: boolean }) {
   return (
     <Dialog
       open={open}
-      label="Add computer"
+      label="Add machine"
       width={480}
       tall={600}
       head={asks && <DialogTitle>{asks}</DialogTitle>}

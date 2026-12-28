@@ -35,7 +35,7 @@ export function DeviceCard({ id, name, tile, main, line, bad = false, off, title
         <button
           ref={open}
           type="button"
-          aria-label={main ? `${name}, main computer` : name}
+          aria-label={main ? `${name}, main machine` : name}
           onPointerEnter={({ currentTarget }) => sayCut(currentTarget.parentElement!.querySelector("[data-line]")!, currentTarget)}
           className="absolute inset-0 rounded-r3 transition-colors duration-120 hover:bg-hover"
           onClick={() => goInSettings(id)}

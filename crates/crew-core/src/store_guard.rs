@@ -53,7 +53,7 @@ pub(crate) fn damaged(path: &Path, what: &str) -> String {
              and crew.sqlite3-shm out of that folder, and put the copy there as crew.sqlite3.",
             copy.display()
         ),
-        None => "Put back a copy of that file from a backup of this computer, if you have one.".into(),
+        None => "Put back a copy of that file from a backup of this machine, if you have one.".into(),
     };
     let what = what.lines().find(|line| !line.starts_with("***")).unwrap_or(what);
     format!(

@@ -70,7 +70,7 @@ function On({ workspaceId }: { workspaceId: string }) {
     <Page label="Machines" of={leftKey("settings", "machines")} lands>
       <PageHead title="Machines">{!lone && add}</PageHead>
       {lone ? (
-        <Empty of="page" lead={<Icon name="laptop" />} title={here || lone.name === "This Mac" ? "Only on this computer" : `Only on ${lone.name}`}>
+        <Empty of="page" lead={<Icon name="laptop" />} title={here || lone.name === "This Mac" ? "Only on this machine" : `Only on ${lone.name}`}>
           {add}
         </Empty>
       ) : (

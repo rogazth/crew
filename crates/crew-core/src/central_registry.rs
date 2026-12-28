@@ -262,7 +262,7 @@ pub fn follows(conn: &Connection) -> rusqlite::Result<Option<String>> {
 pub fn may_edit(conn: &Connection) -> Result<(), String> {
     match follows(conn).map_err(|e| e.to_string())? {
         None => Ok(()),
-        Some(central) => Err(format!("{central} keeps what your computers share. Change it while that computer is on.")),
+        Some(central) => Err(format!("{central} keeps what your machines share. Change it while {central} is on.")),
     }
 }
 

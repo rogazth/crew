@@ -46,10 +46,10 @@ export default function MakeCentral() {
     <>
       <Dialog
         open={open && (from !== undefined || move !== null)}
-        label="Change main computer"
+        label="Change main machine"
         width={440}
         tall={440}
-        head={stage === "asked" ? <DialogTitle>Change main computer</DialogTitle> : null}
+        head={stage === "asked" ? <DialogTitle>Change main machine</DialogTitle> : null}
         foot={
           <DialogFoot lined problem={null} notice={null} gone={stage === "going"}>
             {foot === "stuck" && (
@@ -58,7 +58,7 @@ export default function MakeCentral() {
               </Button>
             )}
             <Button key={foot} data-first={(stage === "asked" ? to : stage !== "going") ? true : undefined} small look="main" disabled={foot === "asked" && to?.standing !== "on"} onClick={go}>
-              {foot === "asked" ? "Make main computer" : foot === "stuck" ? "Try again" : "Done"}
+              {foot === "asked" ? "Make main machine" : foot === "stuck" ? "Try again" : "Done"}
             </Button>
           </DialogFoot>
         }
@@ -85,14 +85,14 @@ function Asked({ from, to, machines, onGo }: { from: MachineNow; to: MachineNow 
   const starts = (from.standing === "on" ? from : machines.find(({ standing }) => standing === "on"))?.id;
   return (
     <Step line="It keeps your workspaces and connectors. Leave it on." onGo={onGo}>
-      <Card role="radiogroup" aria-label="Main computer" className="max-h-80 flex-none overflow-y-auto [scrollbar-width:none]">
+      <Card role="radiogroup" aria-label="Main machine" className="max-h-80 flex-none overflow-y-auto [scrollbar-width:none]">
         {machines.map(({ id, name, local, standing, how }) => (
           <PickMachine
             key={id}
             tile={<MachineTile local={local} off={standing === "off"} size={32} />}
             name={name}
             tag={id === from.id ? "Now" : undefined}
-            line={local && here ? "This computer" : how}
+            line={local && here ? "This machine" : how}
             on={id === (to ?? from).id}
             disabled={standing !== "on"}
             first={!to && id === starts}
@@ -132,7 +132,7 @@ function Moving({ from, to, move: { state, over, phone } }: { from: MachineNow |
       ? ["Move not finished", `${was} stopped answering. Your connectors are paused until the move ends.`]
       : state === "going"
         ? [`Moving to ${to}`, "Keep the app open until it’s done"]
-        : [`${to} is your main computer`, !on ? `Your connectors come back when ${was} is on again.` : phone ? "Scan this with your phone. Its address is new." : "Your connectors are there, signed in."];
+        : [`${to} is your main machine`, !on ? `Your connectors come back when ${was} is on again.` : phone ? "Scan this with your phone. Its address is new." : "Your connectors are there, signed in."];
   return (
     <div
       ref={all}

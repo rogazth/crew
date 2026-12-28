@@ -273,7 +273,7 @@ export async function drop({ files: [image], folders }: Brought): Promise<boolea
   if (folders.length === 0) return false;
   const envId = askedEnv();
   if (await isHere(envId)) return addSources(folders.map((folder) => ({ path: pathForFile(folder) })));
-  say(`${machineName(envId)} can’t open a folder of this computer`);
+  say(`${machineName(envId)} can’t open a folder of this machine`);
   return false;
 }
 

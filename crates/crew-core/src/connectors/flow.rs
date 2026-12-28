@@ -617,7 +617,7 @@ impl Connectors {
             super::machines::import(&self.store, config)?;
         }
         for account in super::list(&self.store)?.into_iter().flat_map(|c| c.accounts) {
-            super::settle(&self.store, &account.id, AccountState::Expired, Some("Your main computer changed. Sign in again"))?;
+            super::settle(&self.store, &account.id, AccountState::Expired, Some("Your main machine changed. Sign in again"))?;
         }
         self.changed();
         Ok(())

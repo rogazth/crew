@@ -20,17 +20,17 @@ export function ChooseStep({ onGo }: { onGo: () => void }) {
       </div>
     );
   if (net.state === "stopped")
-    return <Without words="Tailscale is off" line="Turn it on, on this computer. Your computers show up here by themselves." waits="Waiting for Tailscale" onGo={onGo} />;
+    return <Without words="Tailscale is off" line="Turn it on, on this machine. The others show up here by themselves." waits="Waiting for Tailscale" onGo={onGo} />;
   // Gone while this was open: the page says it as soon as it knows.
   if (net.state === "error" || net.state === "missing" || net.state === "signedOut") return <Without words="Tailscale doesn’t answer" line={net.message} waits="Trying again" onGo={onGo} />;
   if (none)
     return (
       <Without
         of="computers"
-        words="No new computers in your Tailscale network"
+        words="No new machines in your Tailscale network"
         line={
           <>
-            Install Tailscale on another computer and sign in as <b className="font-medium text-t1">{net.account ?? "you did here"}</b>
+            Install Tailscale on another machine and sign in as <b className="font-medium text-t1">{net.account ?? "you did here"}</b>
           </>
         }
         waits="It shows up here by itself"
@@ -39,7 +39,7 @@ export function ChooseStep({ onGo }: { onGo: () => void }) {
     );
   return (
     <Step onGo={onGo}>
-      <Card role="radiogroup" aria-label="Computer" data-fade className="max-h-80 flex-none overflow-y-auto [scrollbar-width:none]">
+      <Card role="radiogroup" aria-label="Machine" data-fade className="max-h-80 flex-none overflow-y-auto [scrollbar-width:none]">
         {[...found].sort((a, b) => Number(a.off !== null) - Number(b.off !== null)).map((one) => (
           <One key={one.key} one={one} on={picked === one.key} />
         ))}

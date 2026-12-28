@@ -18,6 +18,6 @@ export async function attachBrought(sessionId: string, { files, folders }: { fil
   if (files.length > 0) attachFiles(sessionId, files);
   if (folders.length === 0) return;
   const envId = envOfSession(sessionId);
-  if (!(await isHere(envId))) return refuse(`Folders of this computer can’t be attached to a chat on ${machineName(envId)}. Drop the files in them instead`);
+  if (!(await isHere(envId))) return refuse(`Folders of this machine can’t be attached to a chat on ${machineName(envId)}. Drop the files in them instead`);
   attachPlaces(sessionId, folders.map((folder) => ({ envId, path: pathForFile(folder), name: folder.name, size: 0, folder: true })));
 }

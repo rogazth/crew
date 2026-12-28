@@ -45,7 +45,7 @@ export function Dialogs() {
         <NewWorkspace />
       </Over>
       {/* Over any of them: it may come by itself. */}
-      <Over what="main-computer" title="Could not show the main computer" open={central} onClose={shutCentral}>
+      <Over what="main-computer" title="Could not show the main machine" open={central} onClose={shutCentral}>
         <ChangeCentral />
       </Over>
     </>

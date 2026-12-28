@@ -133,7 +133,7 @@ pub fn set(store: &Store, workspace: &str, node: &str, on: bool) -> Result<(), S
         let own = placement::node_id(conn).map_err(text)?;
         let follows = list::follows(conn).map_err(text)?;
         if let Some(central) = follows.as_ref().filter(|_| node != own) {
-            return Err(format!("{central} keeps what your computers share, and says where each workspace is"));
+            return Err(format!("{central} keeps what your machines share, and says where each workspace is"));
         }
         let home = read_state(conn, HOME_WORKSPACE_KEY).map_err(text)?;
         if home.as_deref() == Some(workspace) {

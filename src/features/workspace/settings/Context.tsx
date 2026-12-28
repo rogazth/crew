@@ -71,7 +71,7 @@ function Links({ workspaceId }: { workspaceId: string }) {
     run(async () => {
       const envId = envOf(workspaceId);
       if (brought.length === 0) return;
-      if (!(await isHere(envId))) throw new Error(`${machineName(envId)} can’t open a folder of this computer`);
+      if (!(await isHere(envId))) throw new Error(`${machineName(envId)} can’t open a folder of this machine`);
       for (const folder of brought) await addFolder(workspaceId, { path: pathForFile(folder) }, envId);
     }),
   );

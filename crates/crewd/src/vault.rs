@@ -277,7 +277,7 @@ impl VaultHost {
 
     pub fn mint(&self, name: &str) -> Result<VaultMinted, String> {
         if self.link.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
-            return Err("This computer has another main computer".into());
+            return Err("Your main machine is another one".into());
         }
         let (machine, token) = machines::mint(&self.store, name)?;
         tracing::info!(machine = %name, id = %machine.id, "vault.machine_minted");
@@ -358,7 +358,7 @@ impl VaultHost {
     /// a grant no call ever uses, since every call runs on the vault.
     pub fn owns_config(&self) -> Result<(), String> {
         match self.link.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-            Some(link) => Err(format!("Your main computer is {}. Change its connectors there.", link.config.vault_name)),
+            Some(link) => Err(format!("Your main machine is {}. Change its connectors there.", link.config.vault_name)),
             None => Ok(()),
         }
     }
@@ -764,7 +764,7 @@ impl Ended {
     }
 
     fn copy(config: &LinkConfig) -> Self {
-        Ended::new("copy", format!("another computer uses the same token for {}", config.vault_name))
+        Ended::new("copy", format!("another machine uses the same token for {}", config.vault_name))
     }
 
     /// Trying again soon changes nothing: this machine has to be connected again.
@@ -800,7 +800,7 @@ impl Peer {
                 (can(proto::CAP_CENTRAL), can(proto::CAP_REGISTRY), can(proto::CAP_AGENTS))
             }
             Ok(Some(Ok(Message::Close(_)))) => {
-                return Err(Ended::new("refused", format!("{address} refused this computer's token")))
+                return Err(Ended::new("refused", format!("{address} refused this machine's token")))
             }
             Ok(Some(Ok(other))) => return Err(Ended::new("unreadable", format!("{address} said {other:?} instead of hello"))),
             Ok(Some(Err(e))) => return Err(Ended::new("socket_error", e.to_string())),
@@ -1258,7 +1258,7 @@ impl Link {
         match tokio::time::timeout(wait, rx).await {
             Ok(Ok(answer)) => Sent::Answer(match answer["ok"].as_bool() {
                 Some(true) => Ok(answer["result"].clone()),
-                _ => Err(answer["error"].as_str().unwrap_or("Your main computer refused").to_string()),
+                _ => Err(answer["error"].as_str().unwrap_or("Your main machine refused").to_string()),
             }),
             Ok(Err(_)) => Sent::Dropped,
             Err(_) => {
@@ -1308,13 +1308,13 @@ impl Link {
     fn refused_line(&self) -> String {
         if lock(&self.state).last_drop.as_deref() == Some("copy") {
             return format!(
-                "Another computer already uses this computer's connection to {}. Connect this computer to it again in \
-                 Settings › Devices, so it gets a connection of its own.",
+                "Another machine already uses this connection to {}. Connect this one to it again in \
+                 Settings › Devices, so it gets its own.",
                 self.config.vault_name
             );
         }
         format!(
-            "{} no longer lets this computer use its accounts. Connect this computer to it again in Settings › Devices.",
+            "{} no longer lets this machine use its accounts. Connect to it again in Settings › Devices.",
             self.config.vault_name
         )
     }

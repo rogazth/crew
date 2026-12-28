@@ -38,10 +38,10 @@ const held = () => {
   return { until, release };
 };
 
-const title = () => settings(crew).getByText("Connect your computers and your phone");
+const title = () => settings(crew).getByText("Connect your machines and your phone");
 const button = (name: string) => settings(crew).getByRole("button", { name, exact: true });
 const says = (words: string | RegExp) => settings(crew).getByText(words).waitFor();
-const computers = () => settings(crew).getByRole("list", { name: "Computers" });
+const computers = () => settings(crew).getByRole("list", { name: "Machines" });
 const dialog = () => crew.window.getByRole("dialog", { name: "On your phone" });
 const code = () => dialog().getByRole("img", { name: "Code to scan with your phone" });
 const opened = async (url: string) => (await externalOpens(crew)).filter((one) => one === url).length;

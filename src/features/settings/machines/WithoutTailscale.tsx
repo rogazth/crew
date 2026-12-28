@@ -21,7 +21,7 @@ export function WithoutTailscale({ lack }: { lack: Lack }) {
   const { words, go } = pressOf(lack, step, problem);
   const waits = asked || (awaited && !problem) || (step !== null && !outside && !isAsking(step));
   return (
-    <Empty of="page" lead={<Drawing of="computers" />} title="Connect your computers and your phone">
+    <Empty of="page" lead={<Drawing of="computers" />} title="Connect your machines and your phone">
       <div className="relative flex h-8 w-84 max-w-full items-center justify-center">
         {waits ? (
           <WaitLine {...waitOf(lack, step, asked)} />
@@ -66,7 +66,7 @@ function Press({ onPress, children }: { onPress: () => void; children: ReactNode
 function Under({ step }: { step: TailscaleStep }) {
   return (
     <>
-      {isAsking(step) && <p className="leading-5 text-balance text-t2 select-text">Only an administrator can change Tailscale on this computer</p>}
+      {isAsking(step) && <p className="leading-5 text-balance text-t2 select-text">Only an administrator can change Tailscale on this machine</p>}
       {step.kind === "command" || (step.kind === "permission" && step.ask === "terminal") ? <CommandLine>{step.command}</CommandLine> : null}
       {canLeave(step) && (
         <Button small look="quiet" onClick={cancelTailscale}>

@@ -13,7 +13,7 @@ const nameOf = (file: From): string | undefined => (file instanceof File && (!fi
 /** The paths of some files on a terminal's machine: those that are not on it go there first. Null when it was called off, or could not be: its page says so. */
 export async function bringFiles(id: string, files: readonly From[], folders: readonly File[], envId: string): Promise<string[] | null> {
   if (folders.length > 0 && !(await isHere(envId))) {
-    say(id, { problem: `Folders of this computer can’t go to ${machineName(envId)}` });
+    say(id, { problem: `Folders of this machine can’t go to ${machineName(envId)}` });
     return null;
   }
   const stop = new AbortController();

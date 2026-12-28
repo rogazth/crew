@@ -63,7 +63,7 @@ function Ask({ ask, place }: { ask: AccessAsk; place: number }) {
   const facts = [
     ...(helps ? [{ name: "Started by", value: helps }] : []),
     ...(envId !== LOCAL ? [{ name: "Runs on", value: machineName(envId) }] : []),
-    ...(near ? [{ name: "Reaches", value: "This computer or your network" }] : []),
+    ...(near ? [{ name: "Reaches", value: "This machine or your network" }] : []),
     ...(signsIn ? [{ name: "Signs you in", value: "As the agent is there" }] : []),
     ...(title.trim() ? [{ name: "Page", value: title.trim() }] : []),
     ...(more ? [{ name: "Address", value: url }] : []),

@@ -33,7 +33,7 @@ const inTailscale = (...phones: string[]) =>
     ipcMain.handle("remotes:tailnet", () => ({ state: "running", account: "ana@example.com", message: null, devices: [device("box", "Linux", true), ...names.map((name) => device(name, "iOS"))] }));
   }, phones);
 
-const list = () => settings(crew).getByRole("list", { name: "Computers" });
+const list = () => settings(crew).getByRole("list", { name: "Machines" });
 const inPage = (name: string) => settings(crew).getByRole("button", { name, exact: true });
 const banner = () => settings(crew).getByRole("region", { name: "Your chats on your phone" });
 const dialog = () => crew.window.getByRole("dialog", { name: "On your phone" });
@@ -153,9 +153,9 @@ test("a phone in Tailscale is not one of the computers, nor one to add", async (
   await getCode();
   await code();
   await leave();
-  await inPage("Add computer").click();
-  const adding = crew.window.getByRole("dialog", { name: "Add computer" });
-  await adding.getByRole("heading", { name: "No new computers in your Tailscale network" }).waitFor();
+  await inPage("Add machine").click();
+  const adding = crew.window.getByRole("dialog", { name: "Add machine" });
+  await adding.getByRole("heading", { name: "No new machines in your Tailscale network" }).waitFor();
   assert.equal(await crew.window.getByText("anas-iphone").count(), 0);
   await crew.window.keyboard.press("Escape");
   await adding.waitFor({ state: "detached" });
@@ -173,7 +173,7 @@ test("on the phone it is not offered, on or off", async () => {
     await phone.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Devices", exact: true }).tap();
     const has = async () => {
       await phone.getByRole("heading", { name: "Devices", level: 1 }).waitFor();
-      await phone.getByRole("list", { name: "Computers" }).waitFor();
+      await phone.getByRole("list", { name: "Machines" }).waitFor();
       assert.equal(await phone.getByText("Your chats on your phone").count(), 0);
       assert.equal(await on("Show code").count(), 0);
     };

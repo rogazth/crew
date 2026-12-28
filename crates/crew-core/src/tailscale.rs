@@ -253,7 +253,7 @@ impl Setup {
                     return Err(Stop::Failed(talk.last_words()));
                 }
                 if !tools.there() {
-                    return Err(Stop::Failed("Its installer ended, and Tailscale isn’t on this computer".into()));
+                    return Err(Stop::Failed("Its installer ended, and Tailscale isn’t on this machine".into()));
                 }
                 // Its service takes a moment to answer. Where it never does, that is what is said of it.
                 self.until(turn, STARTS, || self.answers()).map(drop)
@@ -307,7 +307,7 @@ impl Setup {
                 return Err(Stop::Left);
             }
             let Some(machine) = tools.machine() else {
-                return Err(Stop::Failed("Tailscale doesn’t answer on this computer".into()));
+                return Err(Stop::Failed("Tailscale doesn’t answer on this machine".into()));
             };
             let state = state_of(&machine);
             match machine.backend {

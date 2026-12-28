@@ -37,7 +37,7 @@ export const PERMISSION_LABELS: Record<SitePermission, { name: string; does: str
   notifications: { name: "Notifications", does: "Show notifications" },
   geolocation: { name: "Location", does: "Know your location" },
   "clipboard-read": { name: "Clipboard", does: "See text and images you copy" },
-  "local-apps": { name: "Apps on this computer", does: "Reach apps running on this computer" },
+  "local-apps": { name: "Apps on this machine", does: "Reach apps running on this machine" },
   "machine-apps": { name: "Apps on other machines", does: "Reach apps running on your other machines" },
   "local-network": { name: "Your network", does: "Reach devices on your network" },
 };

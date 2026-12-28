@@ -69,7 +69,7 @@ const PROBLEM: Record<Extract<Ready, { problem: string }>["problem"], (one: Erra
   large: () => LARGE,
   gone: ({ things }) => (things.length === 1 ? `${things[0]!.name} could not be read on ${ofMachines(things)}` : `Some of them could not be read on ${ofMachines(things)}`),
   away: ({ far }) => `${ofMachines(far)} does not answer`,
-  disk: () => "It could not be written on this computer",
+  disk: () => "It could not be written on this machine",
 };
 
 async function asked(id: string, things: readonly Carried[]): Promise<{ ask: CarryAsk; far: Carried[] }> {
@@ -171,7 +171,7 @@ function tell({ id, things, paths, now }: Errand) {
   carryHost()?.stop(id);
   const name = namesOf(things);
   const about = `carry:${id}`;
-  if (now.standing === "ready") return showToast({ title: `${name} ${things.length === 1 ? "is" : "are"} on this computer now`, about, action: { label: "Show", run: () => void filesHost()?.reveal(paths[0]!) } });
+  if (now.standing === "ready") return showToast({ title: `${name} ${things.length === 1 ? "is" : "are"} on this machine now`, about, action: { label: "Show", run: () => void filesHost()?.reveal(paths[0]!) } });
   showToast({ title: name, text: now.why ?? "", about, failed: now.why !== LARGE, waits: true, ...(now.why === LARGE && { action: { label: "Download", run: () => void download(things) } }) });
 }
 

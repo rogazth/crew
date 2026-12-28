@@ -61,7 +61,7 @@ function Shown({ machine }: { machine: MachineNow }) {
   // One that is off could not take it, and there is one move at a time.
   const makes = known && several && free && !central && standing === "on";
   const facts = [
-    ["Status", busy || waits ? line : local && here ? "This computer" : how],
+    ["Status", busy || waits ? line : local && here ? "This machine" : how],
     ...(where ? ([["Address", where]] as const) : []),
     ...(version ? ([["Version", newer && newer !== version ? `${version}, and ${newer} is ready` : version]] as const) : []),
     ...(os ? ([["System", os]] as const) : []),
@@ -83,7 +83,7 @@ function Shown({ machine }: { machine: MachineNow }) {
                 )}
                 {makes && (
                   <MenuItem icon="server" onClick={() => askCentral(id)}>
-                    Make main computer
+                    Make main machine
                   </MenuItem>
                 )}
                 {!local && restart.item}

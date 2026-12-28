@@ -644,7 +644,7 @@ pub struct Carried {
 pub fn keep(store: &Store, node: &str, letter: &Posted) -> Result<Option<Outcome>, String> {
     let whole = [&letter.id, &letter.to, &letter.from.id].iter().all(|id| uuid::Uuid::parse_str(id).is_ok());
     if !whole || letter.text.trim().is_empty() || letter.text.len() > MOST_BYTES || letter.from.name.len() > 1024 {
-        return Ok(Some(Outcome::refused("Your main computer couldn't read this message")));
+        return Ok(Some(Outcome::refused("Your main machine couldn't read this message")));
     }
     if !matches!(letter.from.kind.as_str(), "bot" | "session") {
         return Ok(Some(Outcome::refused("Only a bot or a session writes to another machine")));

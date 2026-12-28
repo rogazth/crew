@@ -8,9 +8,9 @@ import * as drawings from "./drawings/rendered/DrawingsLook.pretend";
 
 const LOOKS: { value: Look; label: string; head?: string }[] = [
   { value: "real", label: "Real" },
-  { value: "three", label: "Three computers", head: "Devices" },
-  { value: "alone", label: "Only this computer" },
-  { value: "centralOff", label: "Main computer is off" },
+  { value: "three", label: "Three machines", head: "Devices" },
+  { value: "alone", label: "Only this machine" },
+  { value: "centralOff", label: "Main machine is off" },
   { value: "moving", label: "Moving" },
   { value: "moveFails", label: "Move stops halfway" },
   { value: "unfinished", label: "Move not finished" },
@@ -19,8 +19,8 @@ const LOOKS: { value: Look; label: string; head?: string }[] = [
   { value: "installFails", label: "Tailscale install fails" },
   { value: "signedOut", label: "Signed out of Tailscale" },
   { value: "https", label: "HTTPS is off", head: "Phone" },
-  { value: "httpsAdmin", label: "HTTPS needs an admin" },
-  { value: "permission", label: "Needs permission" },
+  { value: "httpsAdmin", label: "Someone else’s Tailscale" },
+  { value: "permission", label: "Linux asks for your password" },
 ];
 
 /** They are of the phone's dialog, so they open it, as «Show code» does. */

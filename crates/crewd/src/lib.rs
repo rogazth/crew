@@ -2437,7 +2437,7 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
                 // A window that meant another computer gets told, not a session on this one.
                 if let Some(node) = &p.node {
                     if *node != store.with(placement::node_id)? {
-                        return Err("This session was meant for another computer".to_string());
+                        return Err("This session was meant for another machine".to_string());
                     }
                 }
                 central::registry::finish(&store, &p.workspace_id)?;
@@ -5166,13 +5166,13 @@ mod tests {
         // grant lands where no call uses it and no account vanishes at A's next change.
         let again = serde_json::json!({ "connectorId": connector.id, "accountId": account.id });
         let refused = rpc(&mut wb, 70, "connector_connect", again).await;
-        assert!(refused.error.as_deref().is_some_and(|e| e.contains("Your main computer is this Mac")), "{:?}", refused.error);
+        assert!(refused.error.as_deref().is_some_and(|e| e.contains("Your main machine is this Mac")), "{:?}", refused.error);
         let refused = rpc(&mut wb, 71, "connector_add", serde_json::json!({ "url": fake.mcp_url, "name": "Other" })).await;
         assert!(refused.error.is_some(), "a member adds no connector");
         let refused = rpc(&mut wb, 72, "account_remove", serde_json::json!({ "accountId": account.id })).await;
         assert!(refused.error.is_some(), "a member removes no account");
         let refused = rpc(&mut wb, 73, "vault_callback", serde_json::json!({ "state": "s", "url": "u" })).await;
-        assert!(refused.error.as_deref().is_some_and(|e| e.contains("Your main computer is")), "{:?}", refused.error);
+        assert!(refused.error.as_deref().is_some_and(|e| e.contains("Your main machine is")), "{:?}", refused.error);
 
         // A session on B calls the connector: the call runs on A.
         let info = bridge_b.info().expect("info");
@@ -5686,7 +5686,7 @@ mod tests {
         assert!(!refused.online, "{refused:?}");
         let began = std::time::Instant::now();
         let answered = tokio::task::spawn_blocking(move || call("search", serde_json::json!({}))).await.unwrap();
-        assert!(line(&answered).contains("no longer lets this computer use its accounts"), "{answered}");
+        assert!(line(&answered).contains("no longer lets this machine use its accounts"), "{answered}");
         assert!(began.elapsed() < Duration::from_secs(1), "said at once");
         a.shutdown();
         b.shutdown();

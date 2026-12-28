@@ -5,7 +5,7 @@ import { useChoices } from "./choices";
 export function useQuestion(): string | null {
   const { stage, net, target, trouble } = useAdding();
   const { none } = useChoices();
-  if (stage === "choose") return net && (net.state !== "running" || none) ? null : "Which computer?";
+  if (stage === "choose") return net && (net.state !== "running" || none) ? null : "Which machine?";
   if (stage === "setup") return trouble ? trouble.title : `Setting up ${target?.name ?? "it"}`;
   return null;
 }

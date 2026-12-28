@@ -388,5 +388,5 @@ fn one_that_doesnt_answer_says_so() {
     let rig = Rig::there("NeedsLogin");
     rig.put("silent", "");
     let said = rig.setup.connect();
-    assert_eq!((said.state, said.problem.as_deref()), (TailscaleState::Quiet, Some("Tailscale doesn’t answer on this computer")));
+    assert_eq!((said.state, said.problem.as_deref()), (TailscaleState::Quiet, Some("Tailscale doesn’t answer on this machine")));
 }

@@ -3,7 +3,7 @@ import { LOCAL } from "../../../lib/client/registry";
 import { NOBODY } from "../../../state/looks";
 import { isHere, machineName } from "../../../state/machines";
 
-/** Where something has to be done, for a person: this computer, or the name of the one that lets phones in. */
+/** Where something has to be done, for a person: this machine, or the name of the one that lets phones in. */
 export function useWhere(envId: string): string {
   const [here, setHere] = useState(true);
   useEffect(() => {
@@ -11,5 +11,5 @@ export function useWhere(envId: string): string {
     void isHere(LOCAL).then((is) => !left && setHere(is));
     return () => void (left = true);
   }, []);
-  return envId === NOBODY || (envId === LOCAL && here) ? "this computer" : machineName(envId);
+  return envId === NOBODY || (envId === LOCAL && here) ? "this machine" : machineName(envId);
 }

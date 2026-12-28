@@ -55,7 +55,7 @@ function connection(security: SiteSecurity, address: string, refused: boolean, t
   if (security === "secure") return "What you send is private";
   if (security === "insecure") return "What you send can be read on the way";
   const machine = aliasOf(address);
-  return machine ? `Runs on ${machine}` : "Runs on this computer";
+  return machine ? `Runs on ${machine}` : "Runs on this machine";
 }
 
 function About({ id, address, security, refused, trusted }: { id: string; address: string; security: SiteSecurity; refused: boolean; trusted: boolean }) {

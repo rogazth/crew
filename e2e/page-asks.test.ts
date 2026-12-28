@@ -65,7 +65,7 @@ test("a page from elsewhere reaches this computer only if it is let", async (t) 
   ]).then((all) => JSON.stringify(all))`;
   const first = inPage<string>(crew, site, tries);
   start(site, `const frame = document.createElement("iframe"); frame.src = "${local.origin}/frame"; document.body.append(frame); navigator.sendBeacon("${local.origin}/beacon", "x");`);
-  await card().filter({ hasText: `${lan}:` }).filter({ hasText: "wants to reach apps running on this computer" }).waitFor();
+  await card().filter({ hasText: `${lan}:` }).filter({ hasText: "wants to reach apps running on this machine" }).waitFor();
   assert.equal(await card().count(), 1);
   assert.equal(local.asked.join(), "");
   await crew.window.screenshot({ path: `${crew.root}/card.png` });
@@ -77,7 +77,7 @@ test("a page from elsewhere reaches this computer only if it is let", async (t) 
 
   // Its own site says it, and it can be changed there.
   await crew.window.getByRole("button", { name: "About this site" }).click();
-  await crew.window.getByRole("combobox", { name: "Apps on this computer" }).click();
+  await crew.window.getByRole("combobox", { name: "Apps on this machine" }).click();
   await crew.window.getByRole("option", { name: "Ask" }).click();
   await crew.window.keyboard.press("Escape");
   const second = inPage<string>(crew, site, tries);

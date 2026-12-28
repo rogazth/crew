@@ -18,9 +18,9 @@ let studio: RemoteDaemon;
 
 const page = () => settings(crew);
 const ofIt = () => crew.window.getByRole("dialog", { name: "Workspace settings" });
-const row = (name: string) => page().getByRole("list", { name: "Computers" }).getByRole("listitem").filter({ hasText: name });
+const row = (name: string) => page().getByRole("list", { name: "Machines" }).getByRole("listitem").filter({ hasText: name });
 const press = (key: string) => crew.window.keyboard.press(key);
-const adding = () => crew.window.getByRole("dialog", { name: "Add computer" });
+const adding = () => crew.window.getByRole("dialog", { name: "Add machine" });
 const next = (name: string) => adding().getByRole("button", { name, exact: true });
 /** Those in the person's Tailscale. */
 const found = () => adding().getByRole("radio");
@@ -118,23 +118,23 @@ after(async () => {
 test("the list has this one first, and each says how it is and what it runs", async () => {
   await openDevices();
   await row("attic").getByText(/^On, version \d/).waitFor();
-  const lines = await page().getByRole("list", { name: "Computers" }).getByRole("listitem").allInnerTexts();
+  const lines = await page().getByRole("list", { name: "Machines" }).getByRole("listitem").allInnerTexts();
   assert.equal(lines.length, 2);
   assert.match(lines[0]!, /ersion \d/);
   assert.match(lines[1]!, /attic/);
-  assert.deepEqual(lines.map((line) => /Main computer/.test(line)), [true, false], "the one that keeps everything says so");
+  assert.deepEqual(lines.map((line) => /Main machine/.test(line)), [true, false], "the one that keeps everything says so");
   // It is said with its name too, and only of that one.
-  assert.equal(await page().getByRole("list", { name: "Computers" }).getByRole("button", { name: /, main computer$/ }).count(), 1);
+  assert.equal(await page().getByRole("list", { name: "Machines" }).getByRole("button", { name: /, main machine$/ }).count(), 1);
   // What that is, and where it is changed: under its card, which does not open its page.
-  const strip = page().getByRole("list", { name: "Computers" }).getByRole("listitem").first().getByRole("note", { name: "Main computer" });
+  const strip = page().getByRole("list", { name: "Machines" }).getByRole("listitem").first().getByRole("note", { name: "Main machine" });
   await strip.getByText("Keeps your workspaces and connectors. Leave it on.").waitFor();
   await shot("machines");
   for (const name of ["this", "attic"]) {
-    const one = name === "attic" ? row("attic") : page().getByRole("list", { name: "Computers" }).getByRole("listitem").first();
+    const one = name === "attic" ? row("attic") : page().getByRole("list", { name: "Machines" }).getByRole("listitem").first();
     for (const figure of ["CPU", "Memory", "Disk"]) await one.getByRole("meter", { name: figure }).waitFor();
   }
   // There is nothing to change of this one but what it is.
-  await page().getByRole("list", { name: "Computers" }).getByRole("listitem").first().getByRole("button").first().click();
+  await page().getByRole("list", { name: "Machines" }).getByRole("listitem").first().getByRole("button").first().click();
   await page().getByRole("heading", { name: "About" }).waitFor();
   assert.equal(await page().getByRole("button", { name: /^More for/ }).count(), 0);
   await press("Escape");
@@ -213,7 +213,7 @@ test("the page of one: what it uses, with what was before, and the services that
 
 test("what goes wrong says what to do, asks for what only the person knows, and is tried again", async () => {
   await openDevices();
-  await page().getByRole("button", { name: "Add computer" }).click();
+  await page().getByRole("button", { name: "Add machine" }).click();
   await found().first().waitFor();
   assert.deepEqual((await found().allInnerTexts()).map((text) => text.split("\n")[0]), ["studio", "falcon", "mini"], "the computers in Tailscale, and no phone");
   assert.ok(await found().last().isDisabled());
@@ -280,15 +280,15 @@ test("without Tailscale Devices only offers to install it, and signed out to sig
   await sections(crew).getByRole("button", { name: "Providers" }).click();
   await page().getByRole("heading", { name: "Providers", level: 1 }).waitFor();
   await openDevices();
-  await page().getByText("Connect your computers and your phone").waitFor();
+  await page().getByText("Connect your machines and your phone").waitFor();
   const nothingElse = async () => {
-    assert.equal(await page().getByRole("list", { name: "Computers" }).count(), 0, "no computers");
+    assert.equal(await page().getByRole("list", { name: "Machines" }).count(), 0, "no computers");
     assert.equal(await page().getByRole("region", { name: "Your chats on your phone" }).count(), 0, "no banner");
-    assert.equal(await page().getByRole("button", { name: "Add computer" }).count(), 0, "nothing to add to");
+    assert.equal(await page().getByRole("button", { name: "Add machine" }).count(), 0, "nothing to add to");
   };
   const install = page().getByRole("button", { name: "Install Tailscale" });
   const signIn = page().getByRole("button", { name: "Sign in to Tailscale" });
-  const title = page().getByText("Connect your computers and your phone");
+  const title = page().getByText("Connect your machines and your phone");
   await nothingElse();
   await shot("without-tailscale");
   const were = await title.boundingBox();
@@ -306,18 +306,18 @@ test("without Tailscale Devices only offers to install it, and signed out to sig
   assert.deepEqual(await title.boundingBox(), were, "only the button's words change");
   await shot("signed-out");
   await tailnetIs({ state: "running", account: "ana@example.com", message: null, devices: [] });
-  await page().getByRole("list", { name: "Computers" }).waitFor();
+  await page().getByRole("list", { name: "Machines" }).waitFor();
   // Signed out of while it is looked at, it goes back by itself.
   await tailnetIs(signedOut);
   await signIn.waitFor();
   await nothingElse();
   // Only turned off, the computers are there.
   await tailnetIs({ state: "stopped", account: null, message: "Tailscale is not running", devices: [] });
-  await page().getByRole("list", { name: "Computers" }).waitFor();
-  await page().getByRole("button", { name: "Add computer" }).click();
+  await page().getByRole("list", { name: "Machines" }).waitFor();
+  await page().getByRole("button", { name: "Add machine" }).click();
   await adding().getByRole("heading", { name: "Tailscale is off" }).waitFor();
   await tailnetIs({ state: "running", account: "ana@example.com", message: null, devices: [] });
-  await adding().getByRole("heading", { name: "No new computers in your Tailscale network" }).waitFor();
+  await adding().getByRole("heading", { name: "No new machines in your Tailscale network" }).waitFor();
   await adding().getByText("ana@example.com").waitFor();
   await shot("add-alone");
   await next("Add in Tailscale").click();
@@ -393,20 +393,20 @@ test("the main computer is changed: which one, how it goes, and a move that was 
     await crew.window.getByRole("combobox", { name: "Preview", includeHidden: true }).click();
     await crew.window.getByRole("option", { name, exact: true, includeHidden: true }).click();
   };
-  const moving = crew.window.getByRole("dialog", { name: "Change main computer" });
+  const moving = crew.window.getByRole("dialog", { name: "Change main machine" });
   const radio = (name: RegExp) => moving.getByRole("radio", { name });
-  const make = moving.getByRole("button", { name: "Make main computer" });
-  const change = (name: string) => row(name).getByRole("note", { name: "Main computer" }).getByRole("button", { name: "Change" });
+  const make = moving.getByRole("button", { name: "Make main machine" });
+  const change = (name: string) => row(name).getByRole("note", { name: "Main machine" }).getByRole("button", { name: "Change" });
   await openDevices();
   const phone = crew.window.getByRole("dialog", { name: "On your phone" });
   const showCode = page().getByRole("button", { name: "Show code" });
-  await look("Three computers");
+  await look("Three machines");
   await showCode.click();
   await phone.getByRole("img", { name: "Code to scan with your phone" }).waitFor();
   await press("Escape");
   await phone.waitFor({ state: "detached" });
   // From the one it is, with nothing chosen for the person.
-  await page().getByRole("note", { name: "Main computer" }).getByRole("button", { name: "Change" }).click();
+  await page().getByRole("note", { name: "Main machine" }).getByRole("button", { name: "Change" }).click();
   await radio(/Now/).waitFor();
   assert.ok(await make.isDisabled(), "it is that one already");
   await radio(/^studio/).click();
@@ -417,23 +417,23 @@ test("the main computer is changed: which one, how it goes, and a move that was 
 
   // From another one, which is chosen then.
   await row("studio").getByRole("button", { name: "studio", exact: true }).click();
-  assert.equal(await page().getByRole("note", { name: "Main computer" }).count(), 0);
+  assert.equal(await page().getByRole("note", { name: "Main machine" }).count(), 0);
   await page().getByRole("button", { name: "More for studio" }).click();
-  await crew.window.getByRole("menuitem", { name: "Make main computer" }).click();
+  await crew.window.getByRole("menuitem", { name: "Make main machine" }).click();
   await waitFor(() => radio(/^studio/).isChecked(), { message: "studio is chosen" });
   await make.click();
   await moving.getByRole("heading", { name: "Moving to studio" }).waitFor();
-  await moving.getByRole("heading", { name: "studio is your main computer" }).waitFor();
+  await moving.getByRole("heading", { name: "studio is your main machine" }).waitFor();
   await moving.getByRole("img", { name: "Code to scan with your phone" }).waitFor();
   await moving.getByRole("button", { name: "Done" }).click();
   await moving.waitFor({ state: "detached" });
-  await page().getByRole("note", { name: "Main computer" }).getByRole("button", { name: "Change" }).waitFor();
+  await page().getByRole("note", { name: "Main machine" }).getByRole("button", { name: "Change" }).waitFor();
   await page().getByRole("button", { name: "Back to Devices" }).click();
   await change("studio").waitFor();
 
   // The one that is off can't be chosen, and it is said what stops meanwhile.
-  await look("Main computer is off");
-  const alert = page().getByRole("alert", { name: "Main computer" });
+  await look("Main machine is off");
+  const alert = page().getByRole("alert", { name: "Main machine" });
   await alert.getByText("While studio is off, your connectors are paused").waitFor();
   await alert.getByRole("button", { name: "Change" }).click();
   assert.ok(await radio(/^studio/).isDisabled());
@@ -441,8 +441,8 @@ test("the main computer is changed: which one, how it goes, and a move that was 
   await moving.waitFor({ state: "detached" });
   // The phone goes through it, and from there it is changed in a dialog in place of that one.
   await showCode.click();
-  await phone.getByText("Your main computer, studio, is off.").waitFor();
-  await phone.getByRole("button", { name: "Change main computer" }).click();
+  await phone.getByText("Your main machine, studio, is off.").waitFor();
+  await phone.getByRole("button", { name: "Change main machine" }).click();
   await moving.waitFor();
   await phone.waitFor({ state: "detached" });
   await press("Escape");
@@ -481,12 +481,12 @@ test("the main computer is changed: which one, how it goes, and a move that was 
     return { said, windows: BrowserWindow.getAllWindows().length };
   });
   assert.equal(asked.windows, 1, "it is open still");
-  assert.deepEqual(asked.said.map(({ message, buttons, defaultId }) => [message, buttons![defaultId!]]), [["Your main computer is still moving.", "Keep open"]]);
+  assert.deepEqual(asked.said.map(({ message, buttons, defaultId }) => [message, buttons![defaultId!]]), [["Your main machine is still moving.", "Keep open"]]);
 
   // One that stops is not left closed in: it is tried again, or left for later, and Devices says so from then on.
   await look("Move stops halfway");
   await moving.waitFor({ state: "detached" });
-  await page().getByRole("note", { name: "Main computer" }).getByRole("button", { name: "Change" }).click();
+  await page().getByRole("note", { name: "Main machine" }).getByRole("button", { name: "Change" }).click();
   await radio(/^studio/).click();
   await make.click();
   await moving.getByRole("heading", { name: "Move not finished" }).waitFor();
@@ -504,7 +504,7 @@ test("the main computer is changed: which one, how it goes, and a move that was 
   await moving.getByRole("heading", { name: "Moving to studio" }).waitFor();
   await crew.window.reload();
   await moving.getByRole("heading", { name: "Moving to studio" }).waitFor();
-  await moving.getByRole("heading", { name: "studio is your main computer" }).waitFor();
+  await moving.getByRole("heading", { name: "studio is your main machine" }).waitFor();
   await press("Escape");
   await moving.waitFor({ state: "detached" });
   await crew.window.reload();
@@ -516,7 +516,7 @@ test("the main computer is changed: which one, how it goes, and a move that was 
   await openDevices();
   await look("Move not finished");
   await again.click();
-  await moving.getByRole("heading", { name: "studio is your main computer" }).waitFor();
+  await moving.getByRole("heading", { name: "studio is your main machine" }).waitFor();
   await press("Escape");
   await moving.waitFor({ state: "detached" });
 });

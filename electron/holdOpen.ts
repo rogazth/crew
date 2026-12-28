@@ -19,7 +19,7 @@ async function ask(): Promise<boolean> {
   const [owner] = BrowserWindow.getAllWindows();
   const question = {
     type: "warning" as const,
-    message: "Your main computer is still moving.",
+    message: "Your main machine is still moving.",
     detail: "If you close the app now, your connectors stay paused until you open it again.",
     buttons: ["Keep open", "Close anyway"],
     defaultId: 0,

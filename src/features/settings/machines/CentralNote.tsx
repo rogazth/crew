@@ -5,7 +5,7 @@ import { askCentral, useCentralAsk, useCentralMove, useIsCentral } from "../../.
 import { useMachinesSeen, type MachineNow } from "../../../state/machineList";
 
 /** What the main computer is called. */
-export const MAIN = "Main computer";
+export const MAIN = "Main machine";
 
 type Said = { line: string; bad: boolean; going: boolean; /** What is done about it from here, if anything. */ does?: { name: string; go: () => void } };
 

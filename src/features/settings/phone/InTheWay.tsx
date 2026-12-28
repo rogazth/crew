@@ -55,10 +55,10 @@ export function MainOff({ name }: { name: string }) {
     askCentral(null);
   };
   return (
-    <InTheWay words={`Your main computer, ${name}, is off.`} then="Your phone goes through it.">
+    <InTheWay words={`Your main machine, ${name}, is off.`} then="Your phone goes through it.">
       {free ? (
         <Button data-first look="main" onClick={change}>
-          Change main computer
+          Change main machine
         </Button>
       ) : (
         <Awaited text={`Waiting for ${name}`} />
