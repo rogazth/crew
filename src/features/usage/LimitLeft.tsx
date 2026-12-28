@@ -1,5 +1,5 @@
 import { Meter } from "../../kit/Meter";
-import { aboutLong, inkOf, leftSaid, paceOf, pointsOf, renewalSaid, type Limit } from "../../lib/plans";
+import { aboutLong, inkOf, leftSaid, paceOf, paceTip, renewalSaid, type Limit } from "../../lib/plans";
 
 /** "72% left", the same however little it is. Only one that is spent stands out. */
 export function LeftSaid({ left }: { left: number }) {
@@ -17,9 +17,10 @@ export function LeftSaid({ left }: { left: number }) {
 export function PaceBar({ name, provider, limit, now }: { name: string; provider: string; limit: Limit; now: number }) {
   const { left, renewsAt } = limit;
   const pace = paceOf(limit, now);
+  const tip = paceTip(pace);
   return (
     <>
-      <span data-tip={pace ? `An even pace would leave ${pointsOf(pace.even)}%` : undefined} className="-my-1 block py-1" style={{ color: inkOf(provider) }}>
+      <span data-tip={tip} data-tells={tip} className="-my-1 block py-1" style={{ color: inkOf(provider) }}>
         <Meter label={`${name}, left`} filled={left} mark={pace?.even} />
       </span>
       {renewsAt !== null && (

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { aboutLong, leftSaid, paceOf, plansInUse, plansLeft, ringsOf, type Limit } from "./plans";
+import { aboutLong, glanceOf, glanceSaid, leftSaid, paceOf, plansInUse, plansLeft, type Limit } from "./plans";
 import type { PlanUsage } from "./protocol";
 import type { ProviderAccount } from "./providerAccounts";
 
@@ -42,9 +42,27 @@ it("says the limit is reached only when nothing is left", () => {
   expect([1, 0.59, 0.002, 0].map(leftSaid)).toEqual(["100% left", "59% left", "1% left", "Limit reached"]);
 });
 
-it("draws a ring for each provider, three at most: those with the least left, in their order", () => {
-  const drawn = (...readings: PlanUsage[]) => ringsOf(plansLeft(readings, NOW)).map(({ provider, left }) => [provider, Math.round(left * 100)]);
-  expect(drawn(read("grok", [[90, HOUR]]), read("opencode", [[50, HOUR]]), read("claude", [[60, HOUR]]), read("codex", [[1, HOUR]]))).toEqual([["claude", 40], ["grok", 10], ["opencode", 50]]);
+const lasting = (id: string, usedPercent: number, windowMinutes?: number) => ({ id, label: id, usedPercent, resetsAt: NOW + HOUR, ...(windowMinutes && { windowMinutes }) });
+
+it("says at a glance the short window of each provider, never a longer one though it is spent, and nothing of one that has none", () => {
+  const readings = [
+    read("grok", [], { windows: [lasting("primary", 100, 10_080)] }),
+    read("codex", [], { windows: [lasting("primary", 72, 300), lasting("secondary", 100, 10_080)] }),
+    read("claude", [], { windows: [lasting("five_hour", 38, 300), lasting("seven_day", 90, 10_080), lasting("month", 99)] }),
+  ];
+  expect(glanceOf(plansLeft(readings, NOW)).map(({ provider, limit }) => [provider, limit.id, Math.round(limit.left * 100)])).toEqual([["claude", "five_hour", 62], ["codex", "primary", 28]]);
+  expect(glanceOf(plansLeft(readings.slice(0, 1), NOW))).toEqual([]);
+});
+
+it("is spent until the last of its spent limits starts over", () => {
+  const [plan] = plansLeft([read("claude", [[100, HOUR], [100, 50 * HOUR]])], NOW);
+  expect(plan?.nearest.renewsAt).toBe(NOW + 50 * HOUR);
+});
+
+it("says a window in words, and until when it is out", () => {
+  const said = (left: number, renewsAt: number | null) => glanceSaid({ provider: "claude", limit: { id: "", label: "5 hours", left, renewsAt, lasts: null } });
+  const at = new Date(2026, 11, 28, 18, 10).getTime();
+  expect([said(0.62, at), said(0, at), said(0, null)]).toEqual(["Claude, 5 hours: 62% left", "Claude, 5 hours: out until 6:10 pm", "Claude, 5 hours: out"]);
 });
 
 it("says of a provider what is left in the account the workspace runs on, or the default, though another is spent", () => {

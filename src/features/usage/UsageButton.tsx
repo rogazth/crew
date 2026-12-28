@@ -1,17 +1,18 @@
 import { Popover } from "@base-ui/react/popover";
 import { useEffect } from "react";
+import { Icon } from "../../kit/Icon";
 import { PopCard } from "../../kit/PopCard";
-import { Rings } from "../../kit/Rings";
 import { providerName } from "../../lib/models";
-import { inkOf, leftSaid, plansInUse, pointsOf, ringsOf, type Left } from "../../lib/plans";
+import { glanceOf, glanceSaid, plansInUse, type Left } from "../../lib/plans";
 import { useLeft, watchPlans } from "../../state/plans";
 import { useProviders, watchProviders } from "../../state/providerAccounts";
 import { useMinute } from "../routines/useMinute";
 import { PlanCard } from "./PlanCard";
+import { UsageBars } from "./UsageBars";
 
 const nameOf = ({ account, provider }: Left) => account ?? providerName(provider);
 
-/** What is left of the providers' plans, at the sidebar's foot: a ring for each, one inside the other, and all their accounts and limits on a press. Until something is known there is nothing. */
+/** What is left of the providers' plans, at the sidebar's foot: the window that runs now, drawn by UsageBars.tsx, and all their accounts and limits on a press. Where no plan has such a window it is only an icon, and until something is known there is nothing. */
 export function UsageButton({ workspaceId }: { workspaceId: string }) {
   const now = useMinute();
   useEffect(() => watchPlans(workspaceId), [workspaceId]);
@@ -21,16 +22,16 @@ export function UsageButton({ workspaceId }: { workspaceId: string }) {
   useEffect(() => (several ? watchProviders() : undefined), [several]);
   const accounts = useProviders((state) => state.accounts);
   if (plans.length === 0) return null;
-  const inUse = plansInUse(plans, accounts, workspaceId);
+  const shown = glanceOf(plansInUse(plans, accounts, workspaceId));
+  const said = shown.map(glanceSaid);
   return (
     <Popover.Root>
       <Popover.Trigger
-        aria-label={`Usage: ${inUse.map((plan) => `${providerName(plan.provider)} ${leftSaid(plan.left).toLowerCase()}`).join(", ")}`}
-        data-tip={`${inUse.map((plan) => `${providerName(plan.provider)} ${pointsOf(plan.left)}%`).join(", ")} left`}
-        className="no-drag relative mr-auto grid size-8 flex-none place-items-center rounded-r2 transition-colors duration-120 hover:bg-on aria-expanded:bg-on"
+        aria-label={["Usage", ...said].join(". ")}
+        data-tip={said.join("\n") || "Usage"}
+        className="no-drag mr-auto min-h-8 min-w-8 flex-none rounded-r2 text-quiet transition-colors duration-120 hover:bg-on hover:text-t1 aria-expanded:bg-on aria-expanded:text-t1"
       >
-        <Rings rings={ringsOf(inUse).map(({ key, provider, left }) => ({ key, filled: left, ink: inkOf(provider) }))} />
-        {inUse.some(({ left }) => left <= 0) && <i aria-hidden className="absolute -top-px -right-px size-[7px] rounded-full bg-bad shadow-[0_0_0_1.5px_var(--ground)]" />}
+        {shown.length > 0 ? <UsageBars shown={shown} /> : <Icon name="usage" className="mx-auto" />}
       </Popover.Trigger>
       <PopCard label="Usage" className="w-72">
         <div className="flex min-h-0 flex-col gap-4 overflow-y-auto p-2.5 [scrollbar-width:none]">

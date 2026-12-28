@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Meter } from "../../../kit/Meter";
 import { SegMeter } from "../../../kit/SegMeter";
 import type { Provider } from "../../../lib/models";
-import { aboutLong, inkOf, paceOf, pointsOf, renewalSaid, type Left, type Limit, type Pace } from "../../../lib/plans";
+import { aboutLong, inkOf, paceOf, paceTip, pointsOf, renewalSaid, type Left, type Limit } from "../../../lib/plans";
 import { ago } from "../../../lib/time";
 import { flowKeyOf, useProviders, type ProviderAccount } from "../../../state/providerAccounts";
 import { LeftSaid } from "../../usage/LimitLeft";
@@ -60,7 +60,7 @@ function LeadAccount({ account, name, several, left, now }: { account: ProviderA
   const columns = limits.length === 4 ? "@min-[620px]:grid-cols-2" : ["", "@min-[620px]:grid-cols-1", "@min-[620px]:grid-cols-2"][limits.length] ?? "@min-[620px]:grid-cols-3";
   return (
     <div role="group" aria-label={whoOf(account)} className="rounded-r3 bg-card shadow-lift">
-      <div className="flex min-w-0 items-center gap-3 pt-4 pr-3 pl-4 [&_button]:[--card:var(--raised)]">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 pt-4 pr-3 pl-4 @min-[520px]:flex-nowrap [&_button]:[--card:var(--raised)]">
         <ProviderTile id={provider} />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="truncate font-medium text-t1">{name}</span>
@@ -69,8 +69,11 @@ function LeadAccount({ account, name, several, left, now }: { account: ProviderA
           </span>
         </span>
         {left && now - left.readAt > STALE_MS && <span className="flex-none text-small text-t3">Read {ago(left.readAt, now)}</span>}
-        <span className="flex flex-none items-center gap-1">
+        {/* In a narrow page it goes under the account, whose name it would cut. */}
+        <span className="order-last flex w-full pl-9 empty:hidden @min-[520px]:order-none @min-[520px]:w-auto @min-[520px]:pl-0">
           <AddAccount provider={provider} />
+        </span>
+        <span className="flex flex-none items-center gap-1">
           {several && <DefaultStar account={account} />}
           <AccountMore account={account} several={several} />
         </span>
@@ -101,7 +104,7 @@ function BigLimit({ limit, provider, of, now }: { limit: Limit; provider: string
         <span className="text-[38px] leading-[42px] font-medium tracking-[-0.025em] text-t1">{pointsOf(left)}%</span>
         {left > 0 ? "left" : <LeftSaid left={left} />}
       </span>
-      <span data-tip={paceTip(pace)} style={{ color: inkOf(provider) }}>
+      <span data-tip={paceTip(pace)} data-tells={paceTip(pace)} style={{ color: inkOf(provider) }}>
         <SegMeter label={`${of}, ${label}, left`} filled={left} mark={pace?.even} />
       </span>
       <span className="mt-2.5 flex min-h-4 items-center justify-between gap-2 text-small text-t3">
@@ -111,8 +114,6 @@ function BigLimit({ limit, provider, of, now }: { limit: Limit; provider: string
     </div>
   );
 }
-
-const paceTip = (pace: Pace | null) => (pace ? `An even pace would leave ${pointsOf(pace.even)}%` : undefined);
 
 function OtherAccount({ account, name, left, now }: { account: ProviderAccount; name: string; left: Left | undefined; now: number }) {
   const { plan, provider } = account;
@@ -150,7 +151,7 @@ function SmallLimit({ limit, provider, of, now }: { limit: Limit; provider: stri
         <span className="truncate">{limit.label}</span>
         <LeftSaid left={limit.left} />
       </span>
-      <span data-tip={paceTip(pace)} className="-my-1 block py-1" style={{ color: inkOf(provider) }}>
+      <span data-tip={paceTip(pace)} data-tells={paceTip(pace)} className="-my-1 block py-1" style={{ color: inkOf(provider) }}>
         <Meter label={`${of}, ${limit.label}, left`} filled={limit.left} mark={pace?.even} />
       </span>
     </span>
