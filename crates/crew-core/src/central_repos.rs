@@ -585,6 +585,13 @@ pub fn brought(store: &Store, waiting: &Waiting) -> Result<(), String> {
     })
 }
 
+/// The workspace was made ready here because a person asked: it waits no more.
+pub fn made_ready(store: &Store, workspace: &str) -> Result<(), String> {
+    store.with(|conn| {
+        conn.execute("DELETE FROM central_to_bring WHERE workspace_id = ?1 AND key = ?2", params![workspace, ALL]).map(drop)
+    })
+}
+
 /* ── What agents are told ─────────────────────────────────────────────── */
 
 /// What a workspace works with, as its agents are told of it.

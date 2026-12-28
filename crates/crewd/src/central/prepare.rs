@@ -34,7 +34,10 @@ pub(crate) fn run(store: &Store, id: &str) -> Result<Workspace, String> {
         .map(|repo| repo.key)
         .collect();
     crew_core::central_machines::wanted_here(store, id)?;
-    super::registry::prepare_all(store, id)?;
+    let made = super::registry::prepare_all(store, id);
+    // One that failed isn't tried again by itself either: whoever asked is told.
+    crew_core::central_repos::made_ready(store, id)?;
+    made?;
     for key in failed {
         match placement::retry(store, id, &key) {
             Ok(repo) if repo.state == "cloning" => crate::start_clone(store.clone(), id.to_string(), key),

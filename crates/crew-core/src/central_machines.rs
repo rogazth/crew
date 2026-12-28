@@ -167,7 +167,8 @@ pub fn set(store: &Store, workspace: &str, node: &str, on: bool) -> Result<(), S
             settle(conn)
         })();
         done.map_err(text)
-    })
+    })?;
+    store.to_disk()
 }
 
 /// Someone asked for the workspace on this very machine, where it is not: it
@@ -181,10 +182,12 @@ pub fn wanted_here(store: &Store, workspace: &str) -> Result<(), String> {
             if (away || off) && say(conn, &shared, &node, true)? && list::follows(conn)?.is_none() {
                 list::bump(conn)?;
             }
-            Ok(())
+            // Said and not made ready, a stop in between would leave it to nobody.
+            crate::central_repos::bring_all(conn, workspace)
         })();
         done.map_err(|e| e.to_string())
-    })
+    })?;
+    store.to_disk()
 }
 
 /// Central hears what was said on `node`, of itself.

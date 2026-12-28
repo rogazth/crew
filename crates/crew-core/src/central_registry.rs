@@ -518,7 +518,7 @@ pub enum Answer {
 /// The list, for a machine at `at`.
 pub fn answer(store: &Store, name: &str, at: &At) -> Result<Answer, String> {
     refresh(store)?;
-    store.with(|conn| {
+    let answer = store.with(|conn| {
         let now = at_in(conn)?;
         // Another turn's revisions count up to where this one began: past it, the same number says something else.
         let known = at.registry == now.registry && at.rev <= if at.era == now.era { now.rev } else { number(conn, BASE_KEY)? };
@@ -529,7 +529,12 @@ pub fn answer(store: &Store, name: &str, at: &At) -> Result<Answer, String> {
             return Ok(Answer::Unchanged);
         }
         Ok(Answer::Whole(Box::new(snapshot_in(conn, name)?)))
-    })
+    })?;
+    // Lost with the power after it was told, its revision would come again with something else in it.
+    if matches!(answer, Answer::Whole(_)) {
+        store.to_disk()?;
+    }
+    Ok(answer)
 }
 
 fn snapshot_in(conn: &Connection, name: &str) -> rusqlite::Result<Snapshot> {
@@ -721,6 +726,7 @@ pub fn create(
         })();
         done.map_err(|e| e.to_string())
     })?;
+    store.to_disk()?;
     crate::workspace::get(store, id)?.ok_or_else(|| "The workspace was not saved".into())
 }
 

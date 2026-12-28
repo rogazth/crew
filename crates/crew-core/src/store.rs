@@ -65,6 +65,12 @@ pub type Listener = Arc<dyn Fn(Changed<'_>) + Send + Sync>;
 /// how it stands there and, when it was made, what it did (see [`Store::set_central`]).
 pub type Central = Arc<dyn Fn(Asking) -> Result<(Told, Option<Applied>), String> + Send + Sync>;
 
+#[cfg(test)]
+thread_local! {
+    /// How much of which log each `to_disk` left on the disk.
+    pub(crate) static ON_DISK: std::cell::RefCell<Vec<(PathBuf, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 #[derive(Clone)]
 pub struct Store {
     /// Dropped before `conn`: the last connection to close is the one that empties the WAL, and these cannot.
@@ -212,6 +218,24 @@ impl Store {
         let out = f(&tx)?;
         tx.commit().map_err(|e| e.to_string())?;
         Ok(out)
+    }
+
+    /// Puts all that was committed on the disk, before anyone outside is told of it: the last
+    /// commits are otherwise lost with the power (`synchronous`, in `open`).
+    pub(crate) fn to_disk(&self) -> Result<(), String> {
+        // Held, so that nobody empties the log meanwhile.
+        let conn = self.conn();
+        let Some(path) = conn.path().filter(|path| !path.is_empty()) else { return Ok(()) };
+        let log = match std::fs::OpenOptions::new().write(true).open(format!("{path}-wal")) {
+            Ok(log) => log,
+            // It is all in the database, which is synced as it gets there.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error.to_string()),
+        };
+        log.sync_all().map_err(|e| e.to_string())?;
+        #[cfg(test)]
+        ON_DISK.with_borrow_mut(|all| all.push((path.into(), log.metadata().unwrap().len() as usize)));
+        Ok(())
     }
 
     /// Who hears what changed: the daemon, which tells the window.

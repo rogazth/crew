@@ -4,6 +4,7 @@ use super::*;
 use crate::central_registry::tests::{known, pull, store, temp};
 use crate::central_registry::{create, places, prepare_missing, refresh, stop_following, take_over, EntryRepo};
 use crate::central_repos::{bring, brought, next_to_bring};
+use crate::store::ON_DISK;
 use crate::{session, workspace};
 
 fn node(store: &Store) -> String {
@@ -232,4 +233,140 @@ fn two_joined_are_on_every_machine_either_was() {
     assert!(was.is_dir());
     let row = session::get(&laptop, talk.id).unwrap().unwrap();
     assert_eq!(session::cwd(&laptop, &row).unwrap(), store_folder.to_string_lossy());
+}
+
+/// A database as each of its writes left it: what a machine that went off just
+/// then comes back to. When the power goes, all but what was put on the disk
+/// (`Store::to_disk`) may be lost.
+struct Film {
+    path: PathBuf,
+}
+
+impl Film {
+    /// From here on, every write of `store` is kept apart.
+    fn of(store: &Store) -> Film {
+        let path = store.dir().unwrap().join("crew.sqlite3");
+        store
+            .with(|conn| {
+                conn.query_row("PRAGMA wal_autocheckpoint = 0", [], |_| Ok(()))?;
+                conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                    assert_eq!(row.get::<_, i64>(0)?, 0, "nobody was reading");
+                    Ok(())
+                })
+            })
+            .unwrap();
+        ON_DISK.with_borrow_mut(|all| all.retain(|(kept, _)| *kept != path));
+        Film { path }
+    }
+
+    /// The first write this machine is sure to come back to once another
+    /// machine knows its list as of `rev`.
+    fn sure_of(&self, rev: i64) -> usize {
+        let kept =
+            ON_DISK.with_borrow(|all| all.iter().filter(|(path, _)| *path == self.path).map(|(_, cut)| *cut).collect::<Vec<_>>());
+        let mut kept = std::iter::once(0).chain(kept);
+        kept.find(|cut| rev_of(&self.back_at(*cut)) >= rev).expect("what was told is on the disk")
+    }
+
+    /// Where each write ends in the log, and first where none has.
+    fn cuts(&self) -> Vec<usize> {
+        let log = std::fs::read(self.path.with_extension("sqlite3-wal")).unwrap();
+        let mut cuts = vec![0];
+        if log.len() > 32 {
+            let word = |at: usize| u32::from_be_bytes(log[at..at + 4].try_into().unwrap());
+            let frame = 24 + word(8) as usize;
+            // A frame that ends a write says how large the database is after it.
+            cuts.extend((32..log.len()).step_by(frame).filter(|at| word(at + 4) > 0).map(|at| at + frame));
+        }
+        cuts
+    }
+
+    /// The machine as it starts again after the write that ends at `cut`.
+    fn back_at(&self, cut: usize) -> Store {
+        let path = temp("cut").join("crew.sqlite3");
+        std::fs::copy(&self.path, &path).unwrap();
+        let log = std::fs::read(self.path.with_extension("sqlite3-wal")).unwrap();
+        std::fs::write(path.with_extension("sqlite3-wal"), &log[..cut]).unwrap();
+        let store = Store::open(path).unwrap();
+        placement::settle_interrupted(&store).unwrap();
+        store
+    }
+}
+
+fn rev_of(store: &Store) -> i64 {
+    store.with(|conn| Ok(read_state(conn, "central:rev")?.unwrap().parse().unwrap())).unwrap()
+}
+
+/// `tell` puts a workspace on the laptop. Wherever it and Central are cut, and
+/// whatever Central does `meanwhile`, the laptop has it once both are back.
+fn every_cut(tell: impl Fn(&Store, &Store) -> String, meanwhile: impl Fn(&Store)) {
+    let (central, laptop, _desk) = three();
+    let films = [Film::of(&central), Film::of(&laptop)];
+    let id = tell(&central, &laptop);
+    sync(&central, &[&laptop]);
+    let [centrals, laptops] = films.each_ref().map(Film::cuts);
+    assert!(centrals.len() > 2 && laptops.len() > 3, "{centrals:?} {laptops:?}");
+    let mut lost = Vec::new();
+    for (j, laptop_cut) in laptops.iter().enumerate() {
+        let sure = films[0].sure_of(rev_of(&films[1].back_at(*laptop_cut)));
+        for (i, central_cut) in centrals.iter().enumerate().filter(|(_, cut)| **cut >= sure) {
+            let (central, laptop) = (films[0].back_at(*central_cut), films[1].back_at(*laptop_cut));
+            let node = node(&laptop);
+            let said = |store: &Store| words(store).unwrap().iter().any(|w| w.workspace_id == id && w.node == node && w.on);
+            if !said(&central) && !said(&laptop) {
+                continue;
+            }
+            meanwhile(&central);
+            sync(&central, &[&laptop]);
+            if !is_on(&laptop, &id) || !on(&central, &id).contains(&node) || !on(&laptop, &id).contains(&node) {
+                lost.push((i, j));
+            }
+        }
+    }
+    assert!(lost.is_empty(), "of {} x {} it is lost at {lost:?}", centrals.len(), laptops.len());
+}
+
+fn made_there(central: &Store, laptop: &Store) -> String {
+    create(central, "Shop", &[shop()], &[node(laptop)]).unwrap().id
+}
+
+fn said_there(central: &Store, laptop: &Store) -> String {
+    let id = create(central, "Shop", &[shop()], &[node(central)]).unwrap().id;
+    pull(laptop, central);
+    set(laptop, &id, &node(laptop), true).unwrap();
+    id
+}
+
+#[test]
+fn whenever_either_goes_off_the_workspace_put_on_a_machine_ends_up_there() {
+    every_cut(made_there, |_| {});
+    every_cut(said_there, |_| {});
+}
+
+#[test]
+fn also_when_the_list_moved_before_that_machine_is_back() {
+    for times in 1..=2 {
+        every_cut(made_there, |central| {
+            for n in 0..times {
+                create(central, &format!("Other {n}"), &[], &[node(central)]).unwrap();
+                refresh(central).unwrap();
+            }
+        });
+    }
+}
+
+#[test]
+fn one_wanted_here_is_got_after_a_stop_half_way() {
+    let (central, laptop, _desk) = three();
+    let id = create(&central, "Shop", &[shop()], &[node(&laptop)]).unwrap().id;
+    let away = create(&central, "Garden", &[], &[node(&central)]).unwrap().id;
+    sync(&central, &[&laptop]);
+    for (store, id) in [(&central, &id), (&laptop, &away)] {
+        let film = Film::of(store);
+        wanted_here(store, id).unwrap();
+        // Central is off, or it is this one.
+        let back = film.back_at(*film.cuts().last().unwrap());
+        settle_all(&back);
+        assert!(is_on(&back, id));
+    }
 }
