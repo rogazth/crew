@@ -7,8 +7,10 @@ import { newSession } from "../../state/newSessions";
 import { openProfile } from "../../state/profiles";
 import { useSessions } from "../../state/sessions";
 import { activeTab, stripOf, useTabs } from "../../state/tabs";
+import { useUnsaid } from "../../state/unsaid";
 import { TabLead } from "../TabLead";
 import { newName, useTabNames } from "../tabNames";
+import { OwnTitle } from "./OwnTitle";
 
 /** The row over what is open on a phone: the way back has its place in it (PhoneBack), and a page's title is under it. Only a chat has its name here. */
 export function PhoneHead({ workspaceId }: { workspaceId: string }) {
@@ -36,8 +38,16 @@ export function PhoneHead({ workspaceId }: { workspaceId: string }) {
 
 /** The name of the chat, which opens what there is to do with it. With one thing alone, that is a button beside the other. */
 function ChatTitle({ workspaceId, sessionId, name, children }: { workspaceId: string; sessionId: string; name: string; children: ReactNode }) {
-  const bot = useSessions((state) => state.rows[sessionId]?.kind === "bot");
+  const kind = useSessions((state) => state.rows[sessionId]?.kind);
+  const bot = kind === "bot";
+  const made = useUnsaid((state) => state[sessionId]?.made !== false);
   const fresh = useFresh(sessionId);
+  if (kind && !bot && made)
+    return (
+      <OwnTitle workspaceId={workspaceId} sessionId={sessionId} name={name}>
+        {children}
+      </OwnTitle>
+    );
   const plain = <span className="phone-title">{children}</span>;
   return (
     <ChoiceMenu
