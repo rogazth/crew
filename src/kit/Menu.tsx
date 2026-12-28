@@ -1,6 +1,7 @@
 import { Menu } from "@base-ui/react/menu";
 import { useRef, useState, type ReactNode } from "react";
 import { matches, PHONE } from "../lib/media";
+import { Clear } from "./Clear";
 import { closesBehind } from "./closesBehind";
 import { DrawerHead } from "./DrawerHead";
 import { Glide } from "./Glide";
@@ -154,6 +155,7 @@ export function MenuSub({ picture, name, trigger: look, level = false, find, cla
               <label data-find className={`${FIND} -mx-1 -mt-1 mb-1`}>
                 <Icon name="search" size={15} />
                 <Menu.Input autoFocus={!matches(PHONE)} aria-label={find.hint} placeholder={find.hint} spellCheck={false} autoComplete="off" className="min-w-0 flex-1 text-t1 outline-none placeholder:text-t3" />
+                <Clear />
               </label>
             )}
             {!find && <Glide />}

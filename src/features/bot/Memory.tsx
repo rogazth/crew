@@ -46,7 +46,7 @@ export function Memory({ profile: { sessionId, query, writing }, name }: { profi
       </PageHead>
       {some && (
         <div className="mt-4">
-          <SearchField aria-label="Search its memory" placeholder="Search" value={query} onChange={(event) => changeProfile({ query: event.target.value })} onClear={() => changeProfile({ query: "" })} onKeyDown={undo} />
+          <SearchField aria-label="Search its memory" placeholder="Search" value={query} onChange={(event) => changeProfile({ query: event.target.value })} onKeyDown={undo} />
         </div>
       )}
       {!rules ? (

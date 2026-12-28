@@ -237,3 +237,47 @@ test("a drawer with a search stays where it is as the keyboard comes and goes", 
     await none();
   }
 });
+
+test("nothing of the composer moves as what its + adds opens and closes", async () => {
+  const add = button("Add");
+  await add.evaluate((one) => {
+    const row = [one, ...one.parentElement!.querySelectorAll("button, svg")];
+    const places = new Set<string>();
+    const look = () => {
+      places.add(row.map((part) => [part.getBoundingClientRect().x, part.getBoundingClientRect().width].map(Math.round).join("+")).join(" "));
+      requestAnimationFrame(look);
+    };
+    look();
+    (window as unknown as { places: Set<string> }).places = places;
+  });
+  await add.tap();
+  await phone.getByRole("menuitem").filter({ visible: true }).first().waitFor();
+  await phone.waitForTimeout(600);
+  await outside();
+  await none();
+  await phone.waitForTimeout(300);
+  const places = await phone.evaluate(() => [...(window as unknown as { places: Set<string> }).places]);
+  assert.equal(places.length, 1, places.join(" | "));
+});
+
+test("what is searched for in a drawer is cleared by a thumb, and the keyboard stays", async () => {
+  await phone.getByRole("button", { name: /^Model:/ }).tap();
+  const search = phone.getByRole("combobox", { name: "Search models" });
+  const clear = button("Clear").filter({ visible: true });
+  await search.tap();
+  assert.equal(await clear.count(), 0, "there is nothing to clear");
+  await phone.keyboard.type("nothing is called this");
+  await search.evaluate((field) => {
+    (window as unknown as { left: number }).left = 0;
+    field.addEventListener("blur", () => (window as unknown as { left: number }).left++);
+  });
+  const { x, y, width, height } = (await clear.boundingBox())!;
+  // As far from its middle as the edge of 44.
+  await phone.touchscreen.tap(x + width / 2 - 20, y + height / 2 + 20);
+  await waitFor(async () => (await search.inputValue()) === "", { message: "it is empty" });
+  assert.equal(await clear.count(), 0);
+  assert.ok(await phone.getByRole("option").filter({ visible: true }).count(), "all of them are there again");
+  assert.ok(await search.evaluate((field) => field === document.activeElement && (window as unknown as { left: number }).left === 0), "it is still written in");
+  await outside();
+  await none();
+});

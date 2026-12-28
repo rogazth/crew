@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { Clear } from "../../kit/Clear";
 import { failureText } from "../../lib/failure";
 import { onShelf, shelfNow } from "../../state/paletteFiles";
 import { onMoreToFind } from "../../state/paletteReach";
@@ -164,7 +165,9 @@ export function Finder({ window, onRename, onDone }: FinderProps) {
         value={text}
         onChange={(event) => write(event.target.value)}
         onKeyDown={press}
-      />
+      >
+        <Clear />
+      </PaletteField>
       <PaletteList
         id={listId}
         groups={groups}

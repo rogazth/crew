@@ -48,7 +48,6 @@ export function ConnectorList() {
           placeholder="Search connectors"
           className="basis-full @min-[560px]:ml-auto @min-[560px]:basis-60"
           value={text}
-          onClear={() => lookFor("")}
           onChange={(event) => lookFor(event.target.value)}
           onKeyDown={(event) => {
             if (event.key !== "Escape" || !text) return;

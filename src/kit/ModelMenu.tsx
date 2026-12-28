@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useId, useRef, useState, type KeyboardEvent } from "react";
 import { effortOf, EFFORTS, modelOf, providerName, searchModels, withModel, type Choice, type Listed, type ModelRow } from "../lib/models";
 import { byMouse, matches, PHONE } from "../lib/media";
+import { Clear } from "./Clear";
 import { Dial } from "./Dial";
 import { Glide } from "./Glide";
 import { Icon } from "./Icon";
@@ -78,6 +79,7 @@ export function ModelMenu({ rows, choice: { provider, model, effort }, listed, o
           onKeyDown={press}
           className="min-w-0 flex-1 text-t1 outline-none placeholder:text-t3"
         />
+        <Clear />
       </label>
       <div id={list} ref={(rows) => rows?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "center" })} role="listbox" aria-label="Models" data-fade className="relative flex h-[186px] flex-none flex-col gap-px overflow-y-auto p-1 [scrollbar-width:none]">
         <Glide />

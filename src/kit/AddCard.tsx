@@ -2,6 +2,7 @@ import { Popover } from "@base-ui/react/popover";
 import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
 import { byMouse, matches, PHONE } from "../lib/media";
 import { Button } from "./Button";
+import { Clear } from "./Clear";
 import { Glide } from "./Glide";
 import { Icon, type IconName } from "./Icon";
 import { Lead, MenuHead } from "./Menu";
@@ -156,6 +157,7 @@ function Choices({ hint, rows, heading, ways, onAdd, onDone }: Omit<AddCardProps
           className="min-w-0 flex-1 text-t1 outline-none placeholder:text-t3"
           {...holds}
         />
+        <Clear />
       </label>
       <div id={list} role="listbox" aria-label="Add" className="flex min-h-0 flex-col">
         {all}

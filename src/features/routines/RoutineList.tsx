@@ -91,7 +91,6 @@ export function RoutineList({ workspaceId }: { workspaceId: string }) {
           className="w-full max-w-72"
           value={query}
           onChange={(event) => look(event.target.value)}
-          onClear={() => look("")}
           onKeyDown={(event) => {
             if (event.key !== "Escape" || !query) return;
             event.preventDefault();

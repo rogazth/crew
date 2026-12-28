@@ -43,7 +43,7 @@ export function FileTools({ sorts, sort, onSort, order, onOrder, view, onView, q
       <div className="ml-auto flex min-w-0 items-center gap-1.5 @max-[640px]:basis-full">
         {onOrder && <OrderMenu value={order} onChange={onOrder} />}
         <ViewSwitch value={view} onChange={onView} />
-        <SearchField small aria-label="Search files" placeholder="Search" className="w-43 @max-[640px]:w-auto @max-[640px]:min-w-0 @max-[640px]:flex-1!" value={query} onChange={(event) => onQuery(event.target.value)} onClear={() => onQuery("")} onKeyDown={press} />
+        <SearchField small aria-label="Search files" placeholder="Search" className="w-43 @max-[640px]:w-auto @max-[640px]:min-w-0 @max-[640px]:flex-1!" value={query} onChange={(event) => onQuery(event.target.value)} onKeyDown={press} />
       </div>
     </div>
   );
