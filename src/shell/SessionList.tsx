@@ -6,6 +6,7 @@ import { endPeek } from "../state/frame";
 import { readPinned, usePinned } from "../state/pinned";
 import { useSessions } from "../state/sessions";
 import { isOpen, openSession, useTabs } from "../state/tabs";
+import { Beyond, type News } from "./Beyond";
 import { BotSection } from "./BotSection";
 import { dropOnList } from "./dropPlaces";
 import { readIntent } from "./readIntent";
@@ -29,9 +30,12 @@ export function SessionList({ workspaceId }: { workspaceId: string }) {
   const pinned = pins.filter((id) => list.bots.includes(id));
   const rest = list.bots.filter((id) => !pinned.includes(id));
   return (
-    <div ref={box} className="win-list" onPointerEnter={() => setUnder(true)} onPointerLeave={() => setUnder(false)}>
-      {list.bots.length > 0 && <BotSection workspaceId={workspaceId} pinned={pinned} rest={rest} hold={under} />}
-      {list.sessions.length > 0 && <Sessions workspaceId={workspaceId} ids={list.sessions} hold={under} />}
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <div ref={box} className="win-list" onPointerEnter={() => setUnder(true)} onPointerLeave={() => setUnder(false)}>
+        {list.bots.length > 0 && <BotSection workspaceId={workspaceId} pinned={pinned} rest={rest} hold={under} />}
+        {list.sessions.length > 0 && <Sessions workspaceId={workspaceId} ids={list.sessions} hold={under} />}
+      </div>
+      <Beyond list={box} />
     </div>
   );
 }
@@ -59,13 +63,15 @@ function SessionRow({ id, workspaceId }: { id: string; workspaceId: string }) {
   const name = useSessions((state) => state.rows[id]?.name ?? "");
   const light = useSessions((state) => state.lights[id]);
   const open = useTabs((state) => isOpen(state, workspaceId, id));
+  const news: News | undefined = light === "unread" || light === "asks" || light === "stopped" ? light : undefined;
   return (
     <Row
       data-chat={id}
       name={name}
       title={name}
       current={open}
-      unread={light === "unread" || light === "asks" || light === "stopped"}
+      data-news={news}
+      unread={Boolean(news)}
       end={light && light !== "unread" ? <Signal light={light} /> : null}
       onClick={() => {
         openSession(workspaceId, id);

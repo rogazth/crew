@@ -2,7 +2,7 @@ import { BigCard } from "../../kit/BigCard";
 import { Icon } from "../../kit/Icon";
 import { Mark } from "../../kit/Mark";
 import { Switch } from "../../kit/Switch";
-import { isRunning, lastRunOf, type RoutineRun } from "../../lib/routines";
+import { isRunning, lastRunOf, runsIn, type RoutineRun } from "../../lib/routines";
 import { followsClock, planOf, planSaid } from "../../lib/schedule";
 import { momentOf, zoneSaid } from "../../lib/time";
 import { BotFace } from "../../state/BotFace";
@@ -10,6 +10,7 @@ import { machineName } from "../../state/machines";
 import { turnRoutine, useRoutines, useRoutinesAsked } from "../../state/routines";
 import { machineOf, turnSessionRoutine, useIsGone, useSessionRoutine } from "../../state/sessionRoutines";
 import { goInside, subviewOf, useSubviews } from "../../state/subviews";
+import { RunMarks } from "./LastRuns";
 import { useMinute } from "./useMinute";
 
 /** `several`: there is more than one machine to be on, so each says its own. */
@@ -39,6 +40,7 @@ export function BotCard({ id, workspaceId, several, off }: CardProps & { off: bo
     <BigCard
       name={name}
       picture={<BotFace sessionId={sessionId} size={20} />}
+      recent={<RunMarks runs={runsIn(routine.runsJson)} />}
       failed={last === "error"}
       facts={[planSaid(plan), ...(zone ? [zone] : []), ...(several ? [machineName(routine.envId)] : [])]}
       next={off ? null : next}
@@ -64,6 +66,7 @@ export function SessionCard({ id, workspaceId, several }: CardProps) {
     <BigCard
       name={name}
       picture={<span className="grid size-5 place-items-center text-t2">{chat.kind === "new" ? <Icon name="new-session" /> : <Mark provider={chat.provider} />}</span>}
+      recent={<RunMarks runs={runs} />}
       failed={gone || runs.find(({ status }) => status !== "skipped")?.status === "error"}
       facts={[planSaid(planOf(schedule)), ...(several ? [machineName(machineOf(routine))] : [])]}
       next={gone ? "Session deleted" : next}

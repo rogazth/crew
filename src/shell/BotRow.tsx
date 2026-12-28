@@ -4,6 +4,7 @@ import { endPeek } from "../state/frame";
 import { useLastLine } from "../state/lastLine";
 import { useSessions } from "../state/sessions";
 import { isOpen, openSession, useTabs } from "../state/tabs";
+import type { News } from "./Beyond";
 import { SessionMark } from "./SessionMark";
 
 /** `held`: the copy a drag carries (BotHeld.tsx). */
@@ -19,7 +20,7 @@ function useBot({ id, workspaceId }: Props) {
     light,
     open,
     /** Said by the ink alone, as in a session's row. */
-    news: light === "unread" || light === "asks" || light === "stopped",
+    news: (light === "unread" || light === "asks" || light === "stopped" ? light : undefined) as News | undefined,
     signal: light && light !== "unread" ? <Signal light={light} /> : null,
     go: () => {
       openSession(workspaceId, id);
@@ -38,6 +39,7 @@ export function BotRow(props: Props) {
     <button
       type="button"
       data-bot={id}
+      data-news={news}
       aria-label={name}
       aria-describedby={said}
       aria-current={open ? "page" : undefined}
@@ -67,6 +69,7 @@ export function BotCell(props: Props) {
     <button
       type="button"
       data-bot={id}
+      data-news={news}
       aria-label={name}
       aria-current={open ? "page" : undefined}
       title={name}

@@ -7,8 +7,9 @@ import { IconButton } from "../kit/IconButton";
 import { Row } from "../kit/Row";
 import { endPeek } from "../state/frame";
 import { usePlacesIn } from "../state/machineCan";
+import { matches, PHONE } from "../lib/media";
 import { openSettings } from "../state/settings";
-import { goBack } from "../state/subviews";
+import { goBack, showInside, subviewOf, useSubviews } from "../state/subviews";
 import { activeTab, openPlace, stripOf, useTabs, type Place } from "../state/tabs";
 import { AddMenu } from "./AddMenu";
 import { AppearancePopover } from "./AppearancePopover";
@@ -36,7 +37,8 @@ export function Sidebar({ workspaceId }: { workspaceId: string | null }) {
             aria-haspopup="dialog"
             onClick={() => {
               openPalette();
-              endPeek();
+              // Closed with nothing picked, a phone is still at its list.
+              if (!matches(PHONE)) endPeek();
             }}
             className="flex h-[30px] min-w-0 flex-1 items-center gap-2 rounded-r2 bg-card px-2 text-left text-quiet shadow-lift transition-colors duration-120 hover:text-t1"
           >
@@ -54,10 +56,12 @@ export function Sidebar({ workspaceId }: { workspaceId: string | null }) {
       )}
       <div className="mt-auto flex flex-none flex-col pt-1.5 pb-(--side-r)">
         <BrowserMark />
-        <div className="flex h-8.5 items-center justify-end">
+        <div className="flex flex-wrap items-end justify-end py-px">
           {workspaceId && <UsageButton workspaceId={workspaceId} />}
-          <AppearancePopover />
-          <IconButton icon="settings" label="Settings" onPointerEnter={getSettings} onClick={() => openSettings()} />
+          <div className="flex h-8 flex-none items-center">
+            <AppearancePopover />
+            <IconButton icon="settings" label="Settings" onPointerEnter={getSettings} onClick={() => openSettings()} />
+          </div>
         </div>
       </div>
     </>
@@ -71,8 +75,10 @@ function Places({ workspaceId }: { workspaceId: string }) {
     return tab.kind === "place" ? tab.place : null;
   });
   const go = (place: Place) => {
-    // Already there, it goes back to where the place starts.
-    if (place === open) goBack(workspaceId, place);
+    // Already there, it goes back to where the place starts. On a phone it always starts there.
+    if (matches(PHONE)) {
+      if (!subviewOf(useSubviews.getState(), workspaceId, place).edit) showInside(workspaceId, place, null);
+    } else if (place === open) goBack(workspaceId, place);
     openPlace(workspaceId, place);
     endPeek();
   };

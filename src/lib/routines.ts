@@ -59,3 +59,17 @@ export function byNext(held: readonly string[], ids: readonly string[], nextOf: 
   }
   return order;
 }
+
+/** As many as a card has room for. */
+const MARKS = 7;
+
+/** The finished ones among the last, the oldest first, and what they add up to: "Last 7 runs: 6 done, 1 failed". */
+export function marksOf(runs: readonly RoutineRun[]) {
+  const shown = runs.filter(({ status }) => status !== "running").slice(0, MARKS).reverse();
+  const counts = (["ok", "failed", "skipped"] as const).map((word) => {
+    const count = shown.filter(({ status }) => status === (word === "failed" ? "error" : word)).length;
+    return count ? `${count} ${word === "ok" ? "done" : word}` : null;
+  });
+  const label = `${shown.length === 1 ? "Last run" : `Last ${shown.length} runs`}: ${counts.filter(Boolean).join(", ")}`;
+  return { shown, label };
+}

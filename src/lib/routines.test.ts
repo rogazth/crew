@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { byNext, runSaid, runsIn, type RoutineRun } from "./routines";
+import { byNext, marksOf, runSaid, runsIn, type RoutineRun } from "./routines";
 
 const run = (over: Partial<RoutineRun>): RoutineRun => ({ id: "r", startedAt: new Date(2026, 11, 23, 8).getTime(), finishedAt: null, status: "ok", trigger: "schedule", ...over });
 const NOW = new Date(2026, 11, 23, 10, 40).getTime();
@@ -33,5 +33,25 @@ describe("the order of a list", () => {
 
   it("stays as it was for those on screen, and a new one goes among them", () => {
     expect(byNext(["a", "gone", "b"], ["a", "b", "d", "c"], (id) => next[id]!)).toEqual(["d", "a", "b", "c"]);
+  });
+});
+
+describe("marksOf", () => {
+  const of = (...statuses: RoutineRun["status"][]) => marksOf(statuses.map((status, at) => ({ id: String(at), status, startedAt: 0, finishedAt: 0, trigger: "schedule" })));
+
+  it("keeps the last seven that ended, the oldest first", () => {
+    const { shown, label } = of("running", "error", "ok", "ok", "ok", "ok", "ok", "ok", "ok");
+    expect(shown.map(({ id }) => id)).toEqual(["7", "6", "5", "4", "3", "2", "1"]);
+    expect(label).toBe("Last 7 runs: 6 done, 1 failed");
+  });
+
+  it("says one, and the skipped ones", () => {
+    expect(of("ok").label).toBe("Last run: 1 done");
+    expect(of("skipped", "error").label).toBe("Last 2 runs: 1 failed, 1 skipped");
+  });
+
+  it("has nothing for one that never ended", () => {
+    expect(of("running").shown).toEqual([]);
+    expect(of().shown).toEqual([]);
   });
 });

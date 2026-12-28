@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Card } from "../../kit/Card";
 import { Note } from "../../kit/Note";
 import { Spinner } from "../../kit/Signal";
-import { runSaid, type RoutineRun } from "../../lib/routines";
+import { marksOf, runSaid, type RoutineRun } from "../../lib/routines";
 import { useRoutinesAsked, watchRuns } from "../../state/routines";
 
 /** Its machine keeps what this many delivered. */
@@ -13,6 +13,28 @@ export function LastRuns({ id, timeZone }: { id: string; timeZone: string | unde
   const runs = useRoutinesAsked((state) => state.runs[id]);
   useEffect(() => watchRuns(id), [id]);
   return runs && <RunList runs={runs.list} told={runs.told} timeZone={timeZone} />;
+}
+
+/** The last times at a glance, told apart by shape as well as color: a bar, a broken one, a dash. */
+export function RunMarks({ runs }: { runs: readonly RoutineRun[] }) {
+  const { shown, label } = marksOf(runs);
+  if (shown.length === 0) return null;
+  return (
+    <span role="img" aria-label={label} className="flex h-2.5 flex-none items-stretch gap-[3px]">
+      {shown.map(({ id, status }) => (
+        <span key={id} data-run={status} className="flex w-1 flex-col justify-between">
+          {status === "ok" && <span className="h-full rounded-[1px] bg-t3" />}
+          {status === "error" && (
+            <>
+              <span className="h-1.5 rounded-[1px] bg-bad" />
+              <span className="h-0.5 rounded-[1px] bg-bad" />
+            </>
+          )}
+          {status === "skipped" && <span className="my-auto h-0.5 rounded-[1px] bg-t3" />}
+        </span>
+      ))}
+    </span>
+  );
 }
 
 /** `told`: what each delivered is kept, so one with nothing had nothing to say. */
