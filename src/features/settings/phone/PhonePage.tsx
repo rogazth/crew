@@ -11,7 +11,6 @@ import { turnPhone } from "../../../state/phone";
 import { usePhones } from "../../../state/phones";
 import { goInSettings } from "../../../state/settings";
 import { Facts } from "../connectors/Facts";
-import { NEW_PHONE } from "../machines/newOnes";
 import { PhoneTile } from "../machines/MachineTile";
 import { Needed } from "./Needed";
 import { useWhere } from "./where";
@@ -68,11 +67,7 @@ function Shown({ phone, phones, door, status }: { phone: Phone; phones: readonly
                   <CopyButton text={address} label="Copy address" />
                 </dd>
               </dl>
-              {!ON_PHONE && (
-                <Button icon="plus" onClick={() => goInSettings(NEW_PHONE)}>
-                  Add another phone
-                </Button>
-              )}
+              <p className="leading-5 text-pretty text-t2">Scan it with any phone in your Tailscale network</p>
             </div>
           </div>
         )

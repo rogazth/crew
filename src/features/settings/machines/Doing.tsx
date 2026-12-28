@@ -5,7 +5,7 @@ import type { Shown } from "../../../lib/addingMachine";
 /** What is being done, part by part. */
 export function Doing({ steps }: { steps: readonly Shown[] }) {
   return (
-    <ol aria-label="What is being done" className="mx-auto flex w-64 max-w-full flex-col gap-1">
+    <ol aria-label="What is being done" className="flex flex-col gap-1">
       {steps.map(({ name, state, part }) => (
         <li key={name} aria-current={state === "doing" ? "step" : undefined} className={`flex h-8 items-center gap-2.5 transition-colors duration-200 ${state === "todo" ? "text-t3" : "text-t1"}`}>
           <span className="grid size-4 flex-none place-items-center">

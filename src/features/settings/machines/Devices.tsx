@@ -11,14 +11,16 @@ import { watchPhone } from "../../../state/phone";
 import { usePhoneDoor, usePhones, watchTailnet } from "../../../state/phones";
 import { goInSettings, useSettings } from "../../../state/settings";
 import { useBackToWorkspace } from "../back";
+import { Drawing } from "../drawings/Drawing";
 import { Looks } from "../Looks";
-import { PhoneArt } from "../phone/PhoneArt";
 import { PhoneCard } from "../phone/PhoneCard";
 import { PhonePage } from "../phone/PhonePage";
 import { AddMachine } from "./AddMachine";
 import { MachineCard } from "./MachineCard";
 import { MachinePage } from "./MachinePage";
-import { NEW, NEW_PHONE } from "./newOnes";
+
+/** What is open inside it when that is none of them by its id. */
+const NEW = "new";
 
 /** All that is in the person's network, computers and phones, this computer first: the list, or the page of one. */
 export default function Devices() {
@@ -27,16 +29,15 @@ export default function Devices() {
   useEffect(() => watchMachineWork(), []);
   useEffect(() => watchTailnet(), []);
   useEffect(() => (door === null || door === NOBODY ? undefined : watchPhone(door)), [door]);
-  const fresh = inside === NEW || inside === NEW_PHONE;
   return (
     <>
-      {inside === null || fresh ? <Listed adding={fresh} phone={inside === NEW_PHONE} /> : isPhoneId(inside) ? <PhonePage key={inside} id={inside} /> : <MachinePage key={inside} id={inside} />}
+      {inside === null || inside === NEW ? <Listed adding={inside === NEW} /> : isPhoneId(inside) ? <PhonePage key={inside} id={inside} /> : <MachinePage key={inside} id={inside} />}
       <Looks />
     </>
   );
 }
 
-function Listed({ adding, phone }: { adding: boolean; phone: boolean }) {
+function Listed({ adding }: { adding: boolean }) {
   const machines = useMachinesSeen();
   const { phones, known, status } = usePhones();
   const here = useSaidHere();
@@ -68,13 +69,13 @@ function Listed({ adding, phone }: { adding: boolean; phone: boolean }) {
       </div>
       {lone && (
         <div className="flex flex-col items-center px-2 pt-12 text-center">
-          <PhoneArt machines={machines} />
-          <h2 className="mt-7 font-medium text-pretty text-t1">Add your phone or another computer</h2>
+          <Drawing of="devices" still={adding} />
+          <h2 className="mt-5 font-medium text-pretty text-t1">Add your phone or another computer</h2>
           <p className="mt-1 mb-5 max-w-72 text-label text-pretty text-t3">They share your chats over Tailscale, your private network</p>
           {add}
         </div>
       )}
-      <AddMachine open={adding} phone={phone} />
+      <AddMachine open={adding} />
     </Page>
   );
 }

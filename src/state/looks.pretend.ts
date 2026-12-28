@@ -28,6 +28,7 @@ const device = (host: string, os: string, at: number, reason: string | null, mor
 const net = (devices: TailscaleDevice[]): Tailnet => ({ state: "running", account: "ana@example.com", message: null, devices: [device("this-mac", "macOS", 2, "This Mac", { self: true }), ...devices] });
 const FOUND = [device("garage", "linux", 11, null), device("build-box", "linux", 12, null), device("old-tower", "linux", 13, "Off"), device("anas-iphone", "iOS", 20, "iOS isn’t supported")];
 const PIXEL = device("pixel-9", "android", 21, "Android isn’t supported");
+const LOFT = device("loft", "linux", 22, null);
 
 const THREE = [studio(), attic];
 const LOOKS: Record<Exclude<Look, "real">, { others: MachineNow[]; central?: string; tailnet: Tailnet | null }> = {
@@ -99,13 +100,14 @@ export const begin = () =>
           if (look === "missing") show("three");
           else if (look === "signedOut") show("ready");
         }, 2500),
-      phone() {
+      more(machine) {
         const { look } = useLooks.getState();
         setTimeout(() => {
           const { seen, look: now } = useLooks.getState();
-          if (now !== look || !seen?.tailnet || seen.tailnet.devices.some(({ ip }) => ip === PIXEL.ip)) return;
-          useLooks.setState({ seen: { ...seen, tailnet: { ...seen.tailnet, devices: [...seen.tailnet.devices, PIXEL] } } });
-        }, 5000);
+          const devices = seen?.tailnet?.devices ?? [];
+          const next = (machine ? [LOFT] : [PIXEL, LOFT]).find(({ ip }) => !devices.some((one) => one.ip === ip));
+          if (now === look && seen?.tailnet && next) useLooks.setState({ seen: { ...seen, tailnet: { ...seen.tailnet, devices: [...devices, next] } } });
+        }, 2500);
       },
     },
   });

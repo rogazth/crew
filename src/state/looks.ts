@@ -20,7 +20,7 @@ type Looks = {
   /** Null: all as it is. */
   seen: Seen | null;
   /** Null in a release, which has no other look. */
-  acts: { show(look: Look): void; /** What is done to one of those machines, which is not there. */ machine(id: string, work: "restart" | "update" | "remove" | { name: string }): Promise<boolean>; /** Sets one up that is in that Tailscale. */ install(target: { name: string; ip: string; os: string }, say: (step: InstallStep) => void): Promise<RemoteEnv>; /** Tailscale was got, or signed in to. */ join(): void; /** One more phone gets Tailscale, in a while. */ phone(): void } | null;
+  acts: { show(look: Look): void; /** What is done to one of those machines, which is not there. */ machine(id: string, work: "restart" | "update" | "remove" | { name: string }): Promise<boolean>; /** Sets one up that is in that Tailscale. */ install(target: { name: string; ip: string; os: string }, say: (step: InstallStep) => void): Promise<RemoteEnv>; /** Tailscale was got, or signed in to. */ join(): void; /** One more gets into that Tailscale, in a while. `machine`: a computer. */ more(machine: boolean): void } | null;
 };
 
 export const useLooks = create<Looks>()(() => ({ look: "real", seen: null, acts: null }));

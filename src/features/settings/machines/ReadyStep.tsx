@@ -3,15 +3,14 @@ import { FormField } from "../../../kit/Form";
 import { Mark } from "../../../kit/Mark";
 import { providerName } from "../../../lib/models";
 import { useAdding } from "../../../state/machineAdding";
-import { Joined } from "./Joined";
+import { Drawing } from "../drawings/Drawing";
 import { Step } from "./Step";
-import { TileOf } from "./TileOf";
 
 /** It was added: what it is called, and what it can run. */
 export function ReadyStep({ onGo }: { onGo: () => void }) {
-  const { made, name, agents, ending, target } = useAdding();
+  const { made, name, agents, ending } = useAdding();
   return (
-    <Step words={`${made?.name ?? "It"} is ready`} art={<Joined middle={<TileOf os={target?.os ?? ""} size={60} />} but={made?.id} />} onGo={onGo}>
+    <Step words={`${made?.name ?? "It"} is ready`} art={<Drawing of="ready" />} onGo={onGo}>
       <FormField name="Name">
         <Field maxLength={80} placeholder="What you call it" readOnly={ending} value={name} onChange={(event) => useAdding.setState({ name: event.target.value })} />
       </FormField>

@@ -1,17 +1,15 @@
-import { useEffect, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Button } from "../../../kit/Button";
 import { Dialog, DialogFoot, DialogTitle } from "../../../kit/Dialog";
 import { Icon, type IconName } from "../../../kit/Icon";
 import { QrCode } from "../../../kit/QrCode";
 import { Spinner } from "../../../kit/Signal";
 import { StepStage } from "../../../kit/Steps";
-import { LOCAL } from "../../../lib/client/registry";
 import { useCentral, useCentralMove, type Move } from "../../../state/centralMove";
-import { keepConnectors } from "../../../state/connectors";
 import { useMachinesSeen, type MachineNow } from "../../../state/machineList";
 import { usePhones } from "../../../state/phones";
+import { Drawing } from "../drawings/Drawing";
 import { Doing } from "./Doing";
-import { Handover } from "./Handover";
 import { Step } from "./Step";
 
 const none = { on: false, question: "", onStay: () => {}, onDiscard: () => {} };
@@ -22,9 +20,6 @@ export function MakeCentral({ machine, open, onDone }: { machine: MachineNow; op
   const acts = useCentralMove((state) => state.acts);
   const central = useCentral();
   const from = useMachinesSeen().find(({ id }) => id === (move?.from ?? central));
-  useEffect(() => {
-    if (open) keepConnectors(LOCAL);
-  }, [open]);
   const stage = move?.state ?? "asked";
   const shut = () => {
     onDone();
@@ -65,7 +60,7 @@ function Asked({ from, to, onGo }: Between) {
   const phones = usePhones().phones.length;
   const on = from.standing === "on";
   return (
-    <Step words={`Use ${to.name} as Central?`} line="Central keeps your connectors and your list of workspaces for all your devices." art={<Handover from={from} to={to} state="asked" />} onGo={onGo}>
+    <Step words={`Use ${to.name} as Central?`} line="Central keeps your connectors and your list of workspaces for all your devices." art={<Drawing of="central" />} onGo={onGo}>
       <ul className="mx-auto flex max-w-84 flex-col gap-2.5">
         <Fact icon="connectors">{on ? "Your connectors move there and stay signed in" : `${from.name} is off, so your connectors pause until it is on again`}</Fact>
         <Fact icon="server">Keep {to.name} on: your other devices need it</Fact>
@@ -84,22 +79,17 @@ const Fact = ({ icon, children }: { icon: IconName; children: ReactNode }) => (
 
 function Moving({ from, to, move: { state, over, phone }, onGo }: Between & { move: Move }) {
   const on = from.standing === "on";
-  const art = <Handover from={from} to={to} state={state} />;
-  if (state === "stuck") return <Step words="Move not finished" line={`${from.name} stopped answering. Your connectors are paused until the move ends.`} art={art} onGo={onGo} />;
+  if (state === "stuck") return <Step words="Move not finished" line={`${from.name} stopped answering. Your connectors are paused until the move ends.`} art={<Drawing of="unplugged" />} onGo={onGo} />;
   if (state === "done")
     return (
-      <Step words={`${to.name} is Central`} line={!on ? `Your connectors come back when ${from.name} is on again.` : phone ? "Scan this with your phone, which has a new address." : "Your connectors are there, signed in."} art={art} onGo={onGo}>
-        {phone && (
-          <div className="flex justify-center">
-            <QrCode text={phone} label="Code to scan with your phone" size={148} />
-          </div>
-        )}
-      </Step>
+      <Step words={`${to.name} is Central`} line={!on ? `Your connectors come back when ${from.name} is on again.` : phone ? "Scan this with your phone, which has a new address." : "Your connectors are there, signed in."} art={phone ? <QrCode text={phone} label="Code to scan with your phone" size={184} /> : <Drawing of="central" />} onGo={onGo} />
     );
   const parts = on ? ["Pause your connectors", `Move them to ${to.name}`, "Tell your other devices"] : [`Give ${to.name} your workspaces`, "Tell your other devices"];
   return (
-    <Step words={`Moving to ${to.name}`} art={art} onGo={onGo}>
-      <Doing steps={parts.map((name, at) => ({ name, state: at < over ? "done" : at === over ? "doing" : "todo", part: null }))} />
+    <Step words={`Moving to ${to.name}`} art={<Drawing of="central" />} onGo={onGo}>
+      <div className="mx-auto w-64 max-w-full">
+        <Doing steps={parts.map((name, at) => ({ name, state: at < over ? "done" : at === over ? "doing" : "todo", part: null }))} />
+      </div>
     </Step>
   );
 }
