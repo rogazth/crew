@@ -128,7 +128,7 @@ impl Registry {
 
     /// Brings the list up to date with this machine, and tells of it if it moved.
     fn keep(&self) -> Result<(), String> {
-        let shared = self.store.with(|conn| Ok(list::follows(conn)?.is_none() && !machines::names(conn)?.is_empty()))?;
+        let shared = self.store.with(|conn| Ok(list::follows(conn)?.is_none() && !list::others(conn)?.is_empty()))?;
         if !shared {
             return Ok(());
         }
@@ -157,7 +157,7 @@ impl Registry {
                     let at = match &ask.contribute {
                         None => ask.at,
                         Some(theirs) => {
-                            let rebound = list::contribute(&this.store, theirs)?;
+                            let rebound = list::contribute(&this.store, &ask.at, theirs)?;
                             if let Some(hands) = this.hands.get().filter(|_| rebound) {
                                 (hands.connectors_changed)();
                             }
@@ -427,8 +427,10 @@ impl VaultHost {
 
     /// The part of `leave` that is the list's.
     pub(crate) fn leave_list(&self) {
-        // The connectors landed here from the Central there was: this machine is the next one.
-        let takes_over = matches!(self.connectors().landing_waits(), Ok(Some(false)));
+        // This machine is the next Central: the connectors landed here from the one there was, or it is
+        // off and this one takes its place.
+        let connectors = self.connectors();
+        let takes_over = matches!(connectors.landing_waits(), Ok(Some(false))) || matches!(connectors.wait_waits(), Ok(true));
         if let Err(error) = self.central().registry.left(takes_over) {
             tracing::warn!(error = %crew_core::trace::error_text(&error), "central.registry.not_left");
         }
@@ -543,7 +545,7 @@ fn status(store: &Store) -> Result<proto::CentralStatus, String> {
     let (follows, others) = store.with(|conn| Ok((list::follows(conn)?.is_some(), machines::names(conn)?)))?;
     let (placements, copied) = list::places(store)?;
     let machines: Vec<_> = if follows {
-        copied.iter().map(|other| machine(&other.node, &other.name)).collect()
+        copied.iter().filter(|other| !other.awaited).map(|other| machine(&other.node, &other.name)).collect()
     } else {
         let own = (!others.is_empty()).then(|| machine(&node, &crate::machine::hostname()));
         own.into_iter().chain(others.iter().map(|(node, name)| machine(node, name))).collect()

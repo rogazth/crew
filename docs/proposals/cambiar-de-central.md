@@ -1,6 +1,6 @@
 # Elegir qué máquina es Central
 
-> Estado: **propuesta, sin empezar** · 28 dic 2026 · completa 3.8, 3.9 y V1 de [workspaces-multi-entorno.md](workspaces-multi-entorno.md)
+> Estado: **propuesta; el daemon está listo, la ventana sin empezar** · 28 dic 2026 · completa 3.8, 3.9 y V1 de [workspaces-multi-entorno.md](workspaces-multi-entorno.md)
 
 ## Problema
 
@@ -22,7 +22,7 @@ No cambian de sitio los bots, los chats, las rutinas, los archivos ni las cuenta
 
 ## Idea
 
-Traer al rediseño la mudanza que ya existe, y arreglar antes los dos huecos de abajo.
+Traer al rediseño la mudanza que ya existe. Los dos fallos que tenía el daemon ya están arreglados.
 
 **Lo que ve la persona**
 
@@ -52,20 +52,23 @@ Traer al rediseño la mudanza que ya existe, y arreglar antes los dos huecos de 
 | La anterior estaba apagada | La nueva toma su lugar. Al volver, la anterior entrega sus cuentas. Donde ya se inició sesión de nuevo, queda la sesión nueva |
 | La anterior no vuelve nunca | Hay que iniciar sesión otra vez en cada conector |
 
-## Lo que falta en el daemon
+## Lo que se arregló en el daemon
 
-Los dos se vieron con pruebas de un momento, que no quedaron en el repositorio:
+Sin cambio de esquema, y con pruebas que cortan a la mitad:
 
-- **Una máquina apagada durante el cambio pierde lo que no alcanzó a oír.** La nueva Central olvida lo dicho de las máquinas que aún no se han conectado a ella. Si a una le pusieron un workspace justo antes, no le llega nunca. Hay que guardarlo hasta que esa máquina se conecte o la persona la quite.
-- **Con la anterior apagada, la nueva empieza una lista propia** (`stop_following`) en vez de seguir la que había (`take_over`). Los workspaces se conservan, pero se olvida en qué máquinas se pusieron o de cuáles se quitaron. Debe seguir la lista también en ese caso.
+- **Una máquina apagada durante el cambio ya no pierde lo que no alcanzó a oír.** La nueva Central guarda lo dicho de cada máquina que usaba la anterior hasta que se conecte o la persona la quite. También pasa a la siguiente, si Central vuelve a cambiar antes.
+- **Con la anterior apagada, la nueva sigue la lista que había**, con las máquinas en que se puso cada workspace o de las que se quitó.
+- **Al volver, la anterior no deshace nada.** Lo que se borró, renombró o quitó sin ella queda así, y lo que ella había creado y nadie alcanzó a oír se añade.
 
-Ninguno parece necesitar un cambio de esquema.
+Queda un límite: si justo antes de apagarse la anterior puso un workspace en una tercera máquina, y ni la nueva ni esa máquina lo oyeron, se pierde. Hay que volver a ponerlo.
+
+**Para la ventana:** una máquina que aún no se ha conectado a la nueva Central no sale en `central_status.machines`, así que `shareWith` la conecta como a cualquiera. Para quitarla, `vault_revoke` acepta su `node` en `machineId`. `vault_move_forget` solo deja de esperar las cuentas: no quita la máquina.
 
 ## Tamaño
 
 **M** en total:
 
-- S: los dos huecos del daemon, con sus pruebas.
+- Hecho: los dos fallos del daemon, con sus pruebas.
 - M: la ventana. La lógica de `vault.ts` se adapta (unas 600 líneas, con lo de reintentar y retirar a la anterior); el diálogo se hace de nuevo.
 - S: el teléfono, y pasar `vault-move.test.ts` de `pending` a las pruebas que corren.
 

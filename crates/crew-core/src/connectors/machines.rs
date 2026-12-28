@@ -21,6 +21,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::central_registry as list;
 use crate::store::{now_millis, Store};
 
 pub const MIGRATION_V47: &str = r#"
@@ -103,13 +104,34 @@ pub fn names(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<(String, Strin
     .collect()
 }
 
+/// A person takes a machine out: by its row's `id`, or by its node id when
+/// this one took the place of the Central it used and it never connected here.
 pub fn revoke(store: &Store, id: &str) -> Result<(), String> {
-    store.with(|conn| conn.execute("DELETE FROM vault_machines WHERE id = ?1 AND token_hash IS NOT NULL", [id]).map(drop))
+    store.with_tx(|conn| {
+        let done: rusqlite::Result<()> = (|| {
+            let row: Option<(Option<String>, String)> = conn
+                .query_row("SELECT node_id, name FROM vault_machines WHERE id = ?1 AND token_hash IS NOT NULL", [id], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })
+                .optional()?;
+            conn.execute("DELETE FROM vault_machines WHERE id = ?1 AND token_hash IS NOT NULL", [id])?;
+            match row {
+                Some((None, name)) => list::await_no_more_named(conn, &name),
+                Some((Some(node), _)) => list::await_no_more(conn, &node),
+                None => list::await_no_more(conn, id),
+            }
+        })();
+        done.map_err(|e| e.to_string())
+    })
 }
 
-/// Forgets every machine: a vault that was replaced serves none.
+/// Forgets every machine: a vault that was replaced serves none, and waits for none.
 pub fn revoke_all(store: &Store) -> Result<(), String> {
-    store.with(|conn| conn.execute("DELETE FROM vault_machines WHERE token_hash IS NOT NULL", []).map(drop))
+    store.with_tx(|conn| {
+        conn.execute("DELETE FROM vault_machines WHERE token_hash IS NOT NULL", [])
+            .and_then(|_| list::await_none(conn))
+            .map_err(|e| e.to_string())
+    })
 }
 
 /// The machine a token is, if any.

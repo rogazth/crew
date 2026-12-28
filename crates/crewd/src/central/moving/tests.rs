@@ -584,3 +584,96 @@ async fn an_account_added_before_the_old_vault_went_off_isnt_lost() {
     assert_eq!(new.grants().len(), 2);
     assert_eq!(revocations(&fake) + revocations(&other), 0);
 }
+
+impl Machine {
+    /// Uses `central` from here on, and has its list.
+    async fn follow(&mut self, central: &mut Machine) {
+        let minted = central.ask("vault_mint", json!({ "name": self.name })).await.unwrap();
+        let address = central.on.as_ref().unwrap().0.url().trim_start_matches("ws://").trim_end_matches('/').to_string();
+        let join = json!({ "address": address, "token": minted["token"], "vaultName": central.name });
+        self.ask("vault_join", join).await.unwrap();
+        self.until("has the list", |status| !status["central"].is_null()).await;
+    }
+
+    async fn until(&mut self, what: &str, so: impl Fn(&Value) -> bool) {
+        let mut status = Value::Null;
+        for _ in 0..500 {
+            status = self.ask("central_status", Value::Null).await.unwrap();
+            if so(&status) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("{}: not {what}: {status}", self.name);
+    }
+
+    async fn node(&mut self) -> String {
+        self.ask("central_status", Value::Null).await.unwrap()["node"].as_str().unwrap().into()
+    }
+
+    fn list(&self) -> Option<String> {
+        let store = Store::open(self.dir.join("crew.sqlite3")).unwrap();
+        crew_core::central_registry::at(&store).unwrap().registry
+    }
+}
+
+fn said(status: &Value, id: &str, node: &str) -> Option<bool> {
+    let words = status["words"].as_array().unwrap();
+    words.iter().find(|word| word["workspaceId"] == id && word["node"] == node).map(|word| word["on"].as_bool().unwrap())
+}
+
+/// Central is off and another takes its place, also stopped before it did any
+/// of it: the list is the one there was, for the machines that come later and
+/// for the one that kept it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_list_goes_on_when_the_place_taken_is_of_one_that_is_off() {
+    for cut in [false, true] {
+        let (mut old, mut new, mut desk) =
+            (Machine::new("studio").await, Machine::new("cloud").await, Machine::new("desk").await);
+        new.follow(&mut old).await;
+        desk.follow(&mut old).await;
+        let nodes = [old.node().await, new.node().await, desk.node().await];
+        desk.turn_off();
+        let make = json!({ "name": "Shop", "repos": [], "machines": nodes });
+        let shop = old.get::<Workspace>("central_workspace_create", make).await.id;
+        new.until("told of the shop", |status| said(status, &shop, &nodes[2]) == Some(true)).await;
+        let list = old.list();
+        old.turn_off();
+
+        if cut {
+            new.turn_off();
+            let line = json!({ "from": "a1", "name": "studio", "config": null, "ready": false }).to_string();
+            crew_core::store::set(&Store::open(new.dir.join("crew.sqlite3")).unwrap(), "vault:waiting".into(), line).unwrap();
+            new.turn_on().await;
+            for _ in 0..250 {
+                if new.status().await.waiting_on.is_some() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        } else {
+            new.ask("vault_move_wait", json!({ "config": null, "from": "a1", "name": "studio" })).await.unwrap();
+        }
+        assert_eq!(new.status().await.waiting_on.as_deref(), Some("a1"));
+        assert_eq!(new.list(), list, "the same list, cut: {cut}");
+        // Said while neither of the others is there.
+        new.ask("workspace_machine_set", json!({ "workspaceId": shop, "node": nodes[0], "on": false })).await.unwrap();
+        new.restart().await;
+
+        desk.turn_on().await;
+        desk.follow(&mut new).await;
+        let placed = |status: &Value, node: &str| {
+            status["placements"].as_array().unwrap().iter().any(|one| one["workspaceId"] == shop && one["node"] == node)
+        };
+        desk.until("has the shop", |status| placed(status, &nodes[2])).await;
+
+        old.turn_on().await;
+        old.follow(&mut new).await;
+        old.until("without the shop", |status| !placed(status, &nodes[0]) && said(status, &shop, &nodes[0]) == Some(false)).await;
+        for machine in [&mut old, &mut new, &mut desk] {
+            assert_eq!(machine.list(), list);
+            let shops: Vec<Workspace> = machine.get("workspace_list", json!({})).await;
+            assert_eq!(shops.iter().filter(|one| one.name == "Shop").count(), 1, "{}", machine.name);
+        }
+    }
+}

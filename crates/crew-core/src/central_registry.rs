@@ -40,7 +40,8 @@ const BASE_KEY: &str = "central:base";
 const REV_KEY: &str = "central:rev";
 /// The name of the machine that keeps the list, while this one follows it.
 const FOLLOWS_KEY: &str = "central:follows";
-/// Every machine's id and name, as Central last said.
+/// Every machine's id and name, as Central last said. On the one that took
+/// its place, those it has yet to hear from (`awaited`).
 const MACHINES_KEY: &str = "central:machines";
 /// A workspace whose folder `prepare` made and whose repos it is still adding.
 pub(crate) const PREPARING_KEY: &str = "central:preparing:";
@@ -209,6 +210,9 @@ pub struct PlacedRepo {
 pub struct Machine {
     pub node: String,
     pub name: String,
+    /// It hasn't connected yet to the one that keeps the list now.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub awaited: bool,
 }
 
 /// Which list, and up to where.
@@ -345,12 +349,66 @@ fn number(conn: &Connection, key: &str) -> rusqlite::Result<i64> {
 
 /// The machines this one shares its workspaces with, itself aside or not; none on its own.
 pub(crate) fn nodes(conn: &Connection) -> rusqlite::Result<HashSet<String>> {
+    let all = if follows(conn)?.is_some() { said_machines(conn)? } else { others(conn)? };
+    Ok(all.into_iter().map(|machine| machine.node).collect())
+}
+
+fn said_machines(conn: &Connection) -> rusqlite::Result<Vec<Machine>> {
+    Ok(read_state(conn, MACHINES_KEY)?.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default())
+}
+
+/// The machines that used the Central whose place this one took, and haven't
+/// connected to it yet.
+fn awaited(conn: &Connection) -> rusqlite::Result<Vec<Machine>> {
     if follows(conn)?.is_some() {
-        let copied: Vec<Machine> =
-            read_state(conn, MACHINES_KEY)?.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
-        return Ok(copied.into_iter().map(|machine| machine.node).collect());
+        return Ok(Vec::new());
     }
-    Ok(crate::connectors::machines::names(conn)?.into_iter().map(|(node, _)| node).collect())
+    said_machines(conn)
+}
+
+/// Waits only for `those` of them. Whether that is fewer.
+fn await_only(conn: &Connection, those: impl Fn(&Machine) -> bool) -> rusqlite::Result<bool> {
+    let before = awaited(conn)?;
+    let after: Vec<&Machine> = before.iter().filter(|machine| those(machine)).collect();
+    if after.len() == before.len() {
+        return Ok(false);
+    }
+    let text = (!after.is_empty()).then(|| serde_json::to_string(&after).unwrap_or_else(|_| "[]".into()));
+    write_state(conn, MACHINES_KEY, text.as_deref())?;
+    Ok(true)
+}
+
+/// The machines that use this one, and the ones it waits for.
+pub fn others(conn: &Connection) -> rusqlite::Result<Vec<Machine>> {
+    let mut all: Vec<Machine> = crate::connectors::machines::names(conn)?
+        .into_iter()
+        .map(|(node, name)| Machine { node, name, awaited: false })
+        .collect();
+    let more: Vec<Machine> = awaited(conn)?
+        .into_iter()
+        .filter(|machine| !all.iter().any(|other| other.node == machine.node))
+        .map(|machine| Machine { awaited: true, ..machine })
+        .collect();
+    all.extend(more);
+    Ok(all)
+}
+
+/// A person took a machine out: it isn't waited for either.
+pub(crate) fn await_no_more(conn: &Connection, node: &str) -> rusqlite::Result<()> {
+    await_only(conn, |machine| machine.node != node).map(drop)
+}
+
+/// The same, for one that never said which it is: the only one of its name.
+pub(crate) fn await_no_more_named(conn: &Connection, name: &str) -> rusqlite::Result<()> {
+    let named: Vec<Machine> = awaited(conn)?.into_iter().filter(|machine| machine.name == name).collect();
+    if let [one] = &named[..] {
+        await_no_more(conn, &one.node)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn await_none(conn: &Connection) -> rusqlite::Result<()> {
+    await_only(conn, |_| false).map(drop)
 }
 
 /// Whether this machine keeps a list, or did for others that left since.
@@ -539,12 +597,12 @@ pub fn answer(store: &Store, name: &str, at: &At) -> Result<Answer, String> {
 
 fn snapshot_in(conn: &Connection, name: &str) -> rusqlite::Result<Snapshot> {
     let node = placement::node_id(conn)?;
-    let mut machines = vec![Machine { node: node.clone(), name: name.to_string() }];
-    machines.extend(crate::connectors::machines::names(conn)?.into_iter().map(|(node, name)| Machine { node, name }));
+    let mut machines = vec![Machine { node: node.clone(), name: name.to_string(), awaited: false }];
+    machines.extend(others(conn)?);
     let slugs: HashMap<String, String> = kept(conn)?.into_values().map(|entry| (entry.id, entry.slug)).collect();
     Ok(Snapshot {
         at: at_in(conn)?,
-        central: Machine { node, name: name.to_string() },
+        central: Machine { node, name: name.to_string(), awaited: false },
         workspaces: entries(conn)?
             .into_iter()
             .map(|entry| Entry { local: None, slug: slugs.get(&entry.id).cloned().unwrap_or(entry.slug), ..entry })
@@ -596,11 +654,19 @@ pub(crate) fn placements_in(conn: &Connection) -> rusqlite::Result<Vec<Placement
 /// is added, and one that is (Home always is) gets the rules it lacks, what
 /// the machine's description says and its own doesn't, and the machine's
 /// connectors. Saying it twice adds nothing. Whether connectors changed.
-pub fn contribute(store: &Store, theirs: &[Entry]) -> Result<bool, String> {
+/// `at` is where its copy was.
+pub fn contribute(store: &Store, at: &At, theirs: &[Entry]) -> Result<bool, String> {
     crate::workspace::home(store)?;
     store.with_tx(|conn| {
         may_edit(conn)?;
-        contribute_in(conn, theirs).map_err(|e| e.to_string())
+        let done: rusqlite::Result<bool> = (|| {
+            let now = at_in(conn)?;
+            // This turn began with all of it up to there, and what is no longer so was changed since.
+            let had = if at.registry == now.registry && at.era != now.era { number(conn, BASE_KEY)? } else { 0 };
+            let news: Vec<Entry> = theirs.iter().filter(|entry| had == 0 || entry.rev > had).cloned().collect();
+            contribute_in(conn, &news)
+        })();
+        done.map_err(|e| e.to_string())
     })
 }
 
@@ -896,7 +962,12 @@ pub(crate) fn bump(conn: &Connection) -> rusqlite::Result<()> {
 
 /// A machine disconnected for good has no folders to show.
 fn forget_gone_machines(conn: &Connection, own: &str) -> rusqlite::Result<()> {
-    let mut known: HashSet<String> = crate::connectors::machines::names(conn)?.into_iter().map(|(node, _)| node).collect();
+    let connected: HashSet<String> = crate::connectors::machines::names(conn)?.into_iter().map(|(node, _)| node).collect();
+    // From here on, it is known by its own row.
+    if await_only(conn, |machine| !connected.contains(&machine.node))? {
+        bump(conn)?;
+    }
+    let mut known = nodes(conn)?;
     known.insert(own.to_string());
     let mut gone = placements_in(conn)?;
     gone.retain(|placement| !known.contains(&placement.node));
@@ -1145,7 +1216,8 @@ pub fn take_over(store: &Store) -> Result<(), String> {
             write_state(conn, FOLLOWS_KEY, None)?;
             // Its copy of the list has it all already.
             central_repos::forget_unsaid(conn)?;
-            write_state(conn, MACHINES_KEY, None)
+            // What was said of the others is theirs to hear, whenever they come.
+            await_no_more(conn, &placement::node_id(conn)?)
         })();
         done.map_err(|e| e.to_string())
     })
@@ -1273,8 +1345,7 @@ pub fn places(store: &Store) -> Result<(Vec<Placement>, Vec<Machine>), String> {
         let mut all: Vec<Placement> =
             placements_in(conn)?.into_iter().filter(|placement| placement.node != node && !off(placement)).collect();
         all.extend(own.into_iter().map(|placement| Placement { node: node.clone(), ..placement }));
-        let machines = read_state(conn, MACHINES_KEY)?.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
-        Ok((all, machines))
+        Ok((all, said_machines(conn)?))
     })
 }
 

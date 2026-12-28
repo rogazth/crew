@@ -5,7 +5,7 @@ use crate::central_registry::tests::{known, pull, store, temp};
 use crate::central_registry::{create, places, prepare_missing, refresh, stop_following, take_over, EntryRepo};
 use crate::central_repos::{bring, brought, next_to_bring};
 use crate::store::ON_DISK;
-use crate::{session, workspace};
+use crate::{connectors, session, workspace};
 
 fn node(store: &Store) -> String {
     store.with(placement::node_id).unwrap()
@@ -368,5 +368,128 @@ fn one_wanted_here_is_got_after_a_stop_half_way() {
         let back = film.back_at(*film.cuts().last().unwrap());
         settle_all(&back);
         assert!(is_on(&back, id));
+    }
+}
+
+/// The laptop as the Central that follows `central`, with the desk off since
+/// before the shop was put on it and the garden taken off it.
+fn moved_with_the_desk_off() -> (Store, Store, Store, String, String) {
+    let (central, laptop, desk) = three();
+    let garden = create(&central, "Garden", &[], &[node(&central), node(&desk)]).unwrap().id;
+    sync(&central, &[&laptop, &desk]);
+    let shop = create(&central, "Shop", &[shop()], &[node(&central), node(&desk)]).unwrap().id;
+    set(&central, &garden, &node(&desk), false).unwrap();
+    sync(&central, &[&laptop]);
+    (central, laptop, desk, shop, garden)
+}
+
+fn says_of(store: &Store, node: &str) -> usize {
+    words(store).unwrap().iter().filter(|word| word.node == node).count()
+}
+
+#[test]
+fn the_next_central_keeps_what_was_said_of_a_machine_until_it_comes() {
+    let (central, laptop, desk, shop, garden) = moved_with_the_desk_off();
+    take_over(&laptop).unwrap();
+    known(&laptop, &central, "Mac mini");
+    connectors::machines::revoke_all(&central).unwrap();
+    sync(&laptop, &[&central]);
+    assert_eq!(says_of(&laptop, &node(&desk)), 2);
+    // It is still a machine to say things of, and so for the one after this.
+    set(&laptop, &shop, &node(&central), false).unwrap();
+    sync(&laptop, &[&central]);
+    take_over(&central).unwrap();
+    known(&central, &laptop, "Laptop");
+    connectors::machines::revoke_all(&laptop).unwrap();
+    sync(&central, &[&laptop]);
+
+    known(&central, &desk, "Desk");
+    sync(&central, &[&laptop, &desk]);
+    assert!(is_on(&desk, &shop) && !is_on(&desk, &garden));
+
+    // Once it came, it is one like any other: taken out, it is forgotten.
+    let row = connectors::machines::machines(&central).unwrap().into_iter().find(|machine| machine.name == "Desk").unwrap();
+    connectors::machines::revoke(&central, &row.id).unwrap();
+    refresh(&central).unwrap();
+    assert_eq!(says_of(&central, &node(&desk)), 0);
+}
+
+#[test]
+fn a_machine_taken_out_before_it_came_is_not_waited_for() {
+    for by_node in [true, false] {
+        let (central, laptop, desk, ..) = moved_with_the_desk_off();
+        take_over(&laptop).unwrap();
+        known(&laptop, &central, "Mac mini");
+        let id = if by_node { node(&desk) } else { connectors::machines::mint(&laptop, "Desk").unwrap().0.id };
+        refresh(&laptop).unwrap();
+        assert_eq!(says_of(&laptop, &node(&desk)), 2);
+        connectors::machines::revoke(&laptop, &id).unwrap();
+        refresh(&laptop).unwrap();
+        assert_eq!(says_of(&laptop, &node(&desk)), 0);
+        assert!(says_of(&laptop, &node(&central)) > 0, "the other stays");
+    }
+}
+
+/// The next Central stops after any of its writes, and the desk after any of its own.
+#[test]
+fn stopped_half_way_the_next_central_still_says_it() {
+    let (_central, laptop, desk, shop, garden) = moved_with_the_desk_off();
+    let films = [Film::of(&laptop), Film::of(&desk)];
+    let go_on = |laptop: &Store, desk: &Store| {
+        take_over(laptop).unwrap();
+        refresh(laptop).unwrap();
+        let there = laptop.with(connectors::machines::names).unwrap().into_iter().any(|(other, _)| other == node(desk));
+        if !there {
+            known(laptop, desk, "Desk");
+        }
+        sync(laptop, &[desk]);
+    };
+    go_on(&laptop, &desk);
+    let [laptops, desks] = films.each_ref().map(Film::cuts);
+    assert!(laptops.len() > 3 && desks.len() > 3, "{laptops:?} {desks:?}");
+    for desk_cut in &desks {
+        let sure = films[0].sure_of(rev_of(&films[1].back_at(*desk_cut)));
+        for laptop_cut in laptops.iter().filter(|cut| **cut >= sure) {
+            let (laptop, desk) = (films[0].back_at(*laptop_cut), films[1].back_at(*desk_cut));
+            go_on(&laptop, &desk);
+            assert!(is_on(&desk, &shop) && !is_on(&desk, &garden), "cut at {laptop_cut} and {desk_cut}");
+        }
+    }
+}
+
+/// The one that kept the list comes back, having changed something nobody
+/// heard or not: what was done without it stands.
+#[test]
+fn the_central_there_was_undoes_nothing_when_it_is_back() {
+    for changed in [false, true] {
+        let (central, laptop, desk) = three();
+        let all = [node(&central), node(&laptop), node(&desk)];
+        let [gone, renamed, moved] = ["Gone", "Old name", "Moved"].map(|name| create(&central, name, &[], &all).unwrap().id);
+        sync(&central, &[&laptop, &desk]);
+        if changed {
+            create(&central, "Late", &[], &all[..1]).unwrap();
+        }
+
+        take_over(&laptop).unwrap();
+        workspace::delete(&laptop, gone.clone()).unwrap();
+        workspace::rename(&laptop, renamed.clone(), "New name".into()).unwrap();
+        workspace::set_description(&laptop, &renamed, "Said since").unwrap();
+        set(&laptop, &moved, &node(&central), false).unwrap();
+        known(&laptop, &desk, "Desk");
+        sync(&laptop, &[&desk]);
+
+        // As it connects: it serves no one from then on.
+        connectors::machines::revoke_all(&central).unwrap();
+        known(&laptop, &central, "Mac mini");
+        sync(&laptop, &[&central, &desk]);
+        for store in [&laptop, &central, &desk] {
+            let mut names: Vec<String> = workspace::list(store).unwrap().into_iter().map(|one| one.name).collect();
+            names.sort();
+            let late = if changed { vec!["Home", "Late", "Moved", "New name"] } else { vec!["Home", "Moved", "New name"] };
+            assert_eq!(names, late);
+            assert_eq!(workspace::description(store, &renamed).unwrap(), "Said since");
+            assert_eq!(on(store, &moved), HashSet::from([node(&laptop), node(&desk)]));
+        }
+        assert!(!is_on(&central, &moved));
     }
 }

@@ -51,7 +51,7 @@ pub(crate) fn pull(member: &Store, central: &Store) -> Applied {
         Answer::Whole(list) => (list, None),
         Answer::Join => {
             let said = contribution(member).unwrap();
-            contribute(central, &said).unwrap();
+            contribute(central, &at(member).unwrap(), &said).unwrap();
             refresh(central).unwrap();
             let list = central.with(|conn| snapshot_in(conn, "Mac mini")).unwrap();
             (Box::new(list), Some(said))
@@ -190,7 +190,7 @@ fn every_machine_shares_one_home_with_what_each_had_in_it() {
 
     // Said again, nothing is added twice.
     let said = contribution(&laptop).unwrap();
-    contribute(&central, &said).unwrap();
+    contribute(&central, &at(&laptop).unwrap(), &said).unwrap();
     assert_eq!(rules_of(&central, &ours).len(), 2);
     assert_eq!(workspace::description(&central, &ours).unwrap(), "I run a shop.\n\nMornings only.");
     assert_eq!(names(&central), ["Home", "Shop"]);
@@ -224,7 +224,7 @@ fn a_change_on_central_reaches_the_others_and_only_central_takes_one() {
         workspace::delete(&laptop, shop.id.clone()).unwrap_err(),
         workspace::create_new(&laptop, "Mine".into()).unwrap_err(),
         create(&laptop, "Mine", &[], &[]).unwrap_err(),
-        contribute(&laptop, &[]).unwrap_err(),
+        contribute(&laptop, &At::default(), &[]).unwrap_err(),
     ] {
         assert!(error.contains(refused), "{error}");
     }
@@ -280,7 +280,7 @@ fn one_deleted_while_a_machine_was_off_leaves_its_folder_there() {
 fn a_change_made_while_joining_is_not_lost() {
     let (central, laptop) = (store(), store());
     let said = contribution(&laptop).unwrap();
-    contribute(&central, &said).unwrap();
+    contribute(&central, &at(&laptop).unwrap(), &said).unwrap();
     refresh(&central).unwrap();
     let list = central.with(|conn| snapshot_in(conn, "Mac mini")).unwrap();
     let late = temp("registry-late");
