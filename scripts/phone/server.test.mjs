@@ -1,11 +1,12 @@
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { codeNow, followCode } from "./code.mjs";
+import { codeNow, followCode, memoryLeft, publishInTurn } from "./code.mjs";
 import { readOwner, refusal } from "./gate.mjs";
 import { currentOf, dropOld, pointTo, releasesIn } from "./releases.mjs";
 import { phoneServer } from "./server.mjs";
@@ -15,6 +16,8 @@ const OWNER = { login: "me@example.com", name: "box.tail1.ts.net" };
 const TOKEN = "crewd-secret-0123456789";
 /** What `tailscale serve` hands on for the owner's phone. */
 const MINE = { host: OWNER.name, origin: `https://${OWNER.name}`, "tailscale-user-login": OWNER.login };
+
+const hasFlock = spawnSync("flock", ["--version"]).status === 0;
 
 let home, crewd, server, port, logged;
 
@@ -97,6 +100,48 @@ describe("the code it is made of", () => {
     await tick(200);
     stop();
     expect(compiled).toEqual(["b", "c"]);
+  });
+
+  it("reads what memory is left", () => {
+    expect(memoryLeft(() => "MemTotal: 9 kB\nMemAvailable:    2048 kB\n")).toBe(2048 * 1024);
+    expect(memoryLeft(() => "")).toBe(null);
+    expect(memoryLeft(() => { throw new Error("no such file"); })).toBe(null);
+  });
+
+  it.runIf(hasFlock)("publishes in its turn, or once there is memory to spare", async () => {
+    const turns = join(home, "turns");
+    writeFileSync(turns, "");
+    const said = join(home, "said");
+    const times = () => (existsSync(said) ? readFileSync(said, "utf8") : "").length;
+    const publish = ["sh", "-c", `printf x >> '${said}'; printf made > '${join(home, "code")}'`];
+    const other = spawn("flock", [turns, "sh", "-c", "echo; exec sleep 30"], { detached: true });
+    // What it runs holds the turn too.
+    const letGo = () => other.exitCode ?? other.signalCode ?? process.kill(-other.pid);
+    const gone = new Promise((over) => other.once("close", over));
+    await new Promise((held) => other.stdout.once("data", held));
+    const [LITTLE, PLENTY] = [1e9, 64e9];
+    try {
+      expect(await publishInTurn(home, { publish, turns, look: 10, left: () => PLENTY })).toBe("made");
+      expect(times()).toBe(1);
+      let left = LITTLE;
+      const waits = publishInTurn(home, { publish, turns, look: 10, left: () => left });
+      await tick(150);
+      expect(times()).toBe(1);
+      left = PLENTY;
+      expect(await waits).toBe("made");
+      expect(times()).toBe(2);
+      // What a machine does not say is not taken for room.
+      const turn = publishInTurn(home, { publish, turns, look: 10, left: () => null });
+      await tick(150);
+      expect(times()).toBe(2);
+      letGo();
+      await gone;
+      expect(await turn).toBe("made");
+      expect(times()).toBe(3);
+      expect(await publishInTurn(home, { publish: ["false"], turns, look: 10, left: () => LITTLE })).toBe(null);
+    } finally {
+      letGo();
+    }
   });
 });
 

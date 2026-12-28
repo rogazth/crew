@@ -15,6 +15,10 @@ const REST_MS = 45_000;
 const APART_MS = 180_000;
 /** Whoever does something heavy here waits for it: scripts that build and test take it in turns. */
 const TURNS = "/tmp/crew-pesado.lock";
+const GB = 1024 ** 3;
+/** With this much free it does not wait. Making a page takes 1.5 GB at the most (measured), and the rest is left for what others start meanwhile. */
+const ROOM = 4 * GB;
+const PUBLISH = fileURLToPath(new URL("../phone-publish.mjs", import.meta.url));
 
 /** One word for the code as it is on the disk now. */
 export function codeNow(root) {
@@ -59,18 +63,46 @@ export function followCode({ read, code, compile, log = () => {}, look = LOOK_MS
 /** The code the page the phone has was made of. */
 export const codeOf = (home) => (existsSync(join(home, "code")) ? readFileSync(join(home, "code"), "utf8") : null);
 
+/** What the machine still has to give, in bytes. Null where it does not say. */
+export function memoryLeft(read = () => readFileSync("/proc/meminfo", "utf8")) {
+  try {
+    const [, kilobytes] = /^MemAvailable:\s+(\d+) kB$/m.exec(read()) ?? [];
+    return kilobytes ? Number(kilobytes) * 1024 : null;
+  } catch {
+    return null;
+  }
+}
+
 let child = null;
-/** In its turn, and after whatever the person does. */
-export function publishInTurn(home) {
-  const publish = [process.execPath, fileURLToPath(new URL("../phone-publish.mjs", import.meta.url))];
+/** After whatever the person does, and at once if there is memory to spare: else in its turn, or as soon as there is. */
+export async function publishInTurn(home, { publish = [process.execPath, PUBLISH], turns = TURNS, left = memoryLeft, look = LOOK_MS } = {}) {
   const command = ["nice", "-n", "15", ...publish];
-  const [bin, ...args] = existsSync(TURNS) ? ["flock", TURNS, ...command] : command;
+  const hasRoom = () => (left() ?? 0) >= ROOM;
+  if (existsSync(turns) && !hasRoom()) {
+    // Its first line says that its turn came: until then nothing is made, and it can be given up.
+    const waits = run(["flock", turns, "sh", "-c", 'echo; exec "$@"', "sh", ...command]);
+    let state = "waiting";
+    child.stdout.once("data", () => state === "waiting" && (state = "making"));
+    const timer = setInterval(() => {
+      if (state !== "waiting" || !hasRoom()) return;
+      state = "given up";
+      stopPublishing();
+    }, look);
+    const status = await waits.finally(() => clearInterval(timer));
+    if (state !== "given up") return status === 0 ? codeOf(home) : null;
+  }
+  return (await run(command)) === 0 ? codeOf(home) : null;
+}
+
+/** Answers its status, or null if it was stopped or never ran. */
+function run([bin, ...args]) {
   return new Promise((over) => {
     // A group of its own, for all of it to stop with this process.
-    child = spawn(bin, args, { stdio: ["ignore", "ignore", "pipe"], detached: true });
+    child = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"], detached: true });
+    child.stdout.resume();
     child.stderr.on("data", (said) => /^phone:publish:/m.test(said) && process.stderr.write(said));
     child.once("error", () => over(null));
-    child.once("close", (status) => over(status === 0 ? codeOf(home) : null)).once("close", () => (child = null));
+    child.once("close", (status) => over(status)).once("close", () => (child = null));
   });
 }
 
