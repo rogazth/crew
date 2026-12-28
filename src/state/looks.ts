@@ -4,7 +4,7 @@ import type { InstallStep, RemoteEnv, Tailnet } from "../lib/remotes";
 import type { MachineNow } from "./machineList";
 
 /** How the person's machines and their Tailscale are looked at: as they are, or as one of the ways they could be, to see its screens. */
-export type Look = "real" | "three" | "alone" | "looking" | "missing" | "installFails" | "signedOut" | "https" | "permission" | "centralOff" | "moving" | "moveFails" | "unfinished";
+export type Look = "real" | "three" | "alone" | "looking" | "missing" | "installFails" | "signedOut" | "https" | "httpsAdmin" | "permission" | "centralOff" | "moving" | "moveFails" | "unfinished";
 
 /** What there is instead. The window's own machine is always the real one. */
 type Seen = {

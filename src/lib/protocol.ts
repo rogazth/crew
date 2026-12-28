@@ -1720,7 +1720,7 @@ expect?: string, };
  */
 export type PhoneAsk = "now" | "dialog" | "terminal";
 
-export type PhoneNeed = { "kind": "install" } | { "kind": "start" } | { "kind": "signIn", url: string | null, } | { "kind": "connect" } | { "kind": "https", url: string | null, } | { "kind": "permission", user: string, ask: PhoneAsk, command: string, } | { "kind": "taken", by: string, } | { "kind": "page" };
+export type PhoneNeed = { "kind": "install" } | { "kind": "start" } | { "kind": "signIn", url: string | null, } | { "kind": "connect" } | { "kind": "https", url: string | null, admin: boolean, } | { "kind": "permission", user: string, ask: PhoneAsk, command: string, } | { "kind": "taken", by: string, } | { "kind": "page" };
 
 /**
  * What `phone_status`, `phone_on`, `phone_off`, `phone_connect` and

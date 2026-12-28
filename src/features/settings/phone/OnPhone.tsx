@@ -3,7 +3,7 @@ import { Button } from "../../../kit/Button";
 import { knows } from "../../../lib/client/registry";
 import { ON_PHONE } from "../../../lib/phoneHost";
 import { PRETENDS } from "../../../lib/pretend";
-import { turnPhoneOn, usePhoneDoor, usePhoneStatus } from "../../../state/phone";
+import { codeAsked, turnPhoneOn, usePhoneDoor, usePhoneStatus } from "../../../state/phone";
 import { goInSettings, useSettings } from "../../../state/settings";
 import { Banner } from "../machines/Banner";
 import { useMainOff } from "./mainOff";
@@ -20,6 +20,7 @@ export function OnPhone({ still }: { still: boolean }) {
   // On the phone one has them already.
   if (ON_PHONE || (door !== null && !PRETENDS && !knows(door, "phone_on"))) return null;
   const show = () => {
+    codeAsked();
     goInSettings(PHONE);
     // What went wrong the last time is tried again. If it is only off, being open turns it on.
     if (door !== null && off === null && status?.problem && !status.on) void turnPhoneOn(door);

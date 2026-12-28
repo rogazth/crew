@@ -66,7 +66,11 @@ export const act: Act = async (method, params, envId, ask) => {
   else if (method === "tailscale_connect" && !step) {
     if (ON_MAC) await signsIn();
     else say({ step: { kind: "permission", user: "ana", ask: "dialog", command: "sudo tailscale set --operator=ana" } });
-  } else if (method === "tailscale_allow") await signsIn();
+  } else if (method === "tailscale_allow") {
+    // The system asks for the password meanwhile.
+    await later(2500);
+    await signsIn();
+  }
   return useSetup.getState().of[NOBODY] ?? NONE;
 };
 

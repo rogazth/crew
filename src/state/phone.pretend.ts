@@ -12,6 +12,8 @@ import { NOBODY, useLooks, type Look } from "./looks";
  */
 type Acting = { status: PhoneStatus; /** What is in the way still, in its order. */ needs: PhoneNeed[]; turn: number };
 const all = new Map<string, Acting>();
+/** What someone would be doing in the page that opened. */
+let coming: ReturnType<typeof setTimeout> | undefined;
 
 const OFF: PhoneStatus = { on: false, ready: false, busy: false, address: null, account: null, needs: null, problem: null };
 const SAMPLE = { address: "https://this-mac.tail1a2b.ts.net", account: "ana@example.com" };
@@ -62,8 +64,9 @@ async function goOn(envId: string) {
 
 /** What was asked of the person was done, wherever it is done. */
 function given(envId: string) {
-  actingOf(envId).needs.shift();
-  say(envId, { busy: true });
+  const done = actingOf(envId).needs.shift();
+  // Turned on, it is the code that is awaited.
+  say(envId, { busy: true, ...(done?.kind === "https" && { needs: null }) });
   void goOn(envId);
 }
 
@@ -84,13 +87,21 @@ export const act: Act = async (method, params, envId, ask) => {
     }
   }
   if (method === "phone_on") await on(id);
-  else if (method !== "phone_status") given(id);
+  else if (method === "phone_allow") {
+    say(id, { busy: true });
+    // As long as a password takes.
+    setTimeout(() => given(id), 2500);
+  } else if (method !== "phone_status") given(id);
   return actingOf(id).status;
 };
 
-const HTTPS: PhoneNeed = { kind: "https", url: "https://login.tailscale.com/admin/dns" };
-/** What it ran into as it was turned on, in the looks where something is missing. */
-const NEEDS: Partial<Record<Look, PhoneNeed[]>> = { https: [HTTPS], permission: [{ kind: "permission", user: "ana", ask: "dialog", command: "sudo tailscale set --operator=ana" }] };
+const HTTPS: PhoneNeed = { kind: "https", url: "https://login.tailscale.com/f/serve?node=nCr3wPh0n3", admin: false };
+/** What it runs into once it is turned on, in the looks where something is missing. */
+const NEEDS: Partial<Record<Look, PhoneNeed[]>> = {
+  https: [HTTPS],
+  httpsAdmin: [{ ...HTTPS, admin: true }],
+  permission: [{ kind: "permission", user: "ana", ask: "dialog", command: "sudo tailscale set --operator=ana" }],
+};
 
 /** How it is in one of the looks. */
 export function showPhone(look: Look) {
@@ -98,8 +109,8 @@ export function showPhone(look: Look) {
   const acting = actingOf(NOBODY);
   acting.turn++;
   acting.needs = [...(NEEDS[look] ?? [])];
-  const [needs] = acting.needs;
-  say(NOBODY, needs ? { ...OFF, on: true, needs } : OFF);
+  clearTimeout(coming);
+  say(NOBODY, OFF);
 }
 
 /** Another machine serves it: its new address, if it is on. Only in a look, for that address is of nobody. */
@@ -108,11 +119,12 @@ export function movePhone(name: string): string | null {
   return say(NOBODY, { address: `https://${name}.tail1a2b.ts.net` }).address;
 }
 
-/** A page of Tailscale was to be opened: here it is as if one had come back from it. */
+/** A page of Tailscale was to be opened: here it is as if what it is for were done in it, in the time that takes. */
 function opened(envId: string): boolean {
   if (envId !== NOBODY && knows(envId, "phone_status")) return false;
-  setTimeout(() => given(envId), 900);
+  clearTimeout(coming);
+  coming = setTimeout(() => given(envId), actingOf(envId).needs[0]?.kind === "https" ? 4500 : 900);
   return true;
 }
 
-usePhone.setState({ opened, });
+usePhone.setState({ opened });

@@ -7,6 +7,7 @@ export type Lack = Exclude<TailscaleLack, "nothing">;
 /** What is pressed for it now. */
 export function pressOf(lack: Lack, step: TailscaleStep | null, problem: string | null): { words: string; go: () => unknown } {
   if (step?.kind === "permission" && step.ask !== "terminal") return { words: `Let ${step.user} change it too`, go: allowTailscale };
+  if (step?.kind === "installer") return { words: "Open the installer again", go: installTailscale };
   const go = lack === "missing" ? installTailscale : signInToTailscale;
   if (problem && !step) return { words: "Try again", go };
   return { words: lack === "missing" ? "Install Tailscale" : "Sign in to Tailscale", go };
@@ -17,24 +18,30 @@ export const isOutside = (step: TailscaleStep | null) => step?.kind === "install
 /** It waits for the person to press. */
 export const isAsking = (step: TailscaleStep | null) => step?.kind === "permission" && step.ask !== "terminal";
 
-/** What the button doesn't say of it. */
-export function saysOf(step: TailscaleStep): string | null {
-  switch (step.kind) {
+/** What is awaited now, in the button's place. No step: it was only just pressed, or its page opened, on a computer that can't be asked how it goes. */
+export function waitOf(lack: Lack, step: TailscaleStep | null, asked: boolean): { text: string; part?: number | null } {
+  switch (step?.kind) {
+    case undefined:
+      if (!asked) return { text: "Waiting for Tailscale" };
+      return { text: lack === "missing" ? "Downloading" : "Connecting" };
     case "downloading":
-      return step.percent === null ? "Downloading" : `Downloading, ${step.percent}%`;
+      return { text: "Downloading", part: step.percent === null ? null : step.percent / 100 };
     case "installer":
-      return "Continue in the installer that opened";
+      return { text: "Continue in the installer that opened" };
     case "installing":
-      return step.asks ? "It asks for your password, to install Tailscale and let you change it" : "Installing";
+      // The one password is for both.
+      return { text: step.asks ? "Enter your password to install and manage it" : "Installing" };
     case "command":
-      return "Run this in a terminal:";
+      return { text: "Run this in a terminal" };
     case "allowing":
-      return "Allow Tailscale in System Settings when macOS asks";
+      return { text: "Allow Tailscale in System Settings" };
     case "permission":
-      return step.ask === "terminal" ? "Only an administrator can change Tailscale. Run this once:" : "Only an administrator can change Tailscale on this computer";
+      if (step.ask === "terminal") return { text: "Run this once, as an administrator" };
+      return { text: step.ask === "dialog" ? "Enter your password to change it" : "Connecting" };
     case "connecting":
+      return { text: "Connecting" };
     case "signIn":
-      return null;
+      return { text: "Waiting for you to sign in" };
   }
 }
 

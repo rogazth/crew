@@ -57,6 +57,14 @@ async function does(method: Asked, envId: string): Promise<PhoneStatus | null> {
   }
 }
 
+/** What a press of «Show code» may still open by itself, once each: Tailscale's page for HTTPS, and the system's question to let them change it. */
+type Itself = "https" | "permission";
+const itself = new Set<Itself>();
+export const codeAsked = () => void itself.add("https").add("permission");
+export const opensItself = (what: Itself) => itself.has(what);
+/** Answers whether it is to be opened now: that was the only time for this press. */
+export const forThisPress = (what: Itself) => itself.delete(what);
+
 export const turnPhoneOn = (envId: string) => does("phone_on", envId);
 export const allowPhone = (envId: string) => does("phone_allow", envId);
 

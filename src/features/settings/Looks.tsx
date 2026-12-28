@@ -1,5 +1,6 @@
 import { useLooks, type Look } from "../../state/looks";
 import { goInSettings, useSettings } from "../../state/settings";
+import { codeAsked } from "../../state/phone";
 import { LookCorner } from "../../kit/LookCorner";
 import { PRETENDS } from "../../lib/pretend";
 import { PHONE } from "./phone/OnPhone";
@@ -18,11 +19,12 @@ const LOOKS: { value: Look; label: string; head?: string }[] = [
   { value: "installFails", label: "Tailscale install fails" },
   { value: "signedOut", label: "Signed out of Tailscale" },
   { value: "https", label: "HTTPS is off", head: "Phone" },
+  { value: "httpsAdmin", label: "HTTPS needs an admin" },
   { value: "permission", label: "Needs permission" },
 ];
 
-/** They are of the phone's dialog, so they open it. */
-const IN_PHONE: readonly Look[] = ["https", "permission"];
+/** They are of the phone's dialog, so they open it, as «Show code» does. */
+const IN_PHONE: readonly Look[] = ["https", "httpsAdmin", "permission"];
 
 /** To see Devices in the ways that can't be brought about at will. Only while the window is developed: to take it out, this file and where it is used
  *  go, and state/looks.ts with them. */
@@ -31,8 +33,10 @@ export function Looks() {
   const acts = useLooks((state) => state.acts);
   const show = (next: Look) => {
     acts?.show(next);
-    if (IN_PHONE.includes(next)) goInSettings(PHONE);
-    else if (useSettings.getState().inside === PHONE) goInSettings(null);
+    if (IN_PHONE.includes(next)) {
+      codeAsked();
+      goInSettings(PHONE);
+    } else if (useSettings.getState().inside === PHONE) goInSettings(null);
   };
   return (
     acts && (

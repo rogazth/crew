@@ -9,6 +9,9 @@ const BACK_MS = 3000;
 export function useElsewhere(of: string, opens = false): [awaited: boolean, open: (go: () => void) => void] {
   const [opened, setOpened] = useState<string | null>(null);
   const [left, setLeft] = useState<string | null>(null);
+  // Once that is another, it is over: back to this one later, it is not awaited still.
+  if (opened !== null && opened !== of) setOpened(null);
+  if (left !== null && left !== of) setLeft(null);
   const front = useSyncExternalStore(onFront, isInFront);
   const awaited = opened === of || (opens && left !== of);
   useEffect(() => {
