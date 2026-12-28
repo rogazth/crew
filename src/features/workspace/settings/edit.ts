@@ -31,9 +31,12 @@ keepThroughReload(
 
 export const type = (typed: Typed | null) => useEdit.setState({ typed, asking: null });
 
+/** Whether leaving would lose something. */
+export const wouldLose = () => isChanged(useEdit.getState().typed);
+
 /** Goes on, once there is nothing typed to lose. Whether it went at once. */
 export function leaving(go: () => void): boolean {
-  if (isChanged(useEdit.getState().typed)) {
+  if (wouldLose()) {
     // If the person stays, they are back at what is typed, which is never inside of anything.
     if (useSettings.getState().inside !== null) goInSettings(null);
     useEdit.setState({ asking: go });

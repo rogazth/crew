@@ -2,7 +2,9 @@ import { Suspense, useEffect, type CSSProperties } from "react";
 import { Palette } from "../features/palette/Palette";
 import { SettingsPage } from "../features/settings/SettingsPage";
 import { SettingsSide } from "../features/settings/SettingsSide";
+import { FOR_WORKSPACE } from "../features/settings/sections";
 import { openNewWorkspace } from "../features/workspace/new/open";
+import { WorkspaceSection, WorkspaceSections } from "../features/workspace/settings/onPhone";
 import { Boundary, FailedPlace } from "../kit/Failed";
 import { IconButton } from "../kit/IconButton";
 import { crewHost } from "../lib/host";
@@ -71,7 +73,9 @@ export function Shell() {
   const tight = useMedia(TIGHT) || phone;
   const workspaceId = useWorkspaces((state) => state.activeId);
   // Over the middle and the right side, which stay as they are, as wide as they were.
-  const inSettings = useSettings((state) => state.open && state.of === "app");
+  const inSettings = useSettings((state) => state.open && (state.of === "app" || phone));
+  // The last ones that were, which are still seen as they go.
+  const ofWorkspace = useSettings((state) => state.of === "workspace") && phone;
 
   useShortcuts();
   useEffect(() => {
@@ -110,7 +114,7 @@ export function Shell() {
           <div inert={!inSettings}>
             <Boundary what="side:app" fallback={(retry) => <SideFailed onRetry={retry} />}>
               <Suspense fallback={<div className="win-head" />}>
-                <SettingsSide />
+                {ofWorkspace ? <WorkspaceSections shared={FOR_WORKSPACE} /> : <SettingsSide />}
               </Suspense>
             </Boundary>
           </div>
@@ -119,8 +123,8 @@ export function Shell() {
       <aside aria-label="Right side" className="win-panel" inert={panelAt === "off" || inSettings}>
         {workspaceId && !phone && <Panel workspaceId={workspaceId} />}
       </aside>
-      <Sheet>
-        {inSettings && <SettingsPage alone={!sideOn && !phone} />}
+      <Sheet open={inSettings}>
+        {inSettings && (ofWorkspace ? <WorkspaceSection shared={FOR_WORKSPACE} /> : <SettingsPage alone={!sideOn && !phone} />)}
       </Sheet>
       <span aria-hidden className="win-cap" data-of="side" />
       <span aria-hidden className="win-cap" data-of="panel" />

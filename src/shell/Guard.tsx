@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Pictures } from "../features/pictures/Pictures";
 import { Boundary, FailedCard, FailedPlace } from "../kit/Failed";
-import { closeSettings, useSettings } from "../state/settings";
+import { closeSettings } from "../state/settings";
 import { useEscape } from "../state/subviews";
 import { leavePictures, useViewer } from "../state/viewer";
 
@@ -25,8 +25,7 @@ export function PicturesOver() {
 }
 
 /** Settings, over the middle and the right side, with what it takes their place with when it cannot be shown. */
-export function Sheet({ children }: { children: ReactNode }) {
-  const open = useSettings((state) => state.open && state.of === "app");
+export function Sheet({ open, children }: { open: boolean; children: ReactNode }) {
   return (
     <Boundary what="sheet:app" of={open} fallback={(retry) => open && <FailedSheet onRetry={retry} />}>
       {children}

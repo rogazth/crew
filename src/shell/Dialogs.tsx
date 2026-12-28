@@ -7,6 +7,8 @@ import { WorkspaceSettings } from "../features/workspace/settings/WorkspaceSetti
 import { closeNewWorkspace, useMaking } from "../features/workspace/new/open";
 import { leaveNewBot, useNewBot } from "../state/newBots";
 import { discardNewRoutine, useNewRoutine } from "../state/newRoutines";
+import { PHONE } from "../lib/media";
+import { useMedia } from "../kit/useMedia";
 import { shutProfile, useBotOpen } from "../state/profiles";
 import { closeSettings, useSettings } from "../state/settings";
 import { Over } from "./Guard";
@@ -16,6 +18,8 @@ export function Dialogs() {
   const bot = useNewBot((state) => state.draft !== null);
   const profile = useBotOpen((state) => state.open !== null);
   const settings = useSettings((state) => state.open && state.of === "workspace");
+  // There they are pages, as the app's own are (Shell.tsx).
+  const phone = useMedia(PHONE);
   const routine = useNewRoutine((state) => state.draft !== null);
   const workspace = useMaking((state) => state.open);
   return (
@@ -26,9 +30,11 @@ export function Dialogs() {
       <Over what="bot" title="Could not show this bot" open={profile} onClose={shutProfile}>
         <Bot />
       </Over>
-      <Over what="workspace-settings" title="Could not show the workspace settings" open={settings} onClose={closeSettings}>
-        <WorkspaceSettings shared={FOR_WORKSPACE} />
-      </Over>
+      {!phone && (
+        <Over what="workspace-settings" title="Could not show the workspace settings" open={settings} onClose={closeSettings}>
+          <WorkspaceSettings shared={FOR_WORKSPACE} />
+        </Over>
+      )}
       <Over what="new-routine" title="Could not show the new routine" open={routine} onClose={discardNewRoutine}>
         <NewRoutine />
       </Over>

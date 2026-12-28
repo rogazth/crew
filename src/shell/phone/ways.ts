@@ -1,8 +1,11 @@
 import { sectionOf } from "../../features/settings/sections";
+import { useInside, type Inside } from "../../features/workspace/pages/inside";
+import { leaving, wouldLose } from "../../features/workspace/settings/edit";
+import { sectionIn } from "../../features/workspace/settings/sections";
 import { closeDrawer, drawersOpen, onDrawer } from "../../kit/drawers";
 import { matches, onMedia, PHONE } from "../../lib/media";
 import { closeOver, endPeek, startPeek, useFrame } from "../../state/frame";
-import { closeSettings, stepOutOfSettings, useSettings } from "../../state/settings";
+import { closeSettings, useSettings } from "../../state/settings";
 import { goBack, showInside, subviewOf, useSubviews } from "../../state/subviews";
 import { activeTab, openTab, sidesOf, useTabs } from "../../state/tabs";
 import { activateWorkspace, useWorkspaces } from "../../state/workspaces";
@@ -17,7 +20,9 @@ import { fateOf, LIST, moveTo, same, type Fate, type Screen, type Step } from ".
 type Kept = { i: number; way: Step[]; /** How many drawers were over it. */ drawers: number };
 
 const START: Kept = { i: 0, way: [{ screen: LIST, at: 0 }], drawers: 0 };
-const keptIn = (state: unknown): Kept => ((state as Partial<Kept> | null)?.way ? (state as Kept) : START);
+/** One that a page of before left may have less in its screens. */
+const isWhole = ({ screen }: Step) => screen.on !== "settings" || screen.path !== undefined;
+const keptIn = (state: unknown): Kept => ((state as Partial<Kept> | null)?.way?.every(isWhole) ? (state as Kept) : START);
 
 /** Where the browser's history is. */
 let at: Kept = START;
@@ -45,11 +50,24 @@ function pageNow(): Screen | null {
   return { on: "page", workspaceId: activeId, tab, inside: view && view.id !== null ? { id: view.id, within: view.within } : null };
 }
 
+const spaceOf = (id: string) => useWorkspaces.getState().list.find((space) => space.id === id);
+
+/** The settings that are open, the app's or a workspace's. */
+function settingsNow(list: boolean): Screen | null {
+  const { open, of, section, inside, errand } = useSettings.getState();
+  if (!open) return null;
+  const { screen } = at.way.at(-1)!;
+  // They are of the one they were opened for: deleted from there, another is on screen before they close.
+  const workspace = of === "app" ? null : ((screen.on === "settings" && screen.workspace) || useWorkspaces.getState().activeId);
+  if (of === "workspace" && !workspace) return null;
+  if (list) return { on: "settings", workspace, section: null, inside: null, path: [], errand };
+  const id = workspace ? sectionIn(spaceOf(workspace)?.home ?? false, section) : sectionOf(section).id;
+  return { on: "settings", workspace, section: id, inside, path: workspace && id === "context" && inside === "repository" ? useInside.getState().path : [], errand };
+}
+
 function now(): Screen | null {
   const list = useFrame.getState().peek === "yes";
-  const { open, of, section, inside, errand } = useSettings.getState();
-  if (open && of === "app") return list ? { on: "settings", section: null, inside: null, errand } : { on: "settings", section: sectionOf(section).id, inside, errand };
-  return list ? LIST : pageNow();
+  return settingsNow(list) ?? (list ? LIST : pageNow());
 }
 
 const viewOf = (screen: Screen | null) =>
@@ -57,9 +75,13 @@ const viewOf = (screen: Screen | null) =>
 
 function fateNow(from: Screen, to: Screen): Fate {
   if (from.on === "settings") {
-    if (to.on === "settings") return from.section !== to.section || from.inside === null ? "stays" : to.inside === null ? "gone" : "became";
-    // Closed, and nothing else was opened.
-    return behind && same(to, behind, nameNow) ? "gone" : "stays";
+    if (to.on === "settings") {
+      if (from.workspace !== to.workspace || from.section !== to.section || from.inside === null) return "stays";
+      if (from.inside === to.inside) return to.path.length < from.path.length ? "gone" : "stays";
+      return to.inside === null ? "gone" : "became";
+    }
+    // Closed, and nothing else was opened, or with the workspace they were of.
+    return (behind && same(to, behind, nameNow)) || (from.workspace && !spaceOf(from.workspace)) ? "gone" : "stays";
   }
   if (from.on === "list" || to.on !== "page") return "stays";
   const key = nameNow(from.tab.key);
@@ -135,18 +157,20 @@ function tell() {
 
 /** Puts a screen on, as it was left. */
 function show(screen: Screen) {
-  const { open, of, errand } = useSettings.getState();
   if (screen.on === "settings") {
-    const { section, inside } = screen;
+    const here = now();
+    // What it is come back to for has the keys, and the light.
+    if (here && same(here, screen)) return;
+    const { workspace, section, inside, path, errand } = screen;
     if (section === null) startPeek(true);
     else endPeek();
+    if (workspace) activateWorkspace(workspace);
+    const { path: was } = useInside.getState();
+    if (was.join() !== path.join()) useInside.setState({ path: [...path] as Inside[], back: path.length < was.length });
     const from = useSettings.getState().inside;
-    return useSettings.setState({ open: true, of: "app", section, errand: screen.errand, inside, from: inside === null ? from : null });
+    return useSettings.setState({ open: true, of: workspace ? "workspace" : "app", section, errand, inside, from: inside === null ? from : null });
   }
-  if (open && of === "app") {
-    if (errand === null) closeSettings();
-    else stepOutOfSettings();
-  }
+  closeSettings();
   if (screen.on === "list") return startPeek(true);
   activateWorkspace(screen.workspaceId);
   if (screen.tab.kind === "place") showInside(screen.workspaceId, screen.tab.place, screen.inside?.id ?? null, screen.inside?.within ?? null);
@@ -155,15 +179,23 @@ function show(screen: Screen) {
   openTab(screen.workspaceId, held ?? screen.tab);
 }
 
-/** What was open there is no more, as a session that was deleted. */
+/** What was open there is no more, as a session that was deleted, or its workspace. */
 const isGone = (screen: Screen) => {
-  if (screen.on !== "page" || screen.tab.kind !== "session") return false;
+  if (screen.on !== "page") return false;
+  // Before they are read there is none.
+  if (useWorkspaces.getState().list.length > 0 && !spaceOf(screen.workspaceId)) return true;
+  if (screen.tab.kind !== "session") return false;
   const key = nameNow(screen.tab.key);
   return !sidesOf(useTabs.getState(), screen.workspaceId).middle.tabs.some((tab) => tab.key === key);
 };
 
+/** What is typed in a section of a workspace's settings and not saved. What is open inside it loses none of it. */
+const typedIn = (screen: Screen | null) => screen?.on === "settings" && screen.workspace !== null && screen.section !== null && screen.inside === null && wouldLose();
+const holds = () => viewOf(now())?.view.edit != null || typedIn(now());
+
 /** What is typed there and not saved is asked about before it is left. */
 function asks(): boolean {
+  if (typedIn(now())) return !leaving(goBackScreen);
   const here = viewOf(now());
   if (!here?.view.edit) return false;
   goBack(here.workspaceId, here.place);
@@ -209,7 +241,7 @@ function came(event: PopStateEvent) {
     // Something else was opened since: it goes over what was come back to.
     if (here && was.from && !same(here, was.from, nameNow)) return follow("stays");
   } else {
-    if (!same(from, screen, nameNow) && older && viewOf(now())?.view.edit) {
+    if (!same(from, screen, nameNow) && older && holds()) {
       going = { to: "ask" };
       return window.history.go(at.i - to.i);
     }
@@ -251,13 +283,13 @@ export function startWays() {
   });
   useSettings.subscribe((state, before) => {
     // They start from their sections, or from the one that was asked for.
-    if (matches(PHONE) && !going && state.open && state.of === "app" && !(before.open && before.of === "app")) {
+    if (matches(PHONE) && !going && state.open && !(before.open && before.of === state.of)) {
       if (state.section === null) startPeek(true);
       else endPeek();
     }
     tell();
   });
-  for (const store of [useSubviews, useFrame, useWorkspaces]) (store.subscribe as (heard: () => void) => void)(tell);
+  for (const store of [useSubviews, useFrame, useWorkspaces, useInside]) (store.subscribe as (heard: () => void) => void)(tell);
   onDrawer(stepIn);
   watchEdges();
   window.addEventListener("popstate", came);

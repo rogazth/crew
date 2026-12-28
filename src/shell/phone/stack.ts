@@ -4,8 +4,8 @@ import type { Tab } from "../../state/tabs";
 export type Screen =
   /** The sidebar, which is under all of them. */
   | { on: "list" }
-  /** The app's settings: their sections (null), or one of them, and what is open inside it. */
-  | { on: "settings"; section: string | null; inside: string | null; errand: string | null }
+  /** Settings, the app's (null) or a workspace's: their sections (null), or one of them, what is open inside it, and what is open in that in turn. */
+  | { on: "settings"; workspace: string | null; section: string | null; inside: string | null; path: readonly string[]; errand: string | null }
   /** What the desktop has in a tab. `inside`: what is open of a place, and what that is within; null for its list. */
   | { on: "page"; workspaceId: string; tab: Tab; inside: { id: string; within: string | null } | null };
 
@@ -16,7 +16,8 @@ export const LIST: Screen = { on: "list" };
 
 /** What was asked for while a machine makes it is the same page as what it made: `now` says what a tab goes by since. */
 export function same(one: Screen, other: Screen, now: (key: string) => string = (key) => key): boolean {
-  if (one.on === "settings") return other.on === "settings" && one.section === other.section && one.inside === other.inside;
+  if (one.on === "settings")
+    return other.on === "settings" && one.workspace === other.workspace && one.section === other.section && one.inside === other.inside && one.path.join() === other.path.join();
   if (one.on === "list" || other.on !== "page") return one.on === other.on;
   return one.workspaceId === other.workspaceId && now(one.tab.key) === now(other.tab.key) && one.inside?.id === other.inside?.id;
 }
@@ -33,6 +34,9 @@ export function moveTo(way: readonly Step[], now: Screen, fate: Fate, name?: (ke
   if (same(way[last]!.screen, now, name)) return null;
   if (now.on === "list") return { to: "back", step: 0 };
   const under = way[last - 1];
+  // Back at what they went to the app's own from, or at the start of what was open in it, however far in.
+  const was = now.on === "settings" && way[last]!.screen.on === "settings" ? way.findLastIndex(({ screen }) => same(screen, now)) : -1;
+  if (was >= 0) return { to: "back", step: was };
   // Closed whole, whatever was open of them.
   if (fate === "gone" && way[last]!.screen.on === "settings" && now.on !== "settings") return { to: "back", step: Math.max(0, way.findLastIndex(({ screen }) => screen.on !== "settings")) };
   if (under && (fate === "gone" || same(under.screen, now, name))) return { to: "back", step: last - 1 };

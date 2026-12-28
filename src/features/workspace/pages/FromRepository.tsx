@@ -64,18 +64,14 @@ export function FromRepository({ envId, onDone, onAdd, children, ...pick }: From
     if (ready) goToList();
   }, [ready]);
   const at = path.at(-1);
+  // What the person was asked for there waits no longer than it is open, whatever took them out of it.
+  useEffect(() => (at === "another" ? () => useGits.getState().ways?.leave() : undefined), [at]);
   const page = (title: string | null, body: ReactNode) =>
     children({
       at: `${path.length} ${at ?? "list"}`,
       title,
       back,
-      onBack:
-        at === undefined
-          ? null
-          : () => {
-              if (at === "another") useGits.getState().ways?.leave();
-              stepOut();
-            },
+      onBack: at === undefined ? null : () => void stepOut(),
       children: body,
     });
   switch (at) {

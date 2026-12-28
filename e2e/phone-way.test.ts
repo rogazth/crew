@@ -134,7 +134,7 @@ test("every title is in the same place, under one way back", async () => {
   }
   await inSide("Settings");
   await look("Settings");
-  for (const name of ["Connectors", "Machines", "Providers"]) {
+  for (const name of ["Connectors", "Devices", "Providers"]) {
     await sections().getByRole("button", { name, exact: true }).tap();
     await look(name);
     await back();
@@ -179,6 +179,107 @@ test("what was changed and not saved is asked about before it is left", async ()
   await wayIs("list", "page place:services");
   await back();
   await wayIs("list");
+});
+
+const spaceSections = () => phone.getByRole("navigation", { name: "Workspace settings" });
+const inSpace = async (name: string) => {
+  await spaceSections().getByRole("button", { name, exact: true }).tap();
+  await phone.getByRole("heading", { name, level: 1 }).waitFor();
+};
+
+test("a workspace's settings are screens as the app's own are, each under the one way back", async () => {
+  await inSide("Workspace settings");
+  await wayIs("list", "settings");
+  const places = new Set((await title()).map((one) => one.split(" ").at(-1)));
+  await photo("workspace-settings");
+  for (const name of ["General", "Context", "Connectors", "Rules", "Machines"]) {
+    await inSpace(name);
+    await wayIs("list", "settings", `settings ${name.toLowerCase()}`);
+    const [only, ...more] = await title();
+    assert.deepEqual([only!.startsWith(name), more], [true, []]);
+    places.add(only!.split(" ").at(-1));
+    assert.equal(await phone.getByRole("dialog").count(), 0, "it is no drawer");
+    assert.equal(await phone.getByRole("button", { name: /^Back/ }).filter({ visible: true }).count(), 1, `${name}: one way back`);
+    await photo(`workspace-${name.toLowerCase()}`);
+    await back();
+    await wayIs("list", "settings");
+  }
+  assert.equal(places.size, 1, `every title is in one place: ${[...places].join(" and ")}`);
+  await back();
+  await wayIs("list");
+});
+
+test("what is open inside a section of them is a screen of its own, however far in", async () => {
+  await inSide("Workspace settings");
+  await inSpace("Context");
+  await button("Add").tap();
+  await phone.getByRole("menuitem", { name: /repository/i }).or(phone.getByRole("option", { name: /repository/i })).first().tap();
+  await phone.getByRole("heading", { name: "Add repository", level: 1 }).waitFor();
+  await wayIs("list", "settings", "settings context", "settings context inside");
+  await back();
+  await phone.getByRole("heading", { name: "Context", level: 1 }).waitFor();
+  await wayIs("list", "settings", "settings context");
+  await back();
+  await back();
+  await wayIs("list");
+});
+
+test("what is typed there and not saved is asked about, by the button and by the phone's own way back", async () => {
+  await inSide("Workspace settings");
+  await inSpace("General");
+  const name = phone.getByRole("textbox", { name: "Name", exact: true });
+  const was = await name.inputValue();
+  const question = phone.getByRole("alertdialog", { name: "Discard changes?" });
+  await name.fill("Another name");
+  await back();
+  await question.waitFor();
+  await phone.waitForTimeout(500);
+  await photo("workspace-discard");
+  await button("Keep editing").tap();
+  await question.waitFor({ state: "hidden" });
+  assert.equal(await name.inputValue(), "Another name");
+  await phone.evaluate(() => history.back());
+  await question.waitFor();
+  await phone.waitForTimeout(500);
+  await button("Discard").tap();
+  await wayIs("list", "settings");
+  await inSpace("General");
+  assert.equal(await name.inputValue(), was, "it was let go of");
+  // Loaded again, it is where it was.
+  await phone.reload();
+  await phone.getByRole("heading", { name: "General", level: 1 }).waitFor();
+  await wayIs("list", "settings", "settings general");
+  await back();
+  await wayIs("list", "settings");
+  await back();
+  await wayIs("list");
+});
+
+test("a new connector is got for a workspace in the app's settings, and going back is to the workspace's", async () => {
+  await inSide("Workspace settings");
+  await inSpace("Connectors");
+  // Every one there is is in it already, so Add is of a new one.
+  await button("Add").tap();
+  await wayIs("list", "settings", "settings connectors", "settings connectors");
+  await back();
+  await phone.getByRole("main", { name: "Workspace settings" }).waitFor();
+  await wayIs("list", "settings", "settings connectors");
+  await back();
+  await back();
+  await wayIs("list");
+});
+
+test("a workspace deleted from its settings leaves the person at the list", async () => {
+  await crew.request("workspace_create", { name: "To delete", path: await crew.makeRepo("to-delete") });
+  await side().getByRole("button", { name: /^app/ }).first().tap();
+  await phone.getByRole("dialog").or(phone.getByRole("menu")).getByText("To delete", { exact: true }).tap();
+  await inSide("Workspace settings");
+  await inSpace("General");
+  await button("Delete workspace").tap();
+  await button("Delete").tap();
+  await wayIs("list");
+  await phone.getByRole("main", { name: "Workspace settings" }).waitFor({ state: "detached" });
+  assert.deepEqual(opened.errors, []);
 });
 
 test("what was typed in a chat is there after going back, and what is opened from it goes back to it", async () => {

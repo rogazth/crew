@@ -3,7 +3,7 @@ import type { Tab } from "../../state/tabs";
 import { fateOf, LIST, moveTo, same, type Screen, type Step } from "./stack";
 
 const page = (key: string, inside: string | null = null, workspaceId = "w"): Screen => ({ on: "page", workspaceId, tab: { key } as Tab, inside: inside === null ? null : { id: inside, within: null } });
-const settings = (section: string | null, inside: string | null = null): Screen => ({ on: "settings", section, inside, errand: null });
+const settings = (section: string | null, inside: string | null = null, workspace: string | null = null, path: string[] = []): Screen => ({ on: "settings", workspace, section, inside, path, errand: null });
 const way = (...screens: Screen[]): Step[] => screens.map((screen, at) => ({ screen, at }));
 
 describe("a screen", () => {
@@ -14,6 +14,8 @@ describe("a screen", () => {
     expect(same(page("place:services"), page("place:services", null, "other"))).toBe(false);
     expect(same(settings("machines"), settings("machines", "here"))).toBe(false);
     expect(same(LIST, settings(null))).toBe(false);
+    expect(same(settings("machines"), settings("machines", null, "w"))).toBe(false);
+    expect(same(settings("context", "repository", "w"), settings("context", "repository", "w", ["accounts"]))).toBe(false);
   });
   it("is the same one under the name it goes by since", () => {
     expect(same(page("new"), page("session:a"), (key) => (key === "new" ? "session:a" : key))).toBe(true);
@@ -40,6 +42,15 @@ describe("the way", () => {
   });
   it("leaves the settings whole, however far in", () => {
     expect(moveTo(way(LIST, page("session:a"), settings("machines"), settings("machines", "here")), page("session:a"), "gone")).toEqual({ to: "back", step: 1 });
+  });
+  it("goes to the app's settings from a workspace's, and back to them from however far in", () => {
+    const from = way(LIST, settings(null, null, "w"), settings("connectors", null, "w"));
+    expect(moveTo(from, settings("connectors"), "stays")).toEqual({ to: "on" });
+    expect(moveTo([...from, ...way(settings("connectors"), settings("connectors", "notes"))], settings("connectors", null, "w"), "stays")).toEqual({ to: "back", step: 2 });
+  });
+  it("goes back to the start of what was open in a section, from any step of it", () => {
+    const inside = (...path: string[]) => settings("context", "repository", "w", path);
+    expect(moveTo(way(LIST, settings("context", null, "w"), inside(), inside("accounts"), inside("accounts", "another")), inside(), "gone")).toEqual({ to: "back", step: 2 });
   });
   it("puts what something became in its place", () => {
     expect(moveTo(way(LIST, page("place:services", "new")), page("place:services", "a"), "became")).toEqual({ to: "place" });
