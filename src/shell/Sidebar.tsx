@@ -6,11 +6,9 @@ import { Icon } from "../kit/Icon";
 import { IconButton } from "../kit/IconButton";
 import { Row } from "../kit/Row";
 import { Thing } from "../kit/Thing";
-import * as things from "../kit/things.pretend";
 import { endPeek } from "../state/frame";
 import { usePlacesIn } from "../state/machineCan";
 import { matches, PHONE } from "../lib/media";
-import { PRETENDS } from "../lib/pretend";
 import { openSettings } from "../state/settings";
 import { goBack, showInside, subviewOf, useSubviews } from "../state/subviews";
 import { activeTab, openPlace, stripOf, useTabs, type Place } from "../state/tabs";
@@ -71,11 +69,8 @@ export function Sidebar({ workspaceId }: { workspaceId: string | null }) {
   );
 }
 
-const useDrawn: () => boolean = PRETENDS ? things.useInSidebar : () => true;
-
 function Places({ workspaceId }: { workspaceId: string }) {
   const places = usePlacesIn(workspaceId);
-  const drawn = useDrawn();
   const open = useTabs((state) => {
     const tab = activeTab(stripOf(state, workspaceId));
     return tab.kind === "place" ? tab.place : null;
@@ -91,7 +86,7 @@ function Places({ workspaceId }: { workspaceId: string }) {
   return (
     <nav aria-label="Places" className="flex-none">
       {places.map((place) => (
-        <Row key={place} lead={drawn ? <Thing name={place} size={16} /> : <Icon name={PLACE[place].icon} />} name={PLACE[place].name} current={place === open} onClick={() => go(place)} />
+        <Row key={place} lead={<Thing name={place} size={16} />} name={PLACE[place].name} current={place === open} onClick={() => go(place)} />
       ))}
     </nav>
   );
