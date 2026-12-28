@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "../../../kit/Button";
 import { Dialog, DialogBack, DialogFoot, DialogTitle } from "../../../kit/Dialog";
 import { StepStage } from "../../../kit/Steps";
@@ -34,10 +34,17 @@ export function AddMachine({ open }: { open: boolean }) {
   // It goes on that workspace, unless it was found out that it can’t.
   const goesOn = errand !== null && (PRETENDS || shares !== false);
 
+  // While it is set up it is as high as what it comes from, also once something failed: it does not shrink to grow again.
+  const step = useRef<HTMLDivElement>(null);
+  const [from, setFrom] = useState(0);
+
   const end = async () => (await endAdding(errand)) && shut();
   const go = () => {
     if (stage === "done") void end();
-    else if (able) void setUp();
+    else if (able) {
+      setFrom(step.current!.offsetHeight);
+      void setUp();
+    }
   };
   const back = () => void chooseAgain();
   return (
@@ -88,9 +95,11 @@ export function AddMachine({ open }: { open: boolean }) {
       asks={none}
       goesOn={() => useAdding.getState().made !== null || useSettings.getState().of === "workspace"}
     >
-      <StepStage of={stage} back={stage === "choose"}>
-        {stage === "choose" ? <ChooseStep onGo={go} /> : stage === "setup" ? <SetupStep onGo={go} /> : <ReadyStep onGo={go} />}
-      </StepStage>
+      <div ref={step}>
+        <StepStage of={stage} back={stage === "choose"}>
+          {stage === "choose" ? <ChooseStep onGo={go} /> : stage === "setup" ? <SetupStep high={from} onGo={go} /> : <ReadyStep onGo={go} />}
+        </StepStage>
+      </div>
     </Dialog>
   );
 }

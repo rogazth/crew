@@ -7,16 +7,20 @@ import { useAdding } from "../../../state/machineAdding";
 import { Step } from "./Step";
 
 /** What is done on it, as it is done. What stops it is said in the person's words, with what they can do. */
-export function SetupStep({ onGo }: { onGo: () => void }) {
+export function SetupStep({ high, onGo }: { /** At least, in px. */ high: number; onGo: () => void }) {
   const { steps, trouble } = useAdding();
   return (
-    <Step onGo={onGo}>
+    <div style={{ minHeight: high }} className="flex flex-col">
       {trouble ? (
-        <Mending trouble={trouble} />
+        <Step onGo={onGo}>
+          <Mending trouble={trouble} />
+        </Step>
       ) : (
-        <WaitLine {...doingNow(steps)} />
+        <div className="flex min-w-0 flex-1 items-center justify-center px-5">
+          <WaitLine {...doingNow(steps)} />
+        </div>
       )}
-    </Step>
+    </div>
   );
 }
 

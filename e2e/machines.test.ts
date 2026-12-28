@@ -212,6 +212,7 @@ test("the page of one: what it uses, with what was before, and the services that
 });
 
 test("what goes wrong says what to do, asks for what only the person knows, and is tried again", async () => {
+  await openDevices();
   await page().getByRole("button", { name: "Add computer" }).click();
   await found().first().waitFor();
   assert.deepEqual((await found().allInnerTexts()).map((text) => text.split("\n")[0]), ["studio", "falcon", "mini"], "the computers in Tailscale, and no phone");
@@ -244,10 +245,15 @@ test("what goes wrong says what to do, asks for what only the person knows, and 
   await next("Back").click();
   assert.equal(await found().nth(1).getAttribute("aria-checked"), "true", "it is still the one");
   await willBe({ waits: true });
+  const high = async () => (await adding().boundingBox())!.height;
+  // It gets there as it moves.
+  let before = 0;
+  await waitFor(async () => before === (before = await high()), { message: "it is as high as what can be chosen" });
   await next("Continue").click();
   // In one line: what is done now, and how much of it.
   await adding().getByRole("status").getByText("Installing").waitFor();
   await adding().getByText("37%").waitFor();
+  assert.equal(await high(), before, "it does not shrink meanwhile");
   await shot("add-setup");
   await press("Escape");
   await adding().waitFor({ state: "detached" });
