@@ -69,6 +69,7 @@ type Between = { from: MachineNow; to: MachineNow; onGo: () => void };
 function Asked({ from, to, machines, onGo }: { from: MachineNow; to: MachineNow | undefined; machines: readonly MachineNow[]; onGo: () => void }) {
   const phone = usePhoneStatus()?.on;
   const here = useSaidHere();
+  const starts = (from.standing === "on" ? from : machines.find(({ standing }) => standing === "on"))?.id;
   return (
     <Step line="It keeps your workspaces and connectors for all your devices" onGo={onGo}>
       <Card role="radiogroup" aria-label="Main computer" className="max-h-80 flex-none overflow-y-auto [scrollbar-width:none]">
@@ -81,6 +82,7 @@ function Asked({ from, to, machines, onGo }: { from: MachineNow; to: MachineNow 
             line={local && here ? "This computer" : how}
             on={id === (to ?? from).id}
             disabled={standing !== "on"}
+            first={!to && id === starts}
             onPick={() => useCentralAsk.setState({ to: id })}
           />
         ))}
