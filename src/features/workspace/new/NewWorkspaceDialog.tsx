@@ -1,8 +1,8 @@
 import { useEffect } from "react";
-import { Dialog } from "../../../kit/Dialog";
+import { Dialog, DialogTitle } from "../../../kit/Dialog";
 import { dropZone } from "../../../kit/drop";
 import { NO_ASKS } from "../../../kit/noAsks";
-import { StepBars, StepStage } from "../../../kit/Steps";
+import { StepStage } from "../../../kit/Steps";
 import { keeperOf, readConnectors, useConnectors, type Accounts } from "../../../state/connectors";
 import { useMachineChoices } from "../../../state/machines";
 import { typeInFolders, useBrowse } from "../pages/browse";
@@ -16,15 +16,12 @@ import { Made } from "./Made";
 import { NameStep } from "./NameStep";
 import { isMaking } from "./open";
 import { usePageAct } from "./pageAct";
+import { useQuestion } from "./question";
 
 /** How long the accounts still being read are waited for, before going on without the question about them. */
 const WAIT_MS = 800;
 
-const STEPS: readonly { id: Step; name: string }[] = [
-  { id: "name", name: "Name" },
-  { id: "context", name: "Context" },
-  { id: "connectors", name: "Connectors" },
-];
+const STEPS: readonly Step[] = ["name", "context", "connectors"];
 
 /** Nothing to decide with none signed in; what kept them from being read is for that question to say. */
 const askAbout = (accounts: Accounts | undefined) => accounts !== undefined && (accounts.list.length > 0 || Boolean(accounts.problem));
@@ -67,10 +64,11 @@ export default function NewWorkspaceDialog({ open, stays }: { open: boolean; /**
   // On the first question it is what is known so far.
   const asks = step === "name" ? !accounts || askAbout(accounts) : (settled ?? false);
   const steps = asks ? STEPS : STEPS.slice(0, 2);
-  const at = steps.findIndex(({ id }) => id === step);
+  const at = steps.indexOf(step);
   const last = at === steps.length - 1;
   const done = stage === "made" && problem === null;
   const act = usePageAct(envId);
+  const { words, onBack } = useQuestion(envId);
 
   const go = () => {
     const draft = useDraft.getState();
@@ -112,15 +110,15 @@ export default function NewWorkspaceDialog({ open, stays }: { open: boolean; /**
       label="New workspace"
       width={520}
       tall={480}
-      head={<StepBars steps={steps.map(({ name }) => name)} now={done ? steps.length : at} onGo={stage === "draft" ? (to) => goToStep(steps[to]!.id) : null} />}
-      foot={<Foot last={last} act={act} onBack={() => goToStep(steps[at - 1]!.id)} onGo={go} />}
+      head={done ? null : <DialogTitle onBack={onBack}>{words}</DialogTitle>}
+      foot={<Foot last={last} act={act} onBack={() => goToStep(steps[at - 1]!)} onGo={go} />}
       onSubmit={submit}
       onLeave={stays ? null : leave}
       asks={NO_ASKS}
       goesOn={wentInside}
     >
       <StepStage of={done ? "made" : (page ?? step)} back={back && !done}>
-        {done ? <Made /> : step === "name" ? <NameStep onGo={go} /> : step === "context" ? <ContextStep envId={envId} page={page} act={act} /> : <ConnectorsStep accounts={accounts} />}
+        {done ? <Made /> : step === "name" ? <NameStep words={words} onGo={go} /> : step === "context" ? <ContextStep words={words} envId={envId} page={page} act={act} /> : <ConnectorsStep words={words} accounts={accounts} />}
       </StepStage>
     </Dialog>
   );

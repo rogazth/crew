@@ -9,11 +9,11 @@ import { turnAccount, useDraft } from "./draft";
 import { Question } from "./Question";
 
 /** Which of the accounts signed in it can use. */
-export function ConnectorsStep({ accounts }: { /** Nothing until they are read. */ accounts: Accounts | undefined }) {
+export function ConnectorsStep({ words, accounts }: { words: string; /** Nothing until they are read. */ accounts: Accounts | undefined }) {
   const turned = useDraft((state) => state.accounts);
   const locked = useDraft((state) => state.stage !== "draft");
   return (
-    <Question words="What can it use?">
+    <Question words={words}>
       {!accounts && <Waiting />}
       {accounts?.problem && <Note>{accounts.problem}</Note>}
       {accounts && !accounts.problem && accounts.list.length === 0 && <p role="status">Nothing connected yet</p>}

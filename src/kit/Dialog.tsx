@@ -15,7 +15,7 @@ type DialogProps = {
   tall: number;
   /** It is always that high, or as the window lets it: what is in it has parts that take each other's place, each with its own scroll (Page). */
   steady?: boolean;
-  /** Its title, or how far one is. */
+  /** Its title (DialogTitle), or null where what is in it says it. Going by steps, it is what the one that is open asks, and nothing tells which one it is. */
   head: ReactNode;
   /** What stays under all of it (DialogFoot), if there is anything. */
   foot: ReactNode;
@@ -94,7 +94,7 @@ export function Dialog({ open, label, width, tall, steady = false, head, foot, o
           >
             <DrawerGrip />
             <header className="relative z-1 flex flex-none items-start gap-3 pt-3 pr-3 pl-5">
-              <div className="min-w-0 flex-1">{head}</div>
+              <div className="min-h-7 min-w-0 flex-1">{head}</div>
               {onLeave && <Base.Close data-leaves="" render={<IconButton icon="x" label="Close" />} />}
             </header>
             {steady ? (
@@ -152,9 +152,16 @@ function useTurns(asking: boolean) {
   return { stay, hold };
 }
 
-/** What a dialog is, in its head. */
-export function DialogTitle({ children }: { children: ReactNode }) {
-  return <h2 className="truncate pt-[3px] text-name font-strong text-t1">{children}</h2>;
+/** What a dialog is, in its head. `onBack`: it is inside another, and that is the way back to it. */
+export function DialogTitle({ onBack, children }: { onBack?: (() => void) | null; children: ReactNode }) {
+  const title = <h2 className="truncate pt-[3px] text-name font-strong text-t1">{children}</h2>;
+  if (!onBack) return title;
+  return (
+    <div className="flex min-w-0 items-start gap-1">
+      <IconButton icon="back" label="Back" className="-ml-1.5" onClick={onBack} />
+      {title}
+    </div>
+  );
 }
 
 type DialogFootProps = {

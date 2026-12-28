@@ -4,6 +4,9 @@ import { typeInGithub, useGithub } from "./github";
 /** What opens over the list of repositories: the accounts, GitHub's tool to install, or a git of one's own to connect. */
 export type Inside = "accounts" | "tool" | "another";
 
+/** What each is called. */
+export const INSIDE: Record<Inside, string> = { accounts: "Accounts", tool: "GitHub", another: "Another server" };
+
 /** The way there, from the list. `back`: the last step was out of one. */
 export const useInside = create<{ path: Inside[]; back: boolean }>()(() => ({ path: [], back: false }));
 

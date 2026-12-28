@@ -9,7 +9,7 @@ import { Question } from "./Question";
 const UNNAMED = "New workspace";
 
 /** What it is called, and the picture that makes. */
-export function NameStep({ onGo }: { onGo: () => void }) {
+export function NameStep({ words: asks, onGo }: { words: string; onGo: () => void }) {
   const name = useDraft(nameOf);
   const typed = useDraft((state) => state.words);
   const picture = useDraft(pictureOf);
@@ -22,7 +22,7 @@ export function NameStep({ onGo }: { onGo: () => void }) {
     onGo();
   };
   return (
-    <Question words="What is this workspace for?">
+    <Question words={asks}>
       <div onKeyDown={press}>
         <PicturePicker
           name={name.trim() || UNNAMED}

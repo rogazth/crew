@@ -12,7 +12,7 @@ import { AnotherGit } from "../git/AnotherGit";
 import { ConnectGit, GitAccounts, InstallTool } from "../git/ConnectGit";
 import { GitMark } from "../git/GitMark";
 import { landGithub, openGithub, readGithub, typeInGithub, useGithub, type Github } from "./github";
-import { goInto, goToList, startAtList, stepOut, useInside } from "./inside";
+import { INSIDE, goInto, goToList, startAtList, stepOut, useInside } from "./inside";
 import { useRepositories } from "./repositories";
 
 /** What a page to add from does with what it finds. */
@@ -76,10 +76,10 @@ export function FromRepository({ envId, onDone, onAdd, children, ...pick }: From
     });
   switch (at) {
     case "accounts":
-      return page("Accounts", <GitAccounts envId={envId} />);
+      return page(INSIDE.accounts, <GitAccounts envId={envId} />);
     case "tool":
       return page(
-        "GitHub",
+        INSIDE.tool,
         <InstallTool
           envId={envId}
           onInstall={() => {
@@ -89,7 +89,7 @@ export function FromRepository({ envId, onDone, onAdd, children, ...pick }: From
         />,
       );
     case "another":
-      return page("Another server", <AnotherGit />);
+      return page(INSIDE.another, <AnotherGit />);
     default:
       return page(null, <Listed envId={envId} onDone={onDone} onAdd={onAdd} {...pick} />);
   }

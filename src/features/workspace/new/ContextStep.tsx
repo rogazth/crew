@@ -4,10 +4,9 @@ import { FolderArt } from "../../../kit/FolderArt";
 import { FormField } from "../../../kit/Form";
 import { settles } from "../../../kit/settles";
 import { StepStage } from "../../../kit/Steps";
-import { LOCAL } from "../../../lib/client/registry";
 import { addressOf, gitOf, isFrom, isOnDisk, markOf, tidyPath, titleOf, type Draft } from "../../../lib/newWorkspace";
 import type { RepoSource } from "../../../lib/protocol";
-import { homeOn, machineName } from "../../../state/machines";
+import { homeOn } from "../../../state/machines";
 import { Sources } from "../Sources";
 import { RepoArt } from "../git/RepoArt";
 import { BrowseFolders } from "../pages/BrowseFolders";
@@ -31,7 +30,7 @@ const Look = ({ children }: { children: ReactNode }) => (
 );
 
 /** What the work is about: in the person's words, and by what they have of it already, in folders and in repositories of any git. None of it is needed. */
-export function ContextStep({ envId, page, act }: { envId: string; page: AddFrom | null; /** What that page is for, which is done from under it. */ act: PageAct | null }) {
+export function ContextStep({ words, envId, page, act }: { words: string; envId: string; page: AddFrom | null; /** What that page is for, which is done from under it. */ act: PageAct | null }) {
   const drafts = useDraft((state) => state.drafts);
   const picks = useDraft((state) => state.picks);
   const about = useDraft((state) => state.about);
@@ -43,13 +42,12 @@ export function ContextStep({ envId, page, act }: { envId: string; page: AddFrom
     chosen: (source: RepoSource) => picks.some((one) => isSame(one, source)),
     onGo: () => act?.go?.(),
   };
-  const back = () => showPage(null);
   if (page === "repository")
     return (
-      <FromRepository {...add} onToggle={(source) => pick(source, false)} onLook={() => say(null)} onAdd={async ({ url }) => (await putIn(withLink(picks, url!)), false)} onDone={back}>
-        {({ at, title, back: came, onBack, children }) => (
+      <FromRepository {...add} onToggle={(source) => pick(source, false)} onLook={() => say(null)} onAdd={async ({ url }) => (await putIn(withLink(picks, url!)), false)} onDone={() => showPage(null)}>
+        {({ at, back: came, children }) => (
           <StepStage of={at} back={came}>
-            <Question words={title ?? "Which repository?"} onBack={onBack ?? back}>
+            <Question words={words}>
               <Look>{children}</Look>
             </Question>
           </StepStage>
@@ -58,14 +56,14 @@ export function ContextStep({ envId, page, act }: { envId: string; page: AddFrom
     );
   if (page === "folders")
     return (
-      <Question words={envId === LOCAL ? "Which folder?" : `Which folder on ${machineName(envId)}?`} onBack={back}>
+      <Question words={words}>
         <Look>
           <BrowseFolders {...add} onToggle={(source) => pick(source, true)} onLook={letGo} />
         </Look>
       </Question>
     );
   return (
-    <Question words="What should agents know about?">
+    <Question words={words}>
       {/* Over what grows as something is added, so it stays where it is. */}
       <div className="mb-5">
         <FormField name="Description">
