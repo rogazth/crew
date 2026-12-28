@@ -2,9 +2,10 @@ import { Button } from "../../../kit/Button";
 import { Icon } from "../../../kit/Icon";
 import { sayCut } from "../../../kit/sayCut";
 import { Spinner } from "../../../kit/Signal";
+import { Tag } from "../../../kit/Tag";
 import { useLanding } from "../../../kit/useLanding";
 import { reconnect } from "../../../lib/client/registry";
-import type { MachineNow } from "../../../state/machineList";
+import { useIsCentral, type MachineNow } from "../../../state/machineList";
 import { goInSettings } from "../../../state/settings";
 import { MachineTile } from "./MachineTile";
 import { useFigures } from "./figures";
@@ -21,6 +22,7 @@ export function MachineCard({ machine, here, from }: { machine: MachineNow; here
   const off = standing === "off" && !busy;
   const on = standing === "on" && !busy;
   const figures = useFigures(id, on);
+  const central = useIsCentral(id);
   return (
     <div role="listitem" title={error ?? undefined} className={`relative flex min-w-0 flex-col gap-3.5 rounded-r3 p-3.5 ${off ? "bg-frame shadow-[0_0_0_0.5px_var(--edge)]" : "bg-card shadow-lift"}`}>
       <button
@@ -35,7 +37,10 @@ export function MachineCard({ machine, here, from }: { machine: MachineNow; here
       <div className="pointer-events-none relative flex min-w-0 flex-wrap items-center gap-x-3 gap-y-3 [--card:var(--raised)] [&_button]:pointer-events-auto">
         <MachineTile local={local} off={off} size={40} />
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className={`truncate text-head font-medium ${off ? "text-t2" : "text-t1"}`}>{name}</span>
+          <span className="flex min-w-0 items-center gap-2">
+            <span className={`truncate text-head font-medium ${off ? "text-t2" : "text-t1"}`}>{name}</span>
+            {central && <Tag>Central</Tag>}
+          </span>
           <span data-line className={`truncate text-label ${bad ? "text-bad" : "text-t3"}`}>
             {line}
           </span>

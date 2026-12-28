@@ -77,6 +77,12 @@ export function useKeeps(envId: string): boolean {
   return keeper === envId;
 }
 
+/** The same, where there is another it could be. */
+export function useIsCentral(envId: string): boolean {
+  const several = useSyncExternalStore(subscribeLinks, () => getLinks().length > 1);
+  return useKeeps(envId) && several;
+}
+
 /** The workspaces that are on a machine, but for Home, which is on every one. */
 export function useWorkspacesOn(envId: string) {
   const list = useWorkspaces((state) => state.list);

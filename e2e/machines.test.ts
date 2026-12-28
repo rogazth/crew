@@ -117,6 +117,7 @@ test("the list has this one first, and each says how it is and what it runs", as
   assert.equal(lines.length, 2);
   assert.match(lines[0]!, /ersion \d/);
   assert.match(lines[1]!, /attic/);
+  assert.deepEqual(lines.map((line) => /\bCentral\b/.test(line)), [true, false], "the one that keeps everything says so");
   await shot("machines");
   for (const name of ["this", "attic"]) {
     const one = name === "attic" ? row("attic") : page().getByRole("list", { name: "Machines" }).getByRole("listitem").first();
