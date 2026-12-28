@@ -48,7 +48,8 @@ export function PicturePicker({ name, words, url, found = [], disabled = false, 
               </Choice>
             ))}
             {hand.map((one, at) => (
-              <Choice key={at} value={one} label={`Picture ${at + 1}`}>
+              // On a phone they are all in one line with one less.
+              <Choice key={at} value={one} label={`Picture ${at + 1}`} className={at === hand.length - 1 && one !== now ? "in-data-phone:hidden" : ""}>
                 <Tile size={26} fill image={drawnPicture(one)} />
               </Choice>
             ))}
@@ -83,13 +84,13 @@ function Shown({ url, letters, size }: { url: string | null; letters: string; si
   );
 }
 
-function Choice({ value, label, children }: { value: string; label: string; children: ReactNode }) {
+function Choice({ value, label, className = "", children }: { value: string; label: string; className?: string; children: ReactNode }) {
   return (
     <Radio.Root
       value={value}
       aria-label={label}
       data-tip={label.startsWith("Picture ") ? undefined : label}
-      className="group/pick grid size-9 place-items-center rounded-r2 transition-[background-color,box-shadow] duration-120 outline-none not-data-checked:hover:bg-hover focus-visible:shadow-[var(--focusring)] data-checked:bg-on"
+      className={`group/pick grid size-9 place-items-center rounded-r2 transition-[background-color,box-shadow] duration-120 outline-none not-data-checked:hover:bg-hover focus-visible:shadow-[var(--focusring)] data-checked:bg-on ${className}`}
     >
       <span className="transition-transform duration-180 ease-out group-hover/pick:scale-108">{children}</span>
     </Radio.Root>
