@@ -8,13 +8,10 @@ import "./lines.css";
 import { sayCut } from "./sayCut";
 import { byMouse } from "../lib/media";
 
-/** How high each row of what was found is, whatever it says. */
-export const FOUND_ROW = 28;
-
 type PlaceProps = { id: string; top: number };
 
 /** A row that can be opened. The keys stay in the field that finds it (`aria-activedescendant`). */
-export function FoundRow({ id, top, height, lit, onLight, onPress, carry, children }: PlaceProps & { /** When they are not all as high as FOUND_ROW. */ height?: number; lit: boolean; onLight: () => void; onPress: (twice: boolean) => void; /** What it wears to be carried (state/carry.ts). */ carry?: object | undefined; children: ReactNode }) {
+export function FoundRow({ id, top, height, lit, onLight, onPress, carry, children }: PlaceProps & { /** When they are not all as high as a line. */ height?: number; lit: boolean; onLight: () => void; onPress: (twice: boolean) => void; /** What it wears to be carried (state/carry.ts). */ carry?: object | undefined; children: ReactNode }) {
   return (
     <div
       id={id}
@@ -37,7 +34,7 @@ export function FoundRow({ id, top, height, lit, onLight, onPress, carry, childr
 /** What the rows under it are, or something said of them. */
 export function FoundHead({ top, note = false, children }: { top: number; note?: boolean; children: string }) {
   return (
-    <span role="presentation" style={{ transform: `translateY(${top}px)` }} className={`absolute inset-x-(--inset,8px) flex h-7 px-2 ${note ? "items-center" : "items-end pb-1"}`}>
+    <span role="presentation" style={{ transform: `translateY(${top}px)` }} className={`absolute inset-x-(--inset,8px) flex h-(--row,28px) px-2 ${note ? "items-center" : "items-end pb-1"}`}>
       <span onPointerEnter={(event) => sayCut(event.currentTarget)} className={`truncate ${note ? "text-label text-t3" : "text-small font-medium text-quiet"}`}>
         {children}
       </span>

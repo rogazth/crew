@@ -9,6 +9,9 @@
   overscroll-behavior: contain;
   outline: none;
 }
+[data-phone] .lines {
+  --row: 44px; /* as useLineHeight says */
+}
 /* The list scrolls from anywhere on its page, and its rows are in the page's column. */
 .lines-in {
   position: relative;

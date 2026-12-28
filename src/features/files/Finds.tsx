@@ -1,9 +1,9 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "../../kit/Button";
 import { Empty } from "../../kit/Empty";
-import { FOUND_ROW as ROW, FoundFile, FoundHead, FoundLine, FoundRow } from "../../kit/FoundRows";
+import { FoundFile, FoundHead, FoundLine, FoundRow } from "../../kit/FoundRows";
 import { Icon } from "../../kit/Icon";
-import { roomOver, showAt, topsOf, useRows } from "../../kit/useRows";
+import { roomOver, showAt, topsOf, useLineHeight, useRows } from "../../kit/useRows";
 import { findFiles } from "../../lib/fileFind";
 import { fileKey } from "../../lib/filePlace";
 import { sameMatching, type Matching } from "../../lib/matching";
@@ -94,8 +94,9 @@ export function Finds({ id, workspaceId, side, root, query, matching, field }: F
   // What was found for what was typed before stays until the new comes, so nothing blinks.
   const rows = rowsFor(findFiles(query, files, NAMES), query.length < LEAST ? null : found);
   const at = rows.findIndex((row) => (lit === null ? picks(row) : row.key === lit));
-  const tops = topsOf(rows, ROW, (row, before) => roomOver(looks(row), looks(before)));
-  const { watch, from, to } = useRows(rows.length, ROW, left?.down ?? 0, tops);
+  const high = useLineHeight();
+  const tops = topsOf(rows, high, (row, before) => roomOver(looks(row), looks(before)));
+  const { watch, from, to } = useRows(rows.length, high, left?.down ?? 0, tops);
 
   const open = (row: FindRow | undefined, keep = false) => {
     if (row?.is === "file") openFile(workspaceId, { envId, path: row.path, side, keep });
@@ -109,7 +110,7 @@ export function Finds({ id, workspaceId, side, root, query, matching, field }: F
       while (rows[next] && !picks(rows[next])) next += by;
       if (rows[next]) {
         setLit(rows[next]!.key);
-        showAt(box.current!, tops[next]!, ROW);
+        showAt(box.current!, tops[next]!, high);
       }
     } else if (event.key === "Enter") open(rows[at]);
     else return;

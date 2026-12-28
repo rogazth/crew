@@ -248,3 +248,37 @@ test("the line of what was done takes a finger past its edges, and each of those
   for (const step of await steps.all()) await waitFor(() => reach(step), { message: "each takes 44" });
   assert.deepEqual(opened.errors, []);
 });
+
+test("a row of Files and how its search matches take a thumb", async () => {
+  const add = phone.getByRole("complementary", { name: "Sidebar" }).getByRole("button", { name: "New", exact: true });
+  await waitFor(
+    async () => {
+      if (await add.isVisible()) return true;
+      await phone.goBack();
+      return false;
+    },
+    { message: "the list" },
+  );
+  // What was open over it is still leaving.
+  await waitFor(async () => (await phone.getByRole("dialog").count()) === 0, { message: "nothing over the list" });
+  await add.tap();
+  await phone.getByRole("menuitem", { name: "New session" }).tap();
+  await phone.getByRole("toolbar", { name: "Open" }).getByRole("button", { name: "Files" }).tap();
+  const row = phone.getByRole("treeitem").first();
+  await row.waitFor();
+  assert.ok((await row.boundingBox())!.height >= 44, "a row");
+  const match = await phone.getByRole("button", { name: "Match case" }).elementHandle();
+  const reached = () =>
+    match!.evaluate((one) => {
+      const { x, y, width, height } = one.getBoundingClientRect();
+      const [left, top] = [x + width / 2, y + height / 2];
+      return [
+        [0, -21],
+        [0, 21],
+        [-21, 0],
+        [21, 0],
+      ].every(([across, down]) => one.contains(document.elementFromPoint(left + across!, top + down!)));
+    });
+  await waitFor(reached, { message: "how it matches" });
+  assert.deepEqual(opened.errors, []);
+});

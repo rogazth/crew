@@ -12,7 +12,7 @@ export function StepBars({ steps, now, onGo }: { steps: readonly string[]; /** W
             aria-label={at < now ? `Back to ${name}` : undefined}
             disabled={at >= now || !onGo}
             onClick={() => onGo?.(at)}
-            className={`group/step flex w-full flex-col gap-1.5 rounded-r1 pt-1 text-left text-mini font-medium transition-colors duration-200 enabled:hover:text-t1 ${at === now ? "text-t1" : "text-t3"}`}
+            className={`group/step relative flex w-full flex-col in-data-phone:after:absolute in-data-phone:after:inset-x-0 in-data-phone:after:-inset-y-2 gap-1.5 rounded-r1 pt-1 text-left text-mini font-medium transition-colors duration-200 enabled:hover:text-t1 ${at === now ? "text-t1" : "text-t3"}`}
           >
             <span className="h-0.5 w-full overflow-hidden rounded-full bg-[color-mix(in_srgb,var(--t1)_9%,transparent)]">
               <span className={`block size-full origin-left rounded-full bg-ink transition-transform duration-320 ease-out ${at <= now ? "" : "scale-x-0"}`} />

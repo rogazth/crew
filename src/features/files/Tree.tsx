@@ -7,7 +7,7 @@ import { FolderNaming } from "../../kit/FolderNaming";
 import { Icon } from "../../kit/Icon";
 import { MenuPopup } from "../../kit/Menu";
 import { Thing } from "../../kit/Thing";
-import { showRow, useRows } from "../../kit/useRows";
+import { showRow, useLineHeight, useRows } from "../../kit/useRows";
 import { Waiting } from "../../kit/Waiting";
 import { fileKey } from "../../lib/filePlace";
 import { folderOf } from "../../lib/paths";
@@ -29,7 +29,6 @@ import { TreeItems } from "./TreeItems";
 import { doneNamingRow, nameRow, useTreeNaming } from "./treeNaming";
 import "../../kit/lines.css";
 
-const ROW = 28;
 /** Letters typed closer than this are one name. */
 const TYPING = 700;
 
@@ -64,7 +63,8 @@ export function Tree({ workspaceId, side, root }: { workspaceId: string; side: T
   const rows = withNew(rowsOf(base, listed, opened), naming?.path === null ? naming.holder : null, base);
   const current = useOpenFile(workspaceId, root.envId);
   const on = at === null ? -1 : rows.findIndex(({ entry }) => entry.path === at);
-  const { watch, from, to } = useRows(rows.length, ROW, downIn(root));
+  const high = useLineHeight();
+  const { watch, from, to } = useRows(rows.length, high, downIn(root));
   const box = useRef<HTMLDivElement>(null);
   const typed = useRef({ text: "", when: 0 });
 
@@ -73,8 +73,8 @@ export function Tree({ workspaceId, side, root }: { workspaceId: string; side: T
   useLayoutEffect(() => {
     if (seen.current === shown) return;
     seen.current = shown;
-    if (on >= 0) showRow(box.current!, on, ROW);
-  }, [shown, on]);
+    if (on >= 0) showRow(box.current!, on, high);
+  }, [shown, on, high]);
   useEffect(() => {
     const view = box.current!;
     const { envId, path } = root;
@@ -124,7 +124,7 @@ export function Tree({ workspaceId, side, root }: { workspaceId: string; side: T
 
   const go = (index: number) => {
     goToRow(root, rows[index]!.entry.path);
-    showRow(box.current!, index, ROW);
+    showRow(box.current!, index, high);
   };
   const open = ({ entry, open }: TreeRow, keep = false) => {
     if (entry.dir) openFolder(root, entry.path, !open);
@@ -153,7 +153,7 @@ export function Tree({ workspaceId, side, root }: { workspaceId: string; side: T
     }
     if (keyToPick(event, list, paths, { from: null, to: null })) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
-    const move = treeMove(event.key, rows, on, Math.floor(box.current!.clientHeight / ROW) - 1);
+    const move = treeMove(event.key, rows, on, Math.floor(box.current!.clientHeight / high) - 1);
     if (move) unpick(list);
     if (move && "go" in move) go(move.go);
     else if (move) openFolder(root, rows[move.turn]!.entry.path, move.open);
@@ -192,9 +192,9 @@ export function Tree({ workspaceId, side, root }: { workspaceId: string; side: T
           className="lines"
         >
           {rows.length > 0 && (
-            <div role="none" className="lines-in" style={{ height: rows.length * ROW }}>
+            <div role="none" className="lines-in" style={{ height: rows.length * high }}>
               {rows.slice(from, to).map((row, index) => naming && row.entry.path === (naming.path ?? NEW) ? (
-                <NamingRow key="naming" row={row} top={(from + index) * ROW}>
+                <NamingRow key="naming" row={row} top={(from + index) * high}>
                   <FolderNaming
                     look="line"
                     label={naming.path === null ? "Name of the new folder" : `Name of ${row.entry.name}`}
@@ -209,7 +209,7 @@ export function Tree({ workspaceId, side, root }: { workspaceId: string; side: T
                   />
                 </NamingRow>
               ) : (
-                <Row key={row.entry.path} list={list} onPick={(event) => pressToPick(event, list, paths, row.entry.path) && goToRow(root, row.entry.path)} id={`${id}-${from + index}`} row={row} at={from + index === on} current={row.entry.path === current} within={current !== null && row.entry.path.startsWith(`${folderOf(current)}/`) ? depthOf(folderOf(current), base) : null} top={(from + index) * ROW} onPress={(twice) => {
+                <Row key={row.entry.path} list={list} onPick={(event) => pressToPick(event, list, paths, row.entry.path) && goToRow(root, row.entry.path)} id={`${id}-${from + index}`} row={row} at={from + index === on} current={row.entry.path === current} within={current !== null && row.entry.path.startsWith(`${folderOf(current)}/`) ? depthOf(folderOf(current), base) : null} top={(from + index) * high} onPress={(twice) => {
                   goToRow(root, row.entry.path);
                   // The second press of a double one keeps the file that the first one opened.
                   if (!twice) open(row);

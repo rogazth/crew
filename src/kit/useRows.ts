@@ -1,4 +1,9 @@
 import { useState, type RefCallback } from "react";
+import { PHONE } from "../lib/media";
+import { useMedia } from "./useMedia";
+
+/** How high a line of lines.css is: under a thumb, as high as anything that is pressed. */
+export const useLineHeight = () => (useMedia(PHONE) ? 44 : 28);
 
 /** How many more than fit are drawn on each side. */
 const MORE = 12;
