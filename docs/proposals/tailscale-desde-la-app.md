@@ -38,5 +38,5 @@ El permiso para que Crew cambie Tailscale en Linux (`tailscale set --operator`) 
 La página del celular se sirve por HTTPS, que cada tailnet activa una vez en la web de Tailscale. No hay orden que lo haga.
 
 - `tailscale serve` da el enlace de esa página. La app lo abre sola, una vez por cada «Show code» pulsado en este computador, y crewd sigue preguntando hasta que está activo.
-- Solo lo puede activar un administrador. `tailscale status --json` dice en `Self.CapMap` si la cuenta de este computador es `is-owner` o `is-admin`; si no lo es, no se abre nada y se ofrece el enlace para mandárselo. Sin ese dato se supone que puede.
+- Solo lo puede activar un administrador, y eso lo dice Tailscale en su página: la app no lo averigua ni tiene un caso aparte.
 - El primer certificado tarda. Antes de dar la dirección por lista, crewd la abre él mismo, contra la IP de este nodo y comprobando el certificado, durante 3 minutos como mucho; pasado ese tiempo lo dice y ofrece «Try again». Donde un computador no puede llegar a su propia IP de Tailscale (redes en modo usuario) no se comprueba y el código sale igual.

@@ -12,7 +12,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crew_protocol::PhoneAsk;
-use serde::de::IgnoredAny;
 use serde::Deserialize;
 
 use crate::{child_env, shell_path};
@@ -57,8 +56,6 @@ pub struct Machine {
     pub account: Option<String>,
     /// The tailnet gives HTTPS certificates.
     pub https: bool,
-    /// Who is signed in can't change the tailnet. No where Tailscale does not say.
-    pub not_admin: bool,
     /// Where it is on the tailnet, for one that this machine itself can reach there.
     pub at: Option<IpAddr>,
     pub sign_in: Option<String>,
@@ -97,9 +94,6 @@ struct This {
     name: String,
     #[serde(rename = "TailscaleIPs")]
     ips: Option<Vec<IpAddr>>,
-    /// What the tailnet lets who is signed in on this machine do.
-    #[serde(rename = "CapMap")]
-    may: Option<BTreeMap<String, IgnoredAny>>,
 }
 
 #[derive(Deserialize, Default)]
@@ -234,8 +228,6 @@ impl Tailscale {
         let status: Status = serde_json::from_str(&run(status, ANSWERS).ok()?).ok()?;
         let some = |text: String| Some(text).filter(|text| !text.is_empty());
         let this = status.this.unwrap_or_default();
-        let may = |what: &str| this.may.as_ref().is_none_or(|may| may.contains_key(&format!("https://tailscale.com/cap/{what}")));
-        let not_admin = !may("is-owner") && !may("is-admin");
         let user = status.user.and_then(|mut users| users.remove(&this.user.to_string()));
         Some(Machine {
             backend: match status.backend_state.as_str() {
@@ -248,7 +240,6 @@ impl Tailscale {
             name: some(this.name.trim_end_matches('.').to_lowercase()),
             account: user.and_then(|user| some(user.login)),
             https: status.cert_domains.is_some_and(|names| !names.is_empty()),
-            not_admin,
             at: this.ips.and_then(|ips| ips.first().copied()).filter(|_| status.tun),
             sign_in: some(status.auth_url),
         })

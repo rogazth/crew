@@ -58,7 +58,7 @@ function Moment({ door, status, off }: { door: string; status: PhoneStatus | und
       ) : https ? (
         // The same place as with none, for its words to change in it.
         <CodeToCome waits="Waiting for HTTPS">
-          <Https url={https.url} admin={https.admin || !https.url} envId={door} />
+          <Https url={https.url} envId={door} />
         </CodeToCome>
       ) : needs && needs.kind !== "https" ? (
         <Needed key={needs.kind} needs={needs} envId={door} busy={busy} problem={problem} />

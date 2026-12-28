@@ -19,12 +19,11 @@ const LOOKS: { value: Look; label: string; head?: string }[] = [
   { value: "installFails", label: "Tailscale install fails" },
   { value: "signedOut", label: "Signed out of Tailscale" },
   { value: "https", label: "HTTPS is off", head: "Phone" },
-  { value: "httpsAdmin", label: "Someone else’s Tailscale" },
   { value: "permission", label: "Linux asks for your password" },
 ];
 
 /** They are of the phone's dialog, so they open it, as «Show code» does. */
-const IN_PHONE: readonly Look[] = ["https", "httpsAdmin", "permission"];
+const IN_PHONE: readonly Look[] = ["https", "permission"];
 
 /** To see Devices in the ways that can't be brought about at will. Only while the window is developed: to take it out, this file and where it is used
  *  go, and state/looks.ts with them. */

@@ -95,11 +95,10 @@ export const act: Act = async (method, params, envId, ask) => {
   return actingOf(id).status;
 };
 
-const HTTPS: PhoneNeed = { kind: "https", url: "https://login.tailscale.com/f/serve?node=nCr3wPh0n3", admin: false };
+const HTTPS: PhoneNeed = { kind: "https", url: "https://login.tailscale.com/f/serve?node=nCr3wPh0n3" };
 /** What it runs into once it is turned on, in the looks where something is missing. */
 const NEEDS: Partial<Record<Look, PhoneNeed[]>> = {
   https: [HTTPS],
-  httpsAdmin: [{ ...HTTPS, admin: true }],
   permission: [{ kind: "permission", user: "ana", ask: "dialog", command: "sudo tailscale set --operator=ana" }],
 };
 

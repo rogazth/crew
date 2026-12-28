@@ -35,7 +35,6 @@ const LOOKS: Record<Exclude<Look, "real">, { others: MachineNow[]; central?: str
   three: { others: THREE, tailnet: net(FOUND) },
   permission: { others: THREE, tailnet: net(FOUND) },
   https: { others: THREE, tailnet: net(FOUND) },
-  httpsAdmin: { others: THREE, tailnet: net(FOUND) },
   alone: { others: [], tailnet: net([]) },
   looking: { others: [], tailnet: null },
   missing: { others: [], tailnet: { state: "missing", account: null, message: "Tailscale is not installed", devices: [] } },

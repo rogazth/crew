@@ -276,7 +276,7 @@ impl Phone {
         if now.serving.is_none() {
             // It was said, and nobody has turned it on.
             if let Some(url) = now.https.clone().filter(|_| !machine.https) {
-                return Tried::Needs(PhoneNeed::Https { url, admin: machine.not_admin });
+                return Tried::Needs(PhoneNeed::Https { url });
             }
             match tools.serve(port, self.inner.page) {
                 Ok(talk) => now.serving = Some(talk),
@@ -292,7 +292,7 @@ impl Phone {
         match ended {
             None if link.is_some() => {
                 now.https = Some(link.clone());
-                Tried::Needs(PhoneNeed::Https { url: link, admin: machine.not_admin })
+                Tried::Needs(PhoneNeed::Https { url: link })
             }
             None => Tried::Soon,
             Some(well) => {
@@ -312,7 +312,7 @@ impl Phone {
                     return Tried::Failed(words);
                 }
                 self.now().https = Some(link.clone());
-                Tried::Needs(PhoneNeed::Https { url: link, admin: machine.not_admin })
+                Tried::Needs(PhoneNeed::Https { url: link })
             }
         }
     }

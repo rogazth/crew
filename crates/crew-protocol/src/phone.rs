@@ -37,9 +37,8 @@ pub enum PhoneNeed {
     SignIn { url: Option<String> },
     /// It was turned off: `phone_connect` turns it on.
     Connect,
-    /// The tailnet has HTTPS or Serve off. `url`: where it is turned on, if it was said. `admin`: it takes an admin of the tailnet, and who is
-    /// signed in is not one.
-    Https { url: Option<String>, admin: bool },
+    /// The tailnet has HTTPS or Serve off. `url`: where it is turned on, if it was said.
+    Https { url: Option<String> },
     /// `user` may not change Tailscale: `phone_allow` lets them, but where `ask` is `terminal`.
     Permission { user: String, ask: PhoneAsk, command: String },
     /// Every port it could have opens something else. `by`: what the first one does.

@@ -156,22 +156,12 @@ fn https_is_turned_on_in_the_browser_and_it_goes_on_by_itself() {
             rig.put("leaves", "");
         }
         let said = rig.phone.on();
-        assert_eq!(said.needs, Some(PhoneNeed::Https { url: Some(LINK.into()), admin: false }), "leaves: {leaves}");
+        assert_eq!(said.needs, Some(PhoneNeed::Https { url: Some(LINK.into()) }), "leaves: {leaves}");
         thread::sleep(AGAIN * 6);
         assert_eq!(rig.calls("serve --bg"), 1, "asked again; leaves: {leaves}");
         rig.put("https", "");
         rig.until_ready();
     }
-}
-
-#[test]
-fn an_admin_turns_https_on_for_who_is_not_one() {
-    let rig = Rig::new();
-    rig.lose("https");
-    rig.put("member", "");
-    assert_eq!(rig.phone.on().needs, Some(PhoneNeed::Https { url: Some(LINK.into()), admin: true }));
-    rig.put("https", "");
-    rig.until_ready();
 }
 
 #[test]

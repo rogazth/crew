@@ -12,7 +12,6 @@ import { externalOpens, launchCrew, waitFor, type Crew } from "./harness.ts";
 
 const SHOTS = process.env.E2E_SHOTS;
 const SIGN_IN = "https://login.tailscale.com/a/1";
-const HTTPS = "https://login.tailscale.com/f/serve?node=n1";
 let crew: Crew;
 let site: Server;
 let page: Server;
@@ -173,13 +172,10 @@ main
   assert.equal(await opened(SIGN_IN), 2, "it opened only when pressed");
 });
 
-test("who is no admin of their Tailscale is given the link of HTTPS to send, and nothing opens", async () => {
-  await put("member");
+test("HTTPS turned on, its code is not given out until its address opens", async () => {
   await button("Show code").click();
-  await dialog().getByText("Only a Tailscale admin can turn on HTTPS.").waitFor();
-  await dialog().getByRole("button", { name: "Copy link" }).waitFor();
-  await shot("not-admin");
-  // Turned on by whoever can, it goes on by itself; and its code is not given out until its address opens.
+  await dialog().getByText(/^Turn on HTTPS in /).waitFor();
+  // Turned on, it goes on by itself.
   await tool("no-certificate", "");
   await put("https");
   await dialog().getByText("Getting your code ready").waitFor();
@@ -188,5 +184,4 @@ test("who is no admin of their Tailscale is given the link of HTTPS to send, and
   await rm(bin("no-certificate"));
   await code().waitFor();
   await shot("code");
-  assert.equal(await opened(HTTPS), 0, "nothing opened");
 });
