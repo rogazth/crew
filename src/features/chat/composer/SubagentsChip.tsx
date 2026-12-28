@@ -9,39 +9,38 @@ import { openMate } from "../mate";
 import { TalkLight } from "../TalkLight";
 import { follow, pushRest, type Places } from "./deck";
 import { SubagentsSheet } from "./SubagentsSheet";
-import { isAt, teamOf, wordsOf, type Word } from "./team";
+import { isAt, shownOf, teamOf, wordsOf, type Word } from "./team";
 import "./team.css";
 
-/** The deck shows this many, whoever wants the person first: the words say how many there are. */
-const SHOWN = 3;
 /** What a card takes to leave the deck (team.css). */
 const LEAVES_MS = 200;
 
 type Held = { id: string; at: number };
-/** `ids`: whoever is in the deck. `cards`: those, and any that is leaving it, where it was. */
-type Deck = { ids: readonly string[]; cards: readonly Held[]; words: readonly Word[] };
+/** `shown`: whoever has a card. `cards`: those, and any that is leaving the deck, where it was. */
+type Deck = { shown: readonly string[]; cards: readonly Held[]; words: readonly Word[] };
 
-const cardsOf = (ids: readonly string[]): Held[] => ids.slice(0, SHOWN).map((id, at) => ({ id, at }));
+const cardsOf = (shown: readonly string[]): Held[] => shown.map((id, at) => ({ id, at }));
 
 /** Whoever works for this chat now, as a deck of cards that opens a sheet of them. One alone opens as the chat it is. */
 export function SubagentsChip({ sessionId }: { sessionId: string }) {
   const ids = useSessions(useShallow((state) => teamOf(state.rows, sessionId)));
+  const shown = useSessions(useShallow((state) => shownOf(ids, (id) => state.rows[id]?.provider ?? "")));
   const team = useSessions(useShallow((state) => ids.flatMap((id) => isAt(state.rows[id]) ?? [])));
-  const [deck, setDeck] = useState<Deck>({ ids: [], cards: [], words: [] });
+  const [deck, setDeck] = useState<Deck>({ shown: [], cards: [], words: [] });
   const [open, setOpen] = useState(false);
   const place = useRef<HTMLSpanElement>(null);
-  if (deck.ids !== ids) {
-    const now = cardsOf(ids);
-    setDeck({ ids, cards: [...now, ...deck.cards.filter(({ id }) => !ids.includes(id))], words: deck.words });
+  if (deck.shown !== shown) {
+    const now = cardsOf(shown);
+    setDeck({ shown, cards: [...now, ...deck.cards.filter(({ id }) => !shown.includes(id))], words: deck.words });
     if (ids.length === 0) setOpen(false);
   }
   const words = team.length ? wordsOf(team) : deck.words;
   if (team.length && said(words) !== said(deck.words)) setDeck((held) => ({ ...held, words }));
 
   useEffect(() => {
-    const timer = setTimeout(() => setDeck((held) => (held.cards.some(({ id }) => !held.ids.includes(id)) ? { ...held, cards: cardsOf(held.ids) } : held)), LEAVES_MS);
+    const timer = setTimeout(() => setDeck((held) => (held.cards.some(({ id }) => !held.shown.includes(id)) ? { ...held, cards: cardsOf(held.shown) } : held)), LEAVES_MS);
     return () => clearTimeout(timer);
-  }, [ids]);
+  }, [shown]);
 
   const count = deck.cards.length;
   useMoves(place, `${said(words)} ${ids.join(" ")} ${count}`);
@@ -61,9 +60,10 @@ export function SubagentsChip({ sessionId }: { sessionId: string }) {
                 data-gone={ids.length === 0 || undefined}
                 className="deck-chip flex-none"
                 picture={
-                  <span className="deck" style={{ "--cards": Math.max(1, Math.min(ids.length, SHOWN)) } as CSSProperties}>
-                    {deck.cards.map(({ id, at }) => (
-                      <DeckCard key={id} id={id} at={at} gone={!ids.includes(id)} />
+                  <span className="deck" style={{ "--cards": Math.max(1, shown.length) } as CSSProperties}>
+                    {/* Always in one order: a card that is moved in the page forgets where it was, and jumps. */}
+                    {deck.cards.toSorted((a, b) => a.id.localeCompare(b.id)).map(({ id, at }) => (
+                      <DeckCard key={id} id={id} at={at} over={shown.length - at} gone={!shown.includes(id)} />
                     ))}
                   </span>
                 }
@@ -103,10 +103,10 @@ const Lit = ({ text }: { text: string }) => (
   </>
 );
 
-function DeckCard({ id, at, gone }: { id: string; at: number; gone: boolean }) {
+function DeckCard({ id, at, over, gone }: { id: string; at: number; over: number; gone: boolean }) {
   const provider = useSessions((state) => state.rows[id]?.provider ?? "");
   return (
-    <span data-card={id} data-gone={gone || undefined} className="deck-card" style={{ "--at": at, zIndex: SHOWN - at } as CSSProperties}>
+    <span data-card={id} data-gone={gone || undefined} className="deck-card" style={{ "--at": at, zIndex: over } as CSSProperties}>
       <Mark provider={provider} size={12} />
     </span>
   );

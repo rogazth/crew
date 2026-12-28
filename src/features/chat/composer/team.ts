@@ -25,6 +25,17 @@ export function teamOf(rows: Readonly<Record<string, Session>>, chat: string): s
     .map(({ row }) => row.id);
 }
 
+/**
+ * The ones of a team the deck shows, in its order: the first of each provider, and then the next ones until there are `most`.
+ * With more providers than that, one of each.
+ */
+export function shownOf(team: readonly string[], providerOf: (id: string) => string, most = 3): string[] {
+  const seen = new Set<string>();
+  const firsts = new Set(team.filter((id) => seen.size < seen.add(providerOf(id)).size));
+  let spare = most - firsts.size;
+  return team.filter((id) => firsts.has(id) || spare-- > 0);
+}
+
 export const isAt = (row: Session | undefined): At | null => (row ? atOf(row) : null);
 
 /** A word of what the tray says of them. The same word keeps its key whatever is said around it, so it can go to its new place. */
