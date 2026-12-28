@@ -1,0 +1,32 @@
+/* The words of a line that waits (WaitLine.tsx): the new ones come from below as the last ones leave over them. */
+[data-words="come"] {
+  animation: words-come 460ms var(--ease) backwards;
+}
+[data-words="leave"] {
+  position: absolute;
+  inset: 0 auto auto 0;
+  pointer-events: none;
+  animation: words-leave 320ms var(--ease) forwards;
+}
+@keyframes words-come {
+  from {
+    opacity: 0;
+    translate: 0 70%;
+    filter: blur(3px);
+  }
+}
+@keyframes words-leave {
+  to {
+    opacity: 0;
+    translate: 0 -70%;
+    filter: blur(3px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-words="come"] {
+    animation: none;
+  }
+  [data-words="leave"] {
+    display: none;
+  }
+}
