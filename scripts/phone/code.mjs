@@ -13,6 +13,12 @@ const LOOK_MS = 5_000;
 const REST_MS = 45_000;
 /** Between two, so that one compiling is not all this machine does. */
 const APART_MS = 180_000;
+/** Types can fail for a file the page is not made of, or one half made: they are looked at again without waiting for a change. */
+const AGAIN_MS = 120_000;
+/** What scripts/phone-publish.mjs ends with when the types do not hold. */
+export const TYPES_FAILED = 75;
+/** What `compile` answers then. */
+export const AGAIN = Symbol("again");
 /** Whoever does something heavy here waits for it: scripts that build and test take it in turns. */
 const TURNS = "/tmp/crew-pesado.lock";
 const GB = 1024 ** 3;
@@ -36,8 +42,8 @@ export function codeNow(root) {
   return hash.digest("hex");
 }
 
-/** `compile`: answers the code the phone's new page was made of, and null when it did not come out. `code`: that of the page it has. */
-export function followCode({ read, code, compile, log = () => {}, look = LOOK_MS, rest = REST_MS, apart = APART_MS }) {
+/** `compile`: answers the code the phone's new page was made of, null when it did not come out, and AGAIN to try the same code later. `code`: that of the page it has. */
+export function followCode({ read, code, compile, log = () => {}, look = LOOK_MS, rest = REST_MS, apart = APART_MS, again = AGAIN_MS }) {
   let done = code;
   let seen = read();
   let since = 0;
@@ -51,11 +57,16 @@ export function followCode({ read, code, compile, log = () => {}, look = LOOK_MS
     busy = true;
     log("the code changed: compiling");
     const made = await compile().catch(() => null);
+    busy = false;
+    if (made === AGAIN) {
+      log(`the types do not hold: trying again in ${Math.round(again / 1000)} s`);
+      next = Date.now() + again;
+      return;
+    }
     log(made ? "the phone has a new page" : "the phone keeps the page it has");
     // One that did not come out waits for the next change: it would not come out again.
     done = made ?? now;
     next = Date.now() + apart;
-    busy = false;
   }, look);
   return () => clearInterval(timer);
 }
@@ -77,6 +88,7 @@ let child = null;
 /** After whatever the person does, and at once if there is memory to spare: else in its turn, or as soon as there is. */
 export async function publishInTurn(home, { publish = [process.execPath, PUBLISH], turns = TURNS, left = memoryLeft, look = LOOK_MS } = {}) {
   const command = ["nice", "-n", "15", ...publish];
+  const outcome = (status) => (status === 0 ? codeOf(home) : status === TYPES_FAILED ? AGAIN : null);
   const hasRoom = () => (left() ?? 0) >= ROOM;
   if (existsSync(turns) && !hasRoom()) {
     // Its first line says that its turn came: until then nothing is made, and it can be given up.
@@ -89,9 +101,9 @@ export async function publishInTurn(home, { publish = [process.execPath, PUBLISH
       stopPublishing();
     }, look);
     const status = await waits.finally(() => clearInterval(timer));
-    if (state !== "given up") return status === 0 ? codeOf(home) : null;
+    if (state !== "given up") return outcome(status);
   }
-  return (await run(command)) === 0 ? codeOf(home) : null;
+  return outcome(await run(command));
 }
 
 /** Answers its status, or null if it was stopped or never ran. */

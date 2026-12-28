@@ -6,7 +6,7 @@ import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { codeNow, followCode, memoryLeft, publishInTurn } from "./code.mjs";
+import { AGAIN, codeNow, followCode, memoryLeft, publishInTurn, TYPES_FAILED } from "./code.mjs";
 import { readOwner, refusal } from "./gate.mjs";
 import { currentOf, dropOld, pointTo, releasesIn } from "./releases.mjs";
 import { phoneServer } from "./server.mjs";
@@ -102,6 +102,19 @@ describe("the code it is made of", () => {
     expect(compiled).toEqual(["b", "c"]);
   });
 
+  it("tries the same code again when its types did not hold", async () => {
+    let code = "a";
+    const answers = [AGAIN, AGAIN, "b"];
+    let times = 0;
+    const stop = followCode({ read: () => code, code: "a", look: 5, rest: 10, apart: 0, again: 80, compile: async () => answers[times++] });
+    code = "b";
+    await tick(60);
+    expect(times).toBe(1);
+    await tick(400);
+    stop();
+    expect(times).toBe(3);
+  });
+
   it("reads what memory is left", () => {
     expect(memoryLeft(() => "MemTotal: 9 kB\nMemAvailable:    2048 kB\n")).toBe(2048 * 1024);
     expect(memoryLeft(() => "")).toBe(null);
@@ -139,6 +152,8 @@ describe("the code it is made of", () => {
       expect(await turn).toBe("made");
       expect(times()).toBe(3);
       expect(await publishInTurn(home, { publish: ["false"], turns, look: 10, left: () => LITTLE })).toBe(null);
+      const types = ["sh", "-c", `exit ${TYPES_FAILED}`];
+      for (const left of [LITTLE, PLENTY]) expect(await publishInTurn(home, { publish: types, turns, look: 10, left: () => left })).toBe(AGAIN);
     } finally {
       letGo();
     }

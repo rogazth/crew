@@ -10,7 +10,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { actedIn } from "./phone/acted.mjs";
-import { codeNow } from "./phone/code.mjs";
+import { codeNow, TYPES_FAILED } from "./phone/code.mjs";
 import { dress } from "./phone/dress.mjs";
 import { drawn } from "./phone/drawn.mjs";
 import { currentOf, dropOld, pointTo, releasesIn } from "./phone/releases.mjs";
@@ -36,7 +36,7 @@ for (const left of readdirSync(home)) if (left.startsWith(".making-") && !runs(N
 const making = join(home, `.making-${process.pid}`);
 process.on("exit", () => rmSync(making, { recursive: true, force: true }));
 
-run("typescript/bin/tsc", ["--noEmit"]);
+checkTypes();
 // A build made elsewhere at the same time is not touched: this has a folder of its own.
 run("vite/bin/vite.js", ["build", "--outDir", making, "--emptyOutDir", "--bypass-lock", "--logLevel", "warn"], { VITE_PRETEND: "designs", CREW_WEB_DAEMON: "" });
 dress(making, name);
@@ -57,12 +57,21 @@ function runs(pid) {
   }
 }
 
+/** Its errors go in the message: that is all of this that scripts/phone-host.mjs writes down. */
+function checkTypes() {
+  const { status, stdout } = spawnSync(process.execPath, [join(root, "node_modules/typescript/bin/tsc"), "--noEmit", "--pretty", "false"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+  if (status === 0) return;
+  const errors = (stdout ?? "").split("\n").filter((line) => /error TS\d+/.test(line));
+  const more = errors.length > 5 ? [`and ${errors.length - 5} more`] : [];
+  fail(["the types do not hold", ...errors.slice(0, 5), ...more].join("\n  "), TYPES_FAILED);
+}
+
 function run(bin, args, env = {}) {
   const { status } = spawnSync(process.execPath, [join(root, "node_modules", bin), ...args], { cwd: root, stdio: "inherit", env: { ...process.env, ...env } });
   if (status !== 0) fail(`${bin.split("/")[0]} did not finish well`);
 }
 
-function fail(why) {
+function fail(why, status = 1) {
   console.error(`phone:publish: ${why}. ${existsSync(join(home, "current")) ? "The phone keeps the page it has" : "There is no page yet"}`);
-  process.exit(1);
+  process.exit(status);
 }
