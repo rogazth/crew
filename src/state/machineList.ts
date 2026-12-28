@@ -41,12 +41,13 @@ function nowOf(link: EnvLink): MachineNow {
   return { id: link.id, name: machineName(link.id), local, standing, how, line, version: link.version, newer, where: whereOf(link), os: link.info?.os ?? null, error: isOff(link) && !link.mismatch ? link.error : null };
 }
 
-const listNow = (): MachineNow[] =>
-  getLinks()
-    .map(nowOf)
-    .sort((a, b) => Number(b.local) - Number(a.local) || a.name.localeCompare(b.name));
+/** The order they are in everywhere: this one, the others by name, and after them those that are off, also the main one. */
+export const inOrder = (machines: readonly MachineNow[]): MachineNow[] =>
+  machines.toSorted((a, b) => Number(a.standing === "off") - Number(b.standing === "off") || Number(b.local) - Number(a.local) || a.name.localeCompare(b.name));
 
-/** Every machine the person has added, this window's own first. */
+const listNow = (): MachineNow[] => inOrder(getLinks().map(nowOf));
+
+/** Every machine the person has added. */
 export function useMachineList(): MachineNow[] {
   const key = useSyncExternalStore(subscribeLinks, () => JSON.stringify(listNow()));
   return JSON.parse(key) as MachineNow[];
@@ -56,7 +57,7 @@ export function useMachineList(): MachineNow[] {
 export function useMachinesSeen(): MachineNow[] {
   const all = useMachineList();
   const seen = useLooks((state) => state.seen);
-  return seen ? [...all.filter(({ local }) => local), ...seen.others] : all;
+  return seen ? inOrder([...all.filter(({ local }) => local), ...seen.others]) : all;
 }
 
 /** Whether the window's own machine is the computer it is seen on. One that is called so does not need it said. */
