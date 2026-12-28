@@ -12,7 +12,7 @@ import { useMainOff } from "./mainOff";
 export const PHONE = "phone";
 
 /** The person's chats on their phone, offered the same way whatever it is: what is in the way of it is said where its code is. */
-export function OnPhone({ still }: { still: boolean }) {
+export function OnPhone() {
   const door = usePhoneDoor();
   const status = usePhoneStatus();
   const off = useMainOff();
@@ -26,7 +26,7 @@ export function OnPhone({ still }: { still: boolean }) {
     if (door !== null && off === null && status?.problem && !status.on) void turnPhoneOn(door);
   };
   return (
-    <Banner title="Your chats on your phone" line="Scan a code and go on with them from anywhere" still={still}>
+    <Banner title="Your chats on your phone" line="Scan a code and go on with them from anywhere">
       <Button ref={button} look="main" disabled={door === null || (!status && off === null)} onClick={show}>
         Show code
       </Button>

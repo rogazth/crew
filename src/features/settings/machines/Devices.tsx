@@ -56,7 +56,7 @@ function Listed({ inside }: { inside: string | null }) {
       {(lack === "missing" || lack === "signedOut") && <WithoutTailscale lack={lack} />}
       {lack === "nothing" && (
         <div className="flex flex-col gap-3 pt-7">
-          <OnPhone still={inside !== null} />
+          <OnPhone />
           <div role="list" aria-label="Machines" className="flex flex-col gap-3">
             {machines.map((machine) => (
               <MachineCard key={machine.id} machine={machine} here={here} from={from === machine.id} />

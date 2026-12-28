@@ -1,4 +1,4 @@
-/* The drawings of Devices (Drawing.tsx). They come once, and then a layer of theirs moves a little and goes back. */
+/* The drawings of Devices (Drawing.tsx). They come once. */
 .drawing {
   position: relative;
   display: block;
@@ -7,32 +7,14 @@
   height: 160px;
   animation: drawing-comes 280ms var(--ease) backwards;
 }
-.drawing > svg {
-  position: absolute;
-  inset: 0;
-  overflow: visible;
-}
-.drawing [data-goes] {
-  animation: drawing-goes 5s ease-in-out infinite paused;
-}
-.drawing[data-moves] [data-goes] {
-  animation-play-state: running;
-}
 @keyframes drawing-comes {
   from {
     opacity: 0;
     transform: translateY(6px);
   }
 }
-@keyframes drawing-goes {
-  45%,
-  70% {
-    translate: var(--by);
-  }
-}
 @media (prefers-reduced-motion: reduce) {
-  .drawing,
-  .drawing [data-goes] {
+  .drawing {
     animation: none;
   }
 }

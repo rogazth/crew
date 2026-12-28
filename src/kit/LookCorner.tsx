@@ -8,7 +8,7 @@ const NAME = "Preview";
 const DIALOG = "[role=dialog][aria-modal][data-open]";
 
 /** What a page of settings or an editor can be looked at as, in the window's corner, on the page and over a dialog of it alike: pressed there, the dialog stays and
- *  the keys go back to where they were in it. Only while the window is developed: it goes with the ones that use it: Looks, ProvidersLook and EditorPreview. */
+ *  the keys go back to where they were in it. Only while the window is developed: it goes with the last one that uses it. */
 export function LookCorner<T extends string>({ options, value, className, onChange, children }: { options: readonly Option<T>[]; value: T; className: string; onChange: (value: T) => void; /** What else is chosen there, after it. */ children?: ReactNode }) {
   const held = useRef<HTMLElement | null>(null);
   const hold = ({ currentTarget, target }: PointerEvent<HTMLElement>) => {
@@ -31,7 +31,7 @@ export function LookCorner<T extends string>({ options, value, className, onChan
       data-look-corner=""
       onPointerDownCapture={hold}
       onFocus={giveBack}
-      className="no-drag pointer-events-auto fixed right-6 bottom-5 z-35 flex max-w-[calc(100vw-32px)] items-center gap-2 rounded-r3 bg-card py-1.5 pr-1.5 pl-3 text-label text-t3 shadow-float in-data-phone:right-4 in-data-phone:bottom-[calc(16px+env(safe-area-inset-bottom))] in-data-phone:[body:has([aria-modal][data-open])>&]:top-[calc(16px+env(safe-area-inset-top))] in-data-phone:[body:has([aria-modal][data-open])>&]:bottom-auto"
+      className="no-drag pointer-events-auto fixed right-6 bottom-5 z-35 flex max-w-[calc(100vw-32px)] flex-wrap items-center gap-2 rounded-r3 bg-card py-1.5 pr-1.5 pl-3 text-label text-t3 shadow-float in-data-phone:right-4 in-data-phone:bottom-[calc(16px+env(safe-area-inset-bottom))] in-data-phone:[body:has([aria-modal][data-open])>&]:top-[calc(16px+env(safe-area-inset-top))] in-data-phone:[body:has([aria-modal][data-open])>&]:bottom-auto"
     >
       {NAME}
       <Select label={NAME} options={options} value={value} className={className} onChange={onChange} />
