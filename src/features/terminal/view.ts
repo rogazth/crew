@@ -9,6 +9,7 @@ import type { Carried } from "../../lib/carry";
 import { linkOf } from "../../lib/client/registry";
 import { crewHost } from "../../lib/host";
 import { keyboardLayout, watchKeyboardLayout } from "../../lib/keyboardLayout";
+import { IS_MAC } from "../../lib/platform";
 import { meaningOf, type Layout } from "../../lib/terminalKeys";
 import { modesOf, startOver, type Grid } from "../../lib/terminalModes";
 import { LEAST_CONTRAST } from "../../lib/terminalPalette";
@@ -29,7 +30,6 @@ import { forgetSaid, say, saidOf } from "./said";
 import { Watch } from "./watch";
 import { drawsFast } from "./webgl";
 
-const IS_MAC = /Mac/.test(navigator.platform);
 /** A side that is dragged, or slides, has stopped when it keeps its size for this long: then the program hears of it, once. */
 const SETTLED = 90;
 /** A shell that is there says what it had in far less. */

@@ -1,10 +1,11 @@
 import { browserHost } from "../lib/host";
 import { onBars } from "../kit/findBars";
+import { IS_MAC } from "../lib/platform";
 import { controlsOf, focusField, pageInUse, type PageControls } from "../state/browserControls";
 import { useTabs } from "../state/tabs";
 import { useToasts } from "../state/toasts";
 import { useWorkspaces } from "../state/workspaces";
-import { addCommands, answer, commandsNow, IS_MAC, type Command } from "./shortcuts";
+import { addCommands, answer, commandsNow, type Command } from "./shortcuts";
 
 /** On the page that is open on the side the person used last. */
 const inPage = (act: (page: PageControls) => void) => () => {

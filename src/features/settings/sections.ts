@@ -16,6 +16,7 @@ type Section = {
 const ACTED: readonly Section[] = PRETENDS
   ? [
       { id: "appearance", name: "Appearance", icon: "theme", page: ahead(() => import("./appearance/Appearance.pretend")), apart: true },
+      { id: "notifications", name: "Notifications", icon: "notifications", page: ahead(() => import("./notifications/Notifications.pretend")) },
     ]
   : [];
 

@@ -1,4 +1,5 @@
 import { openUrl } from "./host";
+import { IS_MAC } from "./platform";
 
 type Pressed = { metaKey: boolean; ctrlKey: boolean };
 type Route = (url: string) => boolean;
@@ -9,8 +10,6 @@ let route: Route | null = null;
 export function routeLinks(to: Route) {
   route = to;
 }
-
-const IS_MAC = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
 
 /** With this held, a link goes to the default browser. */
 export const goesOut = (event: Pressed): boolean => (IS_MAC ? event.metaKey : event.ctrlKey);

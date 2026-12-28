@@ -7,7 +7,6 @@ import LinkSquare02 from "@hugeicons/core-free-icons/LinkSquare02Icon";
 import Location01 from "@hugeicons/core-free-icons/Location01Icon";
 import Mic01 from "@hugeicons/core-free-icons/Mic01Icon";
 import MinusSign from "@hugeicons/core-free-icons/MinusSignIcon";
-import Notification01 from "@hugeicons/core-free-icons/Notification01Icon";
 import Printer from "@hugeicons/core-free-icons/PrinterIcon";
 import SquareLock02 from "@hugeicons/core-free-icons/SquareLock02Icon";
 import Tablet01 from "@hugeicons/core-free-icons/Tablet01Icon";
@@ -26,7 +25,6 @@ Object.assign(webIcons, {
   lock: SquareLock02,
   microphone: Mic01,
   minus: MinusSign,
-  notifications: Notification01,
   print: Printer,
   private: Anonymous,
   swap: ArrowLeftRight,

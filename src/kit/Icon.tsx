@@ -57,6 +57,7 @@ import Layers01 from "@hugeicons/core-free-icons/Layers01Icon";
 import Link02 from "@hugeicons/core-free-icons/Link02Icon";
 import Message01 from "@hugeicons/core-free-icons/Message01Icon";
 import MoreHorizontal from "@hugeicons/core-free-icons/MoreHorizontalIcon";
+import Notification01 from "@hugeicons/core-free-icons/Notification01Icon";
 import Pause from "@hugeicons/core-free-icons/PauseIcon";
 import PencilEdit02 from "@hugeicons/core-free-icons/PencilEdit02Icon";
 import Pin from "@hugeicons/core-free-icons/PinIcon";
@@ -133,6 +134,7 @@ const ICONS = {
   more: MoreHorizontal,
   "new-session": PencilEdit02,
   "new-tab": Browser,
+  notifications: Notification01,
   panel: SidebarRight,
   pause: Pause,
   phone: SmartPhone01,
