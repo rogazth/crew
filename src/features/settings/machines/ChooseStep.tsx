@@ -19,10 +19,10 @@ export function ChooseStep({ onGo }: { onGo: () => void }) {
         <Waits>Looking in your Tailscale network</Waits>
       </div>
     );
-  if (net.state === "missing") return <Without words="Your computers find each other over Tailscale" line="It is a private network of your own. Install it on this computer and on the ones you add." onGo={onGo} />;
   if (net.state === "stopped")
     return <Without words={/signed out/.test(net.message ?? "") ? "Tailscale is signed out" : "Tailscale is off"} line="Turn it on and sign in, on this computer. Your computers show up here by themselves." waits="Waiting for Tailscale" onGo={onGo} />;
-  if (net.state === "error") return <Without words="Tailscale doesn’t answer" line={net.message} waits="Trying again" onGo={onGo} />;
+  // Gone while this was open: the page says it as soon as it knows.
+  if (net.state === "error" || net.state === "missing") return <Without words="Tailscale doesn’t answer" line={net.message} waits="Trying again" onGo={onGo} />;
   if (none)
     return (
       <Without
@@ -48,12 +48,12 @@ export function ChooseStep({ onGo }: { onGo: () => void }) {
   );
 }
 
-type WithoutProps = { of?: DrawingName; words: string; line: ReactNode; /** What is waited for meanwhile. */ waits?: string; onGo: () => void };
+type WithoutProps = { of?: DrawingName; words: string; line: ReactNode; /** What is waited for meanwhile. */ waits: string; onGo: () => void };
 
 /** There is nothing to choose from: why, and what is waited for. */
 const Without = ({ of = "unplugged", words, line, waits, onGo }: WithoutProps) => (
   <Step words={words} line={line} art={<Drawing of={of} />} onGo={onGo}>
-    {waits && <Waits>{waits}</Waits>}
+    <Waits>{waits}</Waits>
   </Step>
 );
 

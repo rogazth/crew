@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AddCard } from "../../../kit/AddCard";
+import { AddCard, type Way } from "../../../kit/AddCard";
 import { AppRow, AppRows } from "../../../kit/AppRow";
 import { AskFirst } from "../../../kit/AskFirst";
 import { Empty } from "../../../kit/Empty";
@@ -8,6 +8,7 @@ import { Page, PageHead } from "../../../kit/Page";
 import { Spinner } from "../../../kit/Signal";
 import { envOf, LOCAL } from "../../../lib/client/registry";
 import { failureText } from "../../../lib/failure";
+import { remotesHost } from "../../../lib/host";
 import { leftKey } from "../../../lib/left";
 import { PRETENDS } from "../../../lib/pretend";
 import { useMachineList, useSaidHere } from "../../../state/machineList";
@@ -53,11 +54,13 @@ function On({ workspaceId }: { workspaceId: string }) {
     const now = machines.find(({ id }) => id === envId);
     return now ? lineIn(now, here) : null;
   };
-  const add = (
+  // Another is set up by the app, and not by a page of the browser.
+  const ways: Way[] = remotesHost() ? [{ icon: "server", name: "New machine", go: () => openForWorkspace(workspaceId, "devices", envOf(workspaceId), "new") }] : [];
+  const add = others.length + ways.length > 0 && (
     <AddCard
       hint="Search machines"
       rows={others.map(({ id, envId, name, local, fixed }) => ({ id, picture: <MachineTile local={local} />, name, line: fixed ?? lineOf(envId), off: fixed !== null }))}
-      ways={[{ icon: "server", name: "New machine", go: () => openForWorkspace(workspaceId, "devices", envOf(workspaceId), "new") }]}
+      ways={ways}
       onAdd={(id) => void put(id)}
     />
   );

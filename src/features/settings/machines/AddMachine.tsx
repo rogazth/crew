@@ -7,7 +7,6 @@ import { chooseAgain, endAdding, portIn, setUp, startAdding, targetIn, useAdding
 import { backToWorkspace, useSettings } from "../../../state/settings";
 import { useWorkspaces } from "../../../state/workspaces";
 import { InTailscale } from "../network/InTailscale";
-import { getTailscale } from "../network/tailscale";
 import { useChoices } from "./choices";
 import { ChooseStep } from "./ChooseStep";
 import { useQuestion } from "./question";
@@ -65,11 +64,7 @@ export function AddMachine({ open }: { open: boolean }) {
             ) : null
           }
         >
-          {stage === "choose" && net?.state === "missing" ? (
-            <Button data-first small look="main" onClick={getTailscale}>
-              Get Tailscale
-            </Button>
-          ) : stage === "choose" && nobody ? (
+          {stage === "choose" && nobody ? (
             <InTailscale data-first look="main" />
           ) : stage === "choose" ? (
             <Button small look="main" disabled={!able} onClick={go}>

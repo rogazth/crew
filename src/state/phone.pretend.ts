@@ -95,7 +95,7 @@ export const act: Act = async (method, params, envId, ask) => {
 
 const HTTPS: PhoneNeed = { kind: "https", url: "https://login.tailscale.com/admin/dns" };
 /** What it runs into once it is turned on, in the looks where something is missing. */
-const NEEDS: Partial<Record<Look, PhoneNeed[]>> = { https: [HTTPS], permission: [{ kind: "permission", user: "ana", ask: "dialog", command: "sudo tailscale set --operator=ana" }], missing: [{ kind: "install" }], signedOut: [{ kind: "signIn", url: null }] };
+const NEEDS: Partial<Record<Look, PhoneNeed[]>> = { https: [HTTPS], permission: [{ kind: "permission", user: "ana", ask: "dialog", command: "sudo tailscale set --operator=ana" }], signedOut: [{ kind: "signIn", url: null }] };
 
 /** How it is in one of the looks. */
 export function showPhone(look: Look) {
@@ -120,5 +120,4 @@ function opened(envId: string): boolean {
   return true;
 }
 
-export const isOn = () => actingOf(NOBODY).status.on;
 usePhone.setState({ opened, });

@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { Button } from "../../../kit/Button";
 import { CopyButton } from "../../../kit/CopyButton";
-import { Spinner } from "../../../kit/Signal";
 import type { PhoneNeed } from "../../../lib/protocol";
+import { Waiting } from "../network/Waiting";
 import { fixOf } from "./fix";
 
 /** What there is to do now, `on` the machine that serves it. Done, wherever that is, it goes on by itself. */
@@ -44,13 +44,6 @@ const Words = ({ words, children }: { words: string; children?: ReactNode }) => 
     </p>
     {children}
   </>
-);
-
-const Waiting = () => (
-  <span className="flex h-8 items-center gap-2 text-label text-t3">
-    <Spinner />
-    Waiting for Tailscale
-  </span>
 );
 
 /** Something done elsewhere, with nothing to press here. */

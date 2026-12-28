@@ -4,7 +4,7 @@ import { DEFAULT_PORT, INSTALL_JOB, type RemoteEnv, type Tailnet, type Tailscale
 import type { MachineNow } from "./machineList";
 import { useMachineUse } from "./machineUse";
 import { useMachineWork } from "./machineWork";
-import { isOn, showPhone } from "./phone.pretend";
+import { showPhone } from "./phone.pretend";
 import { useLooks, type Look } from "./looks";
 
 /** Acted out: the ways the person's machines and their Tailscale could be. None of them is there, and nothing real hears of it. */
@@ -96,7 +96,7 @@ export const begin = () =>
       },
       join: () => void setTimeout(() => {
           const { look } = useLooks.getState();
-          if (look === "missing") show(isOn() ? "ready" : "three");
+          if (look === "missing") show("signedOut");
           else if (look === "signedOut") show("ready");
         }, 2500),
       more() {

@@ -8,6 +8,7 @@ import { useMachinesSeen, useSaidHere } from "../../../state/machineList";
 import { watchMachineWork } from "../../../state/machineWork";
 import { usePhoneDoor, usePhoneStatus, watchPhone } from "../../../state/phone";
 import { goInSettings, useSettings } from "../../../state/settings";
+import { useWithoutTailscale, watchTailscaleHere } from "../../../state/tailscaleHere";
 import { useBackToWorkspace } from "../back";
 import { Looks } from "../Looks";
 import { OnPhone, PHONE } from "../phone/OnPhone";
@@ -16,6 +17,7 @@ import { AddMachine } from "./AddMachine";
 import { MachineCard } from "./MachineCard";
 import { MachinePage } from "./MachinePage";
 import { MakeCentral } from "./MakeCentral";
+import { WithoutTailscale } from "./WithoutTailscale";
 
 /** What is open inside it when a computer is being added. */
 const NEW = "new";
@@ -25,6 +27,7 @@ export default function Devices() {
   const inside = useSettings((state) => state.inside);
   const door = usePhoneDoor();
   useEffect(() => watchMachineWork(), []);
+  useEffect(() => watchTailscaleHere(), []);
   useEffect(() => (door === null || door === NOBODY ? undefined : watchPhone(door)), [door]);
   return (
     <>
@@ -35,13 +38,14 @@ export default function Devices() {
 }
 
 function Listed({ inside }: { inside: string | null }) {
+  const without = useWithoutTailscale();
   const machines = useMachinesSeen();
   const on = usePhoneStatus()?.on === true;
   const here = useSaidHere();
   const looked = useLooks((state) => state.look !== "real");
   const from = useSettings((state) => state.from);
   // Another is reached by the app, and not by a page of the browser.
-  const able = remotesHost() !== undefined || looked;
+  const able = without === false && (remotesHost() !== null || looked);
   return (
     <Page label="Devices" of={leftKey("settings", "devices")} lands>
       <PageHead title="Devices" {...useBackToWorkspace()}>
@@ -52,16 +56,19 @@ function Listed({ inside }: { inside: string | null }) {
           </Button>
         )}
       </PageHead>
-      <div className="flex flex-col gap-3 pt-7">
-        <OnPhone still={inside !== null} />
-        <div role="list" aria-label="Computers" className="flex flex-col gap-3">
-          {machines.map((machine) => (
-            <MachineCard key={machine.id} machine={machine} here={here} from={from === machine.id} />
-          ))}
+      {without && <WithoutTailscale />}
+      {without === false && (
+        <div className="flex flex-col gap-3 pt-7">
+          <OnPhone still={inside !== null} />
+          <div role="list" aria-label="Computers" className="flex flex-col gap-3">
+            {machines.map((machine) => (
+              <MachineCard key={machine.id} machine={machine} here={here} from={from === machine.id} />
+            ))}
+          </div>
         </div>
-      </div>
-      <AddMachine open={inside === NEW} />
-      <PhoneDialog open={inside === PHONE} />
+      )}
+      <AddMachine open={able && inside === NEW} />
+      <PhoneDialog open={without === false && inside === PHONE} />
       <MakeCentral />
     </Page>
   );
