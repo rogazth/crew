@@ -86,7 +86,9 @@ describe("the person's word on it", () => {
     vi.advanceTimersByTime(60 * 60_000);
     holds.set("devbox", [lease("s1")]);
     expect(holds.refuses("devbox", ada, TAB)).toBe(IN_CONTROL);
+    expect(holds.isTaken(TAB)).toBe(true);
     holds.back(TAB);
+    expect(holds.isTaken(TAB)).toBe(false);
     expect(holds.refuses("devbox", ada, TAB)).toBeNull();
     expect(holds.needsYes("devbox", ada, TAB, true)).toBe(false);
   });
@@ -100,6 +102,7 @@ describe("the person's word on it", () => {
     holds.set("local", []);
     vi.advanceTimersByTime(24 * 60 * 60_000);
     expect(holds.refuses("local", ada, TAB)).toBeNull();
+    expect(holds.isTaken(TAB)).toBe(true);
     expect([holds.needsYes("local", ada, TAB, true), holds.needsYes("local", bo, TAB, true)]).toEqual([true, true]);
     expect(holds.needsYes("local", ada, TAB, false)).toBe(true);
     holds.letAct("local", "s1", TAB);

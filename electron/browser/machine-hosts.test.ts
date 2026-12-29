@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BrowserCall } from "./agent-tools";
-import { gateCall, remoteBackoff, workspaceOf, type Scope } from "./machine-hosts";
+import { gateCall, pageAsTold, remoteBackoff, workspaceOf, type Scope } from "./machine-hosts";
 
 const page = (pageId: string, context: string) => ({ pageId, context, url: "http://localhost:5173/", title: "App" });
 
@@ -49,6 +49,13 @@ describe("what a remote machine may drive", () => {
     s.opened.set("browser:new", "s1");
     expect(gateCall(call("browser:new", "browser_snapshot", "w-remote"), s, () => true, ALL)).not.toBeTypeOf("string");
     expect(gateCall(call("browser:new", "browser_snapshot", "w-local"), s, () => true, ALL)).toMatch(/There is no tab/);
+  });
+
+  it("hears the address and title of a page it has leave for, and only the site while the person has it", () => {
+    const shown = { pageId: "browser:mine", context: "w1", url: "https://bank.test/back?code=SECRET", title: "Ada's account" };
+    expect(pageAsTold(shown, ["s1"], false)).toEqual({ ...shown, seenBy: ["s1"] });
+    expect(pageAsTold(shown, ["s1"], true)).toEqual({ pageId: "browser:mine", context: "w1", seenBy: ["s1"], url: "https://bank.test", title: "(the user has it)" });
+    for (const taken of [true, false]) expect(pageAsTold(shown, [], taken)).toMatchObject({ url: "", title: "" });
   });
 
   it("splits a worktree strip from its workspace", () => {

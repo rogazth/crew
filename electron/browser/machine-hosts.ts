@@ -9,6 +9,7 @@
  */
 
 import type { ShownPages } from "../../src/lib/browser/bridge";
+import { originOf } from "../../src/lib/browser/permissions";
 import type { BrowserHostPage, Workspace } from "../../src/lib/protocol";
 import type { AgentTools, BrowserCall, Content } from "./agent-tools";
 import type { Guard } from "./guard";
@@ -59,6 +60,12 @@ export function gateCall(call: BrowserCall, scope: Scope, taken: (tab: string) =
   return scope.opened.has(call.tab) && placed ? call : notHere(call.tab);
 }
 
+/** What a machine hears of a page. Of one the person took, only the site: an address can hold a sign-in's code, and a title what they do there. */
+export function pageAsTold({ pageId, context, url, title }: ShownPage, seenBy: string[], isTaken: boolean): BrowserHostPage {
+  if (seenBy.length === 0) return { pageId, context, seenBy, url: "", title: "" };
+  return isTaken ? { pageId, context, seenBy, url: originOf(url) ?? "", title: "(the user has it)" } : { pageId, context, seenBy, url, title };
+}
+
 /** Milliseconds between dials of a machine that does not answer: 1 s, 2, 4, 8, then 15. */
 export function remoteBackoff(attempt: number): number {
   return Math.min(15_000, 1000 * 2 ** Math.max(0, Math.min(attempt - 1, 4)));
@@ -105,10 +112,7 @@ export function startMachineHosts(options: Options) {
 
   /** What a machine is told of its pages now. */
   const toldOf = ({ scope }: Entry): BrowserHostPage[] =>
-    [...scope.pages.values()].map(({ pageId, context, url, title }) => {
-      const seenBy = guard.seenBy(scope.machine, workspaceOf(context), url);
-      return { pageId, context, seenBy, ...(seenBy.length > 0 ? { url, title } : { url: "", title: "" }) };
-    });
+    [...scope.pages.values()].map((page) => pageAsTold(page, guard.seenBy(scope.machine, workspaceOf(page.context), page.url), guard.isTaken(page.pageId)));
 
   const sync = async (entry: Entry) => {
     entry.timer = undefined;

@@ -112,6 +112,8 @@ export function createHolds({ onChange, end, usedAt, now = Date.now }: Options) 
       const used = usedAt(tab);
       return acting && used > yes && now() - used < IN_USE_MS;
     },
+    /** The person took it, and has not handed it back. */
+    isTaken: (tab: string): boolean => taken.has(tab),
     /** The person said it may use it. */
     letAct: (machine: string, sessionId: string, tab: string) => {
       yeses.set(yesKey(machine, tab, sessionId), now());

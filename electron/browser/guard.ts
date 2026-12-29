@@ -330,6 +330,7 @@ export function createGuard({ now = Date.now, whereIs, usedAt, aliasOf, isNear, 
       holds.lost(machine);
     },
     seenBy: leaves.seenBy,
+    isTaken: holds.isTaken,
     forgetTab: (tab: string) => {
       holds.forget(tab);
       workspaces.delete(tab);
