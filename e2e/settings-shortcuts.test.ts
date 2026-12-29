@@ -16,7 +16,7 @@ before(async () => {
 after(() => crew?.close());
 
 const button = (name: string) => settings(crew).getByRole("button", { name, exact: true });
-const row = (name: string) => settings(crew).getByRole("listitem").filter({ has: button(`Change ${name}`) });
+const row = (name: string) => settings(crew).getByRole("listitem").filter({ has: crew.window.getByRole("button", { name: `Change ${name}`, exact: true }) });
 const caps = (name: string) => row(name).locator("kbd kbd").allTextContents();
 const press = (chord: string) => crew.window.keyboard.press(chord);
 

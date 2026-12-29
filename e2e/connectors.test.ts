@@ -314,9 +314,9 @@ test("from a workspace: the same rows, what is connected is one press away, and 
   await crew.window.keyboard.press("Escape");
   await ofIt.getByRole("button", { name: "Show all" }).click();
   await button("Connect Notion").click();
-  const mine = crew.window.getByRole("dialog", { name: "Connect Notion" }).getByRole("checkbox", { checked: true });
+  const mine = crew.window.getByRole("dialog", { name: "Connect Notion" }).getByRole("option", { selected: true });
   assert.equal(await mine.count(), 1, "it is for the workspace they came from");
-  const [here, there] = (await mine.innerText()) === "app" ? [app(), site()] : [site(), app()];
+  const [here, there] = (await mine.getAttribute("title")) === "app" ? [app(), site()] : [site(), app()];
   await decide(await pageOpenedBy(crew, () => crew.window.getByRole("dialog", { name: "Connect Notion" }).getByRole("button", { name: "Continue" }).click()), true);
   await used("ana@fieldnotes.example").waitFor();
   assert.deepEqual((await accountsOf("Notion")).map(({ workspaces }) => workspaces), [[here.id]]);
@@ -807,7 +807,7 @@ test("those another machine keeps are the ones that are seen, there is no empty 
     await account("ana@fieldnotes.example").waitFor();
     assert.equal((await remoteRequest<Connector[]>(vega, "connectors_list")).length, 2);
     assert.deepEqual(await connectorsOf(crew), []);
-    await account("ana@").getByRole("button", { name: /^Where/ }).waitFor();
+    await account("ana@").getByRole("button", { name: /^Workspaces of/ }).waitFor();
     await back();
     await crew.window.keyboard.press("Escape");
 

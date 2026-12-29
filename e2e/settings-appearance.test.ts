@@ -8,6 +8,8 @@ let crew: Crew;
 
 before(async () => {
   crew = await launchCrew();
+  // Its own, which Playwright holds light.
+  await crew.window.emulateMedia({ colorScheme: null });
   await openConnectors(crew);
   await sections(crew).getByRole("button", { name: "Appearance", exact: true }).click();
   await settings(crew).getByRole("heading", { name: "Appearance", level: 1 }).waitFor();
@@ -15,7 +17,7 @@ before(async () => {
 
 after(() => crew?.close());
 
-const theme = (name: string) => settings(crew).getByRole("radio", { name, exact: true });
+const theme = (name: string) => settings(crew).getByRole("radiogroup", { name: "Theme" }).getByRole("radio", { name, exact: true });
 const size = (of: "Chat" | "Terminal") => settings(crew).getByRole("slider", { name: `${of} text` });
 const sample = (name = /^Chat text at/) => settings(crew).getByRole("img", { name });
 const isDark = () => crew.window.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches);
@@ -41,7 +43,8 @@ test("a size is seen as it is chosen, where it is, and moves nothing", async () 
   await sample(/^Chat text at 15 px, terminal text in System at 13 px$/).waitFor();
   await size("Chat").press("End");
   await sample(/^Chat text at 20 px/).waitFor();
-  assert.equal(await sample().getByText("Why do they fail?").evaluate((one) => getComputedStyle(one).fontSize), "20px");
+  // Twice while the theme is still changing.
+  assert.equal(await sample().getByText("Why do they fail?").last().evaluate((one) => getComputedStyle(one).fontSize), "20px");
   await waitFor(async () => (await dimmed()).join() === "side,terminal", { message: "only the chat is clear" });
   await size("Terminal").press("Home");
   await sample(/terminal text in System at 10 px$/).waitFor();
