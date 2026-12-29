@@ -17,8 +17,8 @@ type Options = {
   /** The windows of the page a script that ran in these origins gets into, whoever opened them, and from there back into the page. */
   hasPopups: (guest: WebContents, origins: ReadonlySet<string>) => boolean;
   closePopups: (guest: WebContents, origins: ReadonlySet<string>) => void;
-  /** Keeps the person's keys, pointer and clipboard from the page, and what the page would send, until it is let be. */
-  shut: (guest: WebContents, on: boolean) => void;
+  /** Keeps the person's keys, pointer and clipboard from the page, what the page would send, and its windows from where scripts ran, until it is let be. */
+  shut: (guest: WebContents, ran: ReadonlySet<string> | null) => void;
   changed: () => void;
 };
 
@@ -38,13 +38,18 @@ export function createScripts({ guestOf, isTyped, wasPosted, hasPopups, closePop
 
   const to = (one: Ran, state: Ran["state"]) => {
     one.state = state;
-    shut(one.guest, state === "asks" || state === "loads");
+    shut(one.guest, state === "asks" || state === "loads" ? one.origins : null);
     changed();
   };
   const gone = (guest: WebContents, whole = false) => {
     for (const [tab, one] of ran) {
       if (one.guest !== guest) continue;
-      if (!guest.isDestroyed()) shut(guest, false);
+      // One came back to it as it went: it may be in the new document already.
+      if (!whole && one.state === "loads" && hasPopups(guest, one.origins)) {
+        load(one, true);
+        continue;
+      }
+      if (!guest.isDestroyed()) shut(guest, null);
       if (!whole && (one.state === "runs" || one.state === "left") && hasPopups(guest, one.origins)) continue;
       ran.delete(tab);
       changed();

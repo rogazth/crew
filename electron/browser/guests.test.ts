@@ -93,6 +93,7 @@ vi.mock("electron", () => {
       getPath: (name: string) => (name === "userData" ? electron.userData : "/tmp"),
       getApplicationNameForProtocol: electron.appForProtocol,
     },
+    webFrameMain: { fromId: () => null },
     BrowserWindow: { fromWebContents: (contents: { destroy: () => void }) => ({ isFocused: () => true, destroy: () => contents.destroy() }) },
     clipboard: { writeText: electron.writeText },
     Menu: {
@@ -479,10 +480,24 @@ describe("popups and navigation", () => {
     const guest = Object.assign(didAttach(), { isFocused: () => false });
     const pop = () => open(guest, "https://a.com/pop", "new-window", "width=300,height=200");
     expect(pop().action).toBe("allow");
-    guests.shutPage(guest as unknown as Parameters<typeof guests.shutPage>[0], true);
+    guests.shutPage(guest as unknown as Parameters<typeof guests.shutPage>[0], new Set(["https://a.com"]));
     expect(pop().action).toBe("deny");
-    guests.shutPage(guest as unknown as Parameters<typeof guests.shutPage>[0], false);
+    guests.shutPage(guest as unknown as Parameters<typeof guests.shutPage>[0], null);
     expect(pop().action).toBe("allow");
+  });
+
+  it("closes a window that a page that is shut brings back to where its script gets in", () => {
+    willAttach({ ...PAGE, src: "https://a.com" });
+    const guest = Object.assign(didAttach(), { isFocused: () => false });
+    const popup = Object.assign(new FakeContents(), { url: "https://b.com/", mainFrame: { framesInSubtree: [{ origin: "https://b.com" }] } });
+    guest.emit("did-create-window", popupWindow(popup));
+    const page = guest as unknown as Parameters<typeof guests.shutPage>[0];
+    guests.shutPage(page, new Set(["https://a.com"]));
+    popup.emit("did-frame-navigate", {}, "https://b.com/2", 200, "", true, 1, 1);
+    expect(popup.destroyed).toBe(false);
+    Object.assign(popup, { url: "about:blank", mainFrame: { framesInSubtree: [{ origin: "https://a.com" }] } });
+    popup.emit("did-frame-navigate", {}, "about:blank", 200, "", true, 1, 1);
+    expect(popup.destroyed).toBe(true);
   });
 
   it("holds mailto to the same budget as windows", () => {

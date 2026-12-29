@@ -100,8 +100,8 @@ const popups = new Map<number, PromptTarget>();
 const popupPages = new Map<number, WebContents>();
 /** Those that were opened while an agent had their page. */
 const agentPopups = new Set<number>();
-/** Pages that hear nothing of the person's and send nothing, until another document is there (scripts.ts). */
-const shut = new Set<number>();
+/** Pages that hear nothing of the person's and send nothing, until another document is there (scripts.ts), and the origins a script ran in there. */
+const shut = new Map<number, ReadonlySet<string>>();
 /** Those of them whose old document is still the one that asks for things. */
 const silent = new Set<number>();
 /** Whose each frame is that there has been, by its own name for itself: the clipboard says it of a copy (clipboard-guard.ts). */
@@ -984,10 +984,10 @@ export const closePopupsReached = (contents: WebContents, origins: ReadonlySet<s
 const closePopup = (popup: WebContents) => BrowserWindow.fromWebContents(popup)?.destroy();
 
 /** Keeps the person's keys, pointer and paste from a page, and what it would send, or lets it be again. */
-export function shutPage(contents: WebContents, on: boolean): void {
-  for (const held of [shut, silent]) if (on) held.add(contents.id);
-  else held.delete(contents.id);
-  if (!on) return;
+export function shutPage(contents: WebContents, ran: ReadonlySet<string> | null): void {
+  if (!ran) return [shut, silent].forEach((held) => held.delete(contents.id));
+  shut.set(contents.id, ran);
+  silent.add(contents.id);
   // The menu's paste goes to whoever has the keys, and asks no listener.
   const host = guests.get(contents.id)?.host;
   if (host && !host.isDestroyed() && contents.isFocused()) host.focus();
@@ -1183,6 +1183,11 @@ function guardPopup(
     if (details.isMainFrame && !details.isSameDocument) dropPrompts(id);
   });
   popup.on("did-navigate", () => forgetReach(id, partition));
+  // One that was elsewhere, which a page that is shut brings back to where its script gets in.
+  popup.on("did-frame-navigate", () => {
+    const ran = shut.get(openerId);
+    if (ran && isAt(popup, ran)) closePopup(popup);
+  });
   nameWindow(window);
   presses.watch(popup);
   guardNavigation(popup);

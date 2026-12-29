@@ -24,7 +24,7 @@ function setup() {
     wasPosted: () => state.posted,
     hasPopups: (_, origins) => state.popups && origins.has("https://app.example"),
     closePopups: (_, origins) => did.push(["popups", ...origins].join(" ")),
-    shut: (_, on) => (state.shut = on),
+    shut: (_, ran) => (state.shut = ran !== null),
     changed: () => {},
   });
   const note = () => scripts.note("browser:a", { machine: "local", name: "Ada", sessions: new Set(["s1"]), workspaceId: "w1", site: "app.example" });
@@ -103,6 +103,7 @@ describe("a page an agent ran a script in", () => {
     guest.emit("did-navigate");
     expect(scripts.has("browser:a")).toBe(true);
     scripts.clean("browser:a");
+    state.popups = false;
     guest.emit("did-navigate");
     expect(scripts.has("browser:a")).toBe(false);
   });
@@ -116,6 +117,19 @@ describe("a page an agent ran a script in", () => {
     note();
     scripts.clean("browser:a");
     expect(did).toEqual(["popups https://app.example https://other.example", "reload"]);
+  });
+
+  it("is loaded once more when a window got back to it as it went", () => {
+    const { scripts, did, note, guest, state, now } = setup();
+    note();
+    scripts.clean("browser:a");
+    did.length = 0;
+    state.popups = true;
+    guest.emit("did-navigate");
+    expect([did, state.shut, now()]).toEqual([["popups https://app.example", "reload"], true, ["loads"]]);
+    state.popups = false;
+    guest.emit("did-navigate");
+    expect([state.shut, scripts.has("browser:a")]).toEqual([false, false]);
   });
 
   it("left at work, is still one while a window it can be in is there, and closes it when they reload", () => {
