@@ -26,7 +26,8 @@ parser.add_argument("--parts", type=int, default=4)
 parser.add_argument("filters", nargs="*")
 args = parser.parse_args()
 
-built = heavy(["--mem", "3G", "--max", "15m"], [*CARGO, "--no-run"])
+# Only this one has the memory to build: an edit to a crate meanwhile has cargo build again, and ends the rest over its cap.
+built = heavy(["--mem", "4G", "--max", "15m"], [*CARGO, "--no-run"])
 if built.returncode:
     sys.exit(built.returncode)
 listed = heavy(["--mem", "1G", "--max", "2m"], [*CARGO, "--lib", "--", "--list", "--format", "terse", *args.filters], stdout=subprocess.PIPE, text=True)
@@ -42,7 +43,7 @@ failed = []
 def run(part):
     # Dealt one by one: the slow ones of a module are neighbours, and would all land in one part.
     command = [*CARGO, "--lib", "--", "--exact", *tests[part::parts]]
-    ran = heavy(["--mem", "2G", "--cpu", "6", "--tasks", "3000", "--max", "5m"], command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    ran = heavy(["--mem", "1700M", "--cpu", "5", "--tasks", "3000", "--max", "5m"], command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     print(f"test-core: part {part + 1} of {parts}\n{ran.stdout}", flush=True)
     if ran.returncode:
         failed.append(f"part {part + 1} (exit {ran.returncode})")
