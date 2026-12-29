@@ -76,7 +76,7 @@ function Mate({ id, gone }: { id: string; gone: boolean }) {
         {at === "stopped" && <span className="mate-at text-bad">Stopped</span>}
       </span>
       <span className="mate-line mate-under">
-        <span className="mate-model">
+        <span className="mate-model" data-provider={provider}>
           <Mark provider={provider} size={12} />
           <span className="truncate">{modelLabel(provider, model, listed)}</span>
         </span>

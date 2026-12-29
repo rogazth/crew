@@ -123,14 +123,19 @@
   line-height: 16px;
   color: var(--t2);
 }
+/* Claude's and Codex's marks are drawn with a pixel of air around them: taken
+   off, so all of them start where the name does and are 4px from the model's first letter. */
 .mate-model {
   display: flex;
   min-width: 0;
   align-items: center;
-  gap: 6px;
+  gap: 3px;
 
   > :first-child {
     flex: none;
+  }
+  &:is([data-provider="claude"], [data-provider="codex"]) > :first-child {
+    margin-inline: -1px;
   }
 }
 .mate-spent {
