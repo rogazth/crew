@@ -1,4 +1,5 @@
 import { matches, PHONE } from "../../lib/media";
+import { startPress } from "./press";
 
 /** A finger that moved more than this scrolls. */
 const STILL = 8;
@@ -40,6 +41,7 @@ function startNoZoom() {
 }
 
 export function startTouches() {
+  startPress();
   startNoZoom();
   startLongPress();
   startSaid();

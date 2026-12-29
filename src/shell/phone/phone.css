@@ -12,6 +12,7 @@
 [data-phone] {
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-foot: env(safe-area-inset-bottom, 0px);
+  --press: light-dark(rgb(0 0 0 / 0.09), rgb(255 255 255 / 0.15));
 
   /* A press says it with the part's own light, and holding a row opens its menu, not the system's. */
   -webkit-tap-highlight-color: transparent;
@@ -22,6 +23,18 @@
     font-size: 16px;
     line-height: 22px;
     -webkit-touch-callout: none;
+  }
+  /* A press is said more than what is only pointed at, and at once: what goes slowly is the way back (press.ts). */
+  [data-held] {
+    --hover: var(--press);
+    --on: var(--press);
+    --lit: 9%;
+
+    transition-duration: 0s;
+  }
+  /* What has a ground of its own lights over it, whatever it does under a mouse. */
+  [data-held]:is(.bg-card, .bg-pop, .bg-raised, .bg-box) {
+    background-image: linear-gradient(var(--press), var(--press));
   }
   /* What was closed gives the focus back, which here is nobody's place. */
   button:focus-visible {
@@ -422,7 +435,7 @@
 :is(.phone-back, .phone-new) path {
   stroke-width: 2.2;
 }
-:is(.phone-back, .phone-new, .phone-title):is(button):active {
+:is(.phone-back, .phone-new, .phone-title)[data-held] {
   background: var(--on);
 }
 

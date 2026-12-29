@@ -190,7 +190,7 @@
   path {
     stroke-width: 2.2;
   }
-  &:active {
+  &[data-held] {
     background: var(--on);
   }
   &[data-on],
@@ -208,11 +208,11 @@
     background: none;
     outline: none;
   }
-  .group\/item:active:not([data-disabled]),
-  [role="option"]:active {
+  .group\/item[data-held]:not([data-disabled]),
+  [role="option"][data-held] {
     background: var(--on);
   }
-  .line-row[data-lit]:not(:active) {
+  .line-row[data-lit]:not([data-held]) {
     background: none;
     color: var(--t2);
   }
