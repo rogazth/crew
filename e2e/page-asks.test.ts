@@ -114,6 +114,19 @@ test("a worker of no page does not reach this computer", async () => {
   assert.ok(!local.asked.includes("/from-a-worker"));
 });
 
+// What a page has loaded ahead of a visit goes by no card: it is not loaded at all, and the visit still is.
+test("a page loads nothing ahead of a visit", async () => {
+  await goTo(crew, at("/ahead"));
+  await loaded(crew, at("/ahead"));
+  const list = (path: string) => [{ source: "list", urls: [local.origin + path], eagerness: "immediate" }];
+  const rules = JSON.stringify({ prefetch: list("/prefetched"), prerender: list("/prerendered") });
+  await inPage(crew, at("/ahead"), `const link = document.createElement("link"); link.rel = "prefetch"; link.href = "${local.origin}/linked"; const script = document.createElement("script"); script.type = "speculationrules"; script.textContent = ${JSON.stringify(rules)}; document.head.append(link, script); 1`);
+  await crew.window.waitForTimeout(2000);
+  assert.deepEqual(local.asked.filter((path) => /^\/(prefetched|prerendered|linked)$/.test(path)), []);
+  await inPage(crew, at("/ahead"), `location.href = "${local.origin}/prefetched"; 1`);
+  await loaded(crew, `${local.origin}/prefetched`);
+});
+
 test("a tab for each press, and the rest is held back in sight", async () => {
   await goTo(crew, at("/flood"));
   await loaded(crew, at("/flood"));

@@ -439,6 +439,9 @@ export function pageSession(partition: string): Session {
   ses.registerPreloadScript({ type: "service-worker", filePath: WORKER_PRELOAD });
   // The only onBeforeSendHeaders on a page session: Electron keeps one listener per event.
   ses.webRequest.onBeforeSendHeaders((details, callback) => {
+    // Nothing is loaded ahead of a visit (speculation rules, `rel="prefetch"`): that is a GET to wherever the page names, this computer
+    // too, by no card. Chromium 152 has no feature that turns speculation rules off; each says what it is in a header no page can write.
+    if (/\bprefetch\b/.test(details.requestHeaders["Sec-Purpose"] ?? "")) return callback({ cancel: true });
     noteSent(details.id, details.url, details.requestHeaders);
     callback({
       requestHeaders: machineHeaders(
