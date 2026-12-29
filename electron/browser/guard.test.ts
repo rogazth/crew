@@ -271,6 +271,24 @@ describe("a page the person is in", () => {
   });
 });
 
+it("says whose machine an agent that has a page is of, but for what is on that one", async () => {
+  const { guard, asked, noted } = setup();
+  expect(guard.strangerTo(TAB, null)).toBeNull();
+  await asked("allow", "browser_click");
+  expect(guard.strangerTo(TAB, null)).toBeNull();
+  guard.lost("local");
+  await asked("allow", "browser_evaluate", { machine: "devbox" });
+  const said = () => [null, "devbox", "sandbox"].map((reached) => guard.strangerTo(TAB, reached));
+  expect(said()).toEqual(["devbox", null, "devbox"]);
+  // It let go of it, and its script is there yet.
+  const left = noted.get(TAB)!;
+  guard.lost("devbox");
+  noted.set(TAB, left);
+  expect(said()).toEqual(["devbox", null, "devbox"]);
+  noted.clear();
+  expect(said()).toEqual([null, null, null]);
+});
+
 describe("a call that was let through", () => {
   it("stands only while the tab is still its session's, whatever it waited for", async () => {
     const { guard, asked, send, state } = setup();

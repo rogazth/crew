@@ -346,6 +346,11 @@ export function createGuard({ now = Date.now, whereIs, usedAt, aliasOf, isNear, 
       return left !== undefined && siteOf(url) !== left.site;
     },
     hasScript: scripts.has,
+    /** The machine of the agent that has a page, or left a script there, if `reached` is not that same one. */
+    strangerTo: (tab: string, reached: string | null): string | null => {
+      const machine = (isLocked(tab) ? holds.driveOf(tab)?.machine : undefined) ?? scripts.of(tab)?.machine ?? LOCAL;
+      return machine === LOCAL || (reached !== null && reached === aliasOf(machine)) ? null : machine;
+    },
     scripted: scripts.tabs,
     /** The person pressed Allow on what a crewd asked. */
     allow: ({ url, ...given }: GivenLeave): boolean => {

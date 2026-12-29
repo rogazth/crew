@@ -766,7 +766,7 @@ describe("permissions", () => {
       expect(await asked).toBe(false);
     };
     let scripted = false;
-    guests.setAgentRules({ goes: () => true, mayUse: () => true, hasScript: () => scripted, strays: () => false });
+    guests.setAgentRules({ goes: () => true, mayUse: () => true, hasScript: () => scripted, strangerTo: () => null, strays: () => false });
     expect(await request(guest, "geolocation")).toBe(true);
     for (const has of ["it", "a script in it"]) {
       if (has === "it") releaseUnleased(new Set([tab]), new Set(), new Set([tab]));
@@ -1047,6 +1047,33 @@ describe("remote machines", () => {
     expect(await xhr("http://127.0.0.1.:4000/")).toEqual({});
     guests.setSitePermissions({});
     await guests.setMachines(new Map());
+  });
+
+  it("asks again, once a page, for what a site was let reach while an agent of another machine has it", async () => {
+    guests.setSitePermissions({ "https://a.com": { "local-apps": "allow" } });
+    willAttach({ ...PAGE, src: "https://a.com" });
+    const guest = didAttach();
+    let stranger: string | null = null;
+    const heard: (string | null)[] = [];
+    guests.setAgentRules({ goes: () => true, mayUse: () => true, hasScript: () => false, strangerTo: (_page, reached) => (heard.push(reached), stranger), strays: () => false });
+    const xhr = () => new Promise((resolve) => electron.beforeRequest?.({ id: 1, url: "http://localhost:4000/api", webContentsId: guest.id, resourceType: "xhr", initiatorOrigin: "https://a.com" }, resolve));
+    expect(await xhr()).toEqual({});
+    expect(heard).toEqual([null]);
+    stranger = "devbox";
+    for (const load of [1, 2]) {
+      const asked = xhr();
+      await vi.waitFor(() => expect(prompts()).toHaveLength(load));
+      expect(prompts().at(-1)).toMatchObject({ permissions: ["local-apps"], origin: "https://a.com" });
+      await answer(prompts().at(-1)?.id, { allow: true, remember: false });
+      expect(await asked).toEqual({});
+      expect(await xhr()).toEqual({});
+      expect(prompts()).toHaveLength(load);
+      guest.emit("did-navigate");
+    }
+    stranger = null;
+    expect(await xhr()).toEqual({});
+    guests.setAgentRules({ goes: () => true, mayUse: () => true, hasScript: () => false, strangerTo: () => null, strays: () => false });
+    guests.setSitePermissions({});
   });
 
   it("drops a machine header a page wrote itself", () => {

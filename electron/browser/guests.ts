@@ -114,10 +114,12 @@ type AgentRules = {
   /** A frame of it goes to one, or a press lands in it, or it opens a tab or a window there. */
   mayUse: (page: WebContents, place: Place) => boolean;
   hasScript: (page: WebContents) => boolean;
+  /** The machine of whoever has it, or left a script there, when `reached` is not that same one: null in `reached` is this computer or its network. */
+  strangerTo: (page: WebContents, reached: string | null) => string | null;
   /** Nobody pressed in it, and a script an agent left there is what takes it elsewhere. */
   strays: (page: WebContents, url: string) => boolean;
 };
-let agentRules: AgentRules = { goes: () => true, mayUse: () => true, hasScript: () => false, strays: () => false };
+let agentRules: AgentRules = { goes: () => true, mayUse: () => true, hasScript: () => false, strangerTo: () => null, strays: () => false };
 export const setAgentRules = (rules: AgentRules): void => void (agentRules = rules);
 
 /** Pages with something written in them since they loaded. */
@@ -341,12 +343,25 @@ function localNetwork(ses: Session, partition: string): LocalNetwork {
   return network;
 }
 
+/** What the person let each page reach while an agent of another machine had it: a page asks for many things, and they are asked once. */
+const lent = new Map<number, Set<string>>();
+/** Another document is there. */
+function forgetReach(id: number, partition: string) {
+  lent.delete(id);
+  networks.get(partition)?.forget(id);
+}
+
 async function allowsReach({ webContentsId }: Going, { origin, kind, machine }: Reach, partition: string): Promise<{ allow: boolean; kept: boolean } | null> {
   const decided = verdict(decisionsFor(partition), origin, [kind]);
-  if (decided.answer !== "ask") return { allow: decided.answer === "allow", kept: true };
+  // What they let the site reach is not for an agent of another machine, which has no other way there.
+  const page = webContentsId === undefined ? undefined : pageOf(webContentsId);
+  const stranger = decided.answer === "allow" && page ? agentRules.strangerTo(page, machine) : null;
+  const loan = `${stranger} ${origin} ${kind} ${machine ?? ""}`;
+  if (decided.answer !== "ask" && (!stranger || lent.get(webContentsId!)?.has(loan))) return { allow: decided.answer === "allow", kept: true };
   const target = targetOf(webContentsId, origin, partition);
   const reply = target && (await ask(target, { kind: "permission", origin, permissions: [kind], ...(machine && { machine }) }));
   if (!reply || !("allow" in reply)) return null;
+  if (stranger && reply.allow) lent.set(webContentsId!, (lent.get(webContentsId!) ?? new Set()).add(loan));
   if (reply.remember) remember(partition, origin, [kind], reply.allow ? "allow" : "block");
   return { allow: reply.allow, kept: reply.remember };
 }
@@ -447,10 +462,12 @@ function promptTarget(contents: WebContents): PromptTarget | null {
   return popups.get(contents.id) ?? null;
 }
 
+/** The page a guest is, or the one that opened it if it is a window. */
+const pageOf = (id: number): WebContents | undefined => guests.get(popups.get(id)?.pageId ?? id)?.guest;
+
 /** Whether an agent has a page, or left a script in it: also in the windows it opened. */
 function servesAgent(contents: WebContents): boolean {
-  const opener = popups.get(contents.id);
-  const page = opener ? guests.get(opener.pageId)?.guest : contents;
+  const page = pageOf(contents.id);
   return agentPopups.has(contents.id) || (page !== undefined && (isLocked(page) || agentRules.hasScript(page)));
 }
 
@@ -823,6 +840,7 @@ function register(host: WebContents, guest: WebContents, partition: string): voi
     guestMachines.delete(id);
     appLimits.delete(id);
     quieted.delete(id);
+    lent.delete(id);
     for (const held of [typedIn, posted, askedBy, shut, silent]) held.delete(id);
     arrived(guest);
     dropPrompts(id);
@@ -855,7 +873,7 @@ function register(host: WebContents, guest: WebContents, partition: string): voi
     typedIn.delete(id);
     if (askedBy.get(id) === "POST") posted.add(id);
     else posted.delete(id);
-    networks.get(partition)?.forget(id);
+    forgetReach(id, partition);
   });
   // The window hears nothing of a press inside a page.
   guest.on("before-mouse-event", (_event, mouse) => {
@@ -1109,12 +1127,13 @@ function guardPopup(
     popups.delete(id);
     agentPopups.delete(id);
     popupPages.delete(id);
+    lent.delete(id);
     dropPrompts(id);
   });
   popup.on("did-start-navigation", (details) => {
     if (details.isMainFrame && !details.isSameDocument) dropPrompts(id);
   });
-  popup.on("did-navigate", () => networks.get(partition)?.forget(id));
+  popup.on("did-navigate", () => forgetReach(id, partition));
   nameWindow(window);
   presses.watch(popup);
   guardNavigation(popup);

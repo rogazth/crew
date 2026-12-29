@@ -165,6 +165,10 @@ export function offerBrowser(hosts: Hosts): { stop(): void } {
     },
     mayUse: ofPage(guard.mayUse, true),
     hasScript: (page) => ofPage(guard.hasScript, false)(page, undefined),
+    strangerTo: (page, reached) => {
+      const tab = tabOfGuest(page);
+      return tab === null ? null : guard.strangerTo(tab, reached);
+    },
     strays: ofPage(guard.strays, false),
   });
 
