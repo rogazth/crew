@@ -2,6 +2,10 @@
  * The window behind a phone's drawers (drawers.ts): it goes back a little as the first of them comes up, and the ground shows around it. It is one
  * place for all of them, so what opens from a drawer leaves it as it is. Only its transform moves; its corners are round from the first frame.
  * It is all of the page's root and not `.win`, whose own style is of what is in it too: that would be styled again at each frame.
+ *
+ * The time above that window is drawn by iOS, outside the page, from the ground of `html` (dev/phone/head.html). While the window is back that
+ * ground is black too, from the moment it starts back until it starts forward. A finger leaves it until the card is let go, and then it follows
+ * the way that one goes: it does not blink as the card crosses the middle. With motion reduced the window never goes back, and neither does the time.
  */
 
 /** As long as the spring of drawer.css takes. */
@@ -20,6 +24,34 @@ let rest: ReturnType<typeof setTimeout> | undefined;
 
 /** How much smaller it is there. Not asked at each frame, as the width of the window has it all laid out first. */
 let less = 0;
+/** What the time was drawn on, while this has made it black. Nothing, when the page had no `theme-color` of its own. */
+let time: { html: string; body: string; meta: HTMLMetaElement | null; said: string | null } | null = null;
+
+/** Black, as the window starts back. iOS may read it from `html`, from `body`, or from `theme-color`, and the sources do not agree. */
+function darken() {
+  if (time) return;
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  time = { html: document.documentElement.style.backgroundColor, body: document.body.style.backgroundColor, meta, said: meta?.getAttribute("content") ?? null };
+  document.documentElement.style.backgroundColor = "#000000";
+  document.body.style.backgroundColor = "#000000";
+  const tag = meta ?? Object.assign(document.createElement("meta"), { name: "theme-color" });
+  if (!meta) document.head.append(tag);
+  tag.setAttribute("content", "#000000");
+}
+
+/** As it was, as the window starts forward. A meta this added is taken away. */
+function lighten() {
+  if (!time) return;
+  const { html, body, meta, said } = time;
+  time = null;
+  document.documentElement.style.backgroundColor = html;
+  document.body.style.backgroundColor = body;
+  const tag = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (!meta) tag?.remove();
+  else if (said === null) tag?.removeAttribute("content");
+  else tag?.setAttribute("content", said);
+}
+
 const put = (back: number) =>
   void (win!.style.transform = `scale(${(1 - less * back).toFixed(5)}) translate3d(0, calc((var(--safe-top) + ${OVER}px) * ${back.toFixed(4)}), 0)`);
 const backNow = () => (1 - new DOMMatrix(getComputedStyle(win!).transform).a) / less;
@@ -38,6 +70,7 @@ function show(): boolean {
 function clear() {
   // A busy page starts late, and is not there yet.
   if (win?.isConnected && backNow() > 0.001) return void (rest = setTimeout(clear, 60));
+  lighten();
   win?.removeAttribute("data-behind");
   win?.style.removeProperty("transform");
   win?.style.removeProperty("transition");
@@ -52,6 +85,9 @@ export function goBack(on: boolean, curve = "var(--spring)") {
   const starts = win === null;
   if (starts && (!on || !show())) return void (to = 0);
   to = next;
+  // With the move, not after it. `to` is null while a finger has the window, so this runs once that finger lets go.
+  if (on) darken();
+  else lighten();
   clearTimeout(rest);
   cancelAnimationFrame(first);
   const go = () => {
