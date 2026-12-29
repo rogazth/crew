@@ -45,10 +45,10 @@ export function BotRow(props: Props) {
       aria-current={open ? "page" : undefined}
       title={name}
       onClick={go}
-      className={`flex h-(--bot-row) w-full scroll-mt-10 items-center gap-2 rounded-r2 px-(--bot-pad) in-data-phone:gap-3 in-data-phone:rounded-r3 text-left transition-colors duration-120 ${open ? "bg-on" : held ? "" : asked ? "bg-hover" : "hover:bg-hover"}`}
+      className={`flex h-(--bot-row) w-full scroll-mt-10 items-center gap-2 rounded-r2 px-(--bot-pad) in-data-phone:gap-3 in-data-phone:rounded-r3 text-left transition-colors duration-120 ${held ? "" : open ? "bg-on" : asked ? "bg-hover" : "hover:bg-hover"}`}
     >
       <span data-bot-face>
-        <SessionMark id={id} size={size} />
+        <SessionMark id={id} size={size} looks={!held} />
       </span>
       <span id={said} className="flex min-w-0 flex-1 items-center gap-2">
         <span className="flex min-w-0 flex-1 flex-col">
@@ -74,11 +74,11 @@ export function BotCell(props: Props) {
       aria-current={open ? "page" : undefined}
       title={name}
       onClick={go}
-      className={`flex h-(--bot-cell) min-w-0 scroll-mt-10 flex-col items-center gap-1.5 rounded-r3 px-1 pt-2.5 transition-colors duration-120 ${open ? "bg-on" : held ? "w-full" : asked ? "bg-hover" : "hover:bg-hover"}`}
+      className={`flex h-(--bot-cell) min-w-0 scroll-mt-10 flex-col items-center gap-1.5 rounded-r3 px-1 pt-2.5 transition-colors duration-120 ${held ? "w-full" : open ? "bg-on" : asked ? "bg-hover" : "hover:bg-hover"}`}
     >
       <span className="relative">
         <span data-bot-face data-corner={signal ? light : undefined}>
-          <SessionMark id={id} size={size} />
+          <SessionMark id={id} size={size} looks={!held} />
         </span>
         <span className="absolute -top-0.5 -right-0.5 grid size-3.5 place-items-center in-data-phone:size-4.5">{signal}</span>
       </span>

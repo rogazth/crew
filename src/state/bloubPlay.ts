@@ -359,3 +359,20 @@ function stillAt(act: BloubAct, at: number): CustomState {
   if (!still) stills.set(key, (still = defineState({ ...PLAYS[act].motion, name: act, posterAt: at })));
   return still;
 }
+
+/** The still of an act at time 0 with the gaze aimed at (yaw, pitch) in degrees. */
+export function lookMomentOf(face: Face, act: BloubAct, yaw: number, pitch: number): AvatarOptions {
+  return { ...drawnAs(face, act), state: lookStateAt(act, yaw, pitch), paused: true };
+}
+
+const lookStates = new Map<string, CustomState>();
+
+function lookStateAt(act: BloubAct, yaw: number, pitch: number): CustomState {
+  const key = `${act} ${yaw} ${pitch}`;
+  let s = lookStates.get(key);
+  if (!s) {
+    const motion = PLAYS[act].motion;
+    lookStates.set(key, (s = defineState({ ...motion, name: `${act}:look`, posterAt: 0, pose(progress, p) { motion.pose(progress, p); p.aim({ yaw: p.gaze.yaw + yaw, pitch: p.gaze.pitch + pitch }); } })));
+  }
+  return s;
+}

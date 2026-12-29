@@ -1,6 +1,8 @@
-import { lazy, Suspense, useState, type ComponentType } from "react";
+import { lazy, Suspense, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentType } from "react";
 import { writeFace, type Face } from "../lib/botFace";
+import { isCalm, isDark, onLook } from "../lib/windowLook";
 import type { BloubProps } from "./Bloub";
+import { aimGaze, releaseGaze, unwatchGaze, watchGaze, type Scene } from "./bloubFilms";
 import { useGestures, type Gesturing } from "./botGestures";
 import { isBusy, moodOf, type BotMood } from "./botMood";
 import { useChatMachine } from "./chatMachine";
@@ -25,14 +27,16 @@ type BotFaceProps = {
   size: number;
   /** It is by something of before, and shows nothing of what the bot is on now. */
   past?: boolean;
+  /** Its eyes follow the pointer while resting or pleased. Only BotRow and BotCell pass this. */
+  looks?: boolean;
 };
 
 /** A bot's face, awake while it works. */
-export function BotFace({ sessionId, size, past = false }: BotFaceProps) {
+export function BotFace({ sessionId, size, past = false, looks }: BotFaceProps) {
   const now = useMood(sessionId);
   const gesturing = useGestures((state) => state[sessionId]);
   const mood = past ? "rests" : now;
-  return <Drawn face={useFace(sessionId)} mood={mood} gesturing={past ? undefined : gesturing} awake={isBusy(mood)} size={size} />;
+  return <Drawn face={useFace(sessionId)} mood={mood} gesturing={past ? undefined : gesturing} awake={isBusy(mood)} size={size} {...(looks ? { looks } : {})} />;
 }
 
 /** The face a bot would have. */
@@ -55,18 +59,60 @@ export function OwnFace({ sessionId, size }: { sessionId: string; size: number }
   return <Drawn big face={useFace(sessionId)} mood={useMood(sessionId)} gesturing={gesturing} awake size={size} />;
 }
 
-type DrawnProps = { /** Null while it is not known: its place is kept. */ face: Face | null; mood: BotMood; gesturing?: Gesturing | undefined; awake: boolean; size: number; big?: boolean };
+type DrawnProps = { /** Null while it is not known: its place is kept. */ face: Face | null; mood: BotMood; gesturing?: Gesturing | undefined; awake: boolean; size: number; big?: boolean; looks?: boolean };
 
-function Drawn({ face, mood, gesturing, awake, size, big = false }: DrawnProps) {
+/** Looks-eligible acts: open-eyed stills that may follow the pointer. */
+const LOOK_ACTS = new Set(["rests", "pleased"]);
+
+function Drawn({ face, mood, gesturing, awake, size, big = false, looks = false }: DrawnProps) {
   const across = size * ROOM;
   const out = (size - across) / 2;
+  const dark = useSyncExternalStore(onLook, isDark);
+  const calm = useSyncExternalStore(onLook, isCalm);
+  const lookable = looks && !!face && !awake && !calm && !gesturing && LOOK_ACTS.has(mood);
+
+  const overlayRef = useRef<HTMLCanvasElement>(null);
+  const spanRef = useRef<HTMLSpanElement>(null);
+
+  useLayoutEffect(() => {
+    if (!lookable || !face) return;
+    const scene: Scene = { face, act: mood as "rests" | "pleased", size: across, dark };
+    const canvas = overlayRef.current!;
+    watchGaze(canvas, scene);
+    return () => unwatchGaze(canvas);
+  }, [lookable, face, mood, across, dark]);
+
+  const onPointerEnter = (e: React.PointerEvent) => {
+    if (!lookable || !face || e.pointerType === "touch" || !spanRef.current || !overlayRef.current) return;
+    const box = spanRef.current.getBoundingClientRect();
+    const x = Math.max(-0.85, Math.min(0.85, ((e.clientX - box.left) / box.width - 0.5) * 1.7));
+    const y = Math.max(-0.85, Math.min(0.85, ((e.clientY - box.top) / box.height - 0.5) * 1.7));
+    aimGaze(overlayRef.current, x, y);
+  };
+  const onPointerMove = onPointerEnter;
+  const onPointerLeave = (e: React.PointerEvent) => {
+    if (e.pointerType === "touch" || !overlayRef.current) return;
+    releaseGaze(overlayRef.current);
+  };
+
   return (
-    <span data-bot-face data-face={face ? writeFace(face) : undefined} data-big-face={big || undefined} className="relative block flex-none" style={{ width: size, height: size }}>
+    <span
+      ref={spanRef}
+      data-bot-face
+      data-face={face ? writeFace(face) : undefined}
+      data-big-face={big || undefined}
+      className="relative block flex-none"
+      style={{ width: size, height: size }}
+      onPointerEnter={lookable ? onPointerEnter : undefined}
+      onPointerMove={lookable ? onPointerMove : undefined}
+      onPointerLeave={lookable ? onPointerLeave : undefined}
+    >
       {face && (
         <span className="absolute block" style={{ width: across, height: across, left: out, top: out }}>
           <Suspense>
             <Bloub face={face} mood={mood} gesturing={gesturing} awake={awake} big={big} size={across} />
           </Suspense>
+          {lookable && <canvas ref={overlayRef} aria-hidden className="pointer-events-none absolute inset-0 block size-full" />}
         </span>
       )}
     </span>

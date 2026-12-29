@@ -189,6 +189,7 @@ function lift(bot: HTMLElement, section: HTMLElement, from: { x: number; y: numb
     real.dataset.lifted = "";
     if (spot) real.focus({ preventScroll: true });
     box.dataset.as = real.parentElement === cells ? "cell" : "row";
+    if (real.getAttribute("aria-current") === "page") box.dataset.open = "";
     box.dataset.landing = "";
     const start = { ...pointer };
     stop = glide(

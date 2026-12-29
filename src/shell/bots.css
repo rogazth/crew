@@ -97,6 +97,10 @@
   background: transparent;
   box-shadow: none;
 }
+/* When the bot was open, the landing fades to its selected state rather than to nothing. */
+.bot-held[data-landing][data-open] {
+  background: var(--on);
+}
 /* Lifted by a finger, which hides some of it: it comes up, and its place is marked. */
 [data-phone] .bot-held:not([data-landing]) {
   scale: 1.05;
@@ -131,7 +135,8 @@
 .bot-held-cell {
   position: absolute;
   inset: 0 auto auto 0;
-  opacity: calc(1 - var(--cell) * 2);
+  /* Overlap crossfade: row fades out over [0, 0.6], cell fades in over [0.4, 1]. */
+  opacity: clamp(0, 1 - var(--cell) / 0.6, 1);
 }
 .bot-held-row {
   width: var(--row-width);
@@ -140,9 +145,13 @@
   left: 50%;
   width: var(--cell-width);
   translate: -50%;
-  opacity: calc(var(--cell) * 2 - 1);
+  opacity: clamp(0, (var(--cell) - 0.4) / 0.6, 1);
 }
 .bot-held :is(.bot-held-row, .bot-held-cell) [data-bot-face] {
+  visibility: hidden;
+}
+/* While the gaze overlay is live, hide the drawn canvas beneath it: its edge would be drawn twice. */
+[data-looking] > canvas:not(:last-child) {
   visibility: hidden;
 }
 /* From the middle of the row's face to the middle of the cell's. */

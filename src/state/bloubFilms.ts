@@ -1,9 +1,10 @@
-import { mountAvatar, type MountedAvatar, type RenderStatus } from "@meowsora/bloub-core/player";
+import { mountAvatar, type AvatarOptions, type MountedAvatar, type RenderStatus } from "@meowsora/bloub-core/player";
 import { writeFace, type Face } from "../lib/botFace";
 import { isCalm } from "../lib/windowLook";
 import { isMoving, still } from "../lib/windowMoves";
 import { costs, isMeasured, isQuick, tellCost } from "./bloubLive";
-import { drawPlain, lengthOf, momentOf, type BloubAct } from "./bloubPlay";
+import { drawPlain, lengthOf, lookMomentOf, momentOf, type BloubAct } from "./bloubPlay";
+import { frameAt, RATE } from "./bloubRate";
 import { GESTURE_LENGTH, type Gesture } from "./botGestures";
 import type { BotMood } from "./botMood";
 import { chatsRead } from "./transcripts";
@@ -14,7 +15,6 @@ import { chatsRead } from "./transcripts";
  * a time, kept, and shown wherever that face is. Where the device is quick enough it is what is there until the one that
  * is drawn live is (bloubLive.ts).
  */
-const RATE = 15;
 /** What those nobody is looking at may take together. */
 const ROOM_BYTES = 24 * 1024 * 1024;
 /** Its pictures are kept in rows of this many: no canvas is as wide as a long one would need. */
@@ -27,6 +27,15 @@ const AT_ONCE = 4;
 const AT_ONCE_MS = 8;
 /** How long the first face waits for the chats that are being opened. */
 const AFTER_CHATS_MS = 1000;
+/** Gaze look grid: 7 yaw steps × 3 pitch steps. */
+const YAW_STEPS = [-18, -12, -6, 0, 6, 12, 18] as const;
+const PITCH_STEPS = [-12.75, 0, 12.75] as const;
+const LOOK_GRID = 21;
+/** Gaze smoothing time constant in ms. */
+const GAZE_TAU = 90;
+/** Degrees per gaze unit at the grid boundary. */
+const MAX_YAW_LOOK = 21;
+const MAX_PITCH_LOOK = 15;
 
 /** What may come next is drawn ahead, or it would be late. */
 const NEXT: Partial<Record<BloubAct, readonly Gesture[]>> = {
@@ -49,6 +58,12 @@ type Film = {
   drawn: number;
   /** It is done once, and is drawn whole though nobody waits for it any more: the next time it is there. */
   once: boolean;
+  /** All 21 gaze-direction pictures for this face/act/dark: used for look blending. */
+  look?: true;
+  /** Mounted overlays watching this look film: makeRoom will not evict it while any are. */
+  gazers: number;
+  /** Overlays with the pointer over them: drives top priority in next(). */
+  targeted: number;
   viewers: Set<Viewer>;
   /** Told once it has a picture: whoever shows several at once waits for all of them. */
   asked: Set<() => void>;
@@ -73,8 +88,18 @@ function filmOf(scene: Scene): Film {
   const side = Math.round(scene.size * devicePixelRatio);
   const key = [writeFace(scene.face), scene.act, side, scene.dark].join();
   const kept = films.get(key);
-  const film = kept ?? { scene, side, strip: null, length: Math.round(lengthOf(scene.act) * RATE), drawn: 0, once: scene.act in GESTURE_LENGTH, viewers: new Set(), asked: new Set() };
+  const film = kept ?? { scene, side, strip: null, length: Math.round(lengthOf(scene.act) * RATE), drawn: 0, once: scene.act in GESTURE_LENGTH, gazers: 0, targeted: 0, viewers: new Set(), asked: new Set() };
   // The last asked for goes to the end: those that go first are the ones not seen in longest.
+  films.delete(key);
+  films.set(key, film);
+  return film;
+}
+
+function filmOfLook(scene: Scene): Film {
+  const side = Math.round(scene.size * devicePixelRatio);
+  const key = [writeFace(scene.face), scene.act, side, scene.dark, "look"].join();
+  const kept = films.get(key);
+  const film = kept ?? { scene, side, strip: null, length: LOOK_GRID, drawn: 0, once: false, look: true, gazers: 0, targeted: 0, viewers: new Set(), asked: new Set() };
   films.delete(key);
   films.set(key, film);
   return film;
@@ -117,9 +142,32 @@ export function drawAll(scenes: readonly Scene[], onDrawn: () => void): () => vo
   };
 }
 
+/** Draws the best stand-in available: picture 0 of another film of the same face/act/dark, any side. */
+function standIn(viewer: Viewer) {
+  const { canvas, film } = viewer;
+  const { scene, side } = film;
+  const faceKey = writeFace(scene.face);
+  for (const [, f] of films) {
+    if (f === film || f.drawn === 0 || !f.strip || f.look) continue;
+    if (writeFace(f.scene.face) !== faceKey) continue;
+    if (f.scene.act !== scene.act || f.scene.dark !== scene.dark) continue;
+    if (canvas.width !== side) canvas.width = canvas.height = side;
+    const paper = canvas.getContext("2d")!;
+    paper.clearRect(0, 0, side, side);
+    // Scale picture 0 from the other film's strip to this canvas.
+    paper.drawImage(f.strip, 0, 0, f.side, f.side, 0, 0, side, side);
+    return;
+    // viewer.shown stays -1; canvas.dataset.shows is not set: the real picture replaces this.
+  }
+}
+
 function show(viewer: Viewer, at: number) {
   const { canvas, film } = viewer;
-  if (!film.strip || at >= film.drawn || viewer.shown === at) return;
+  if (!film.strip || at >= film.drawn) {
+    if (viewer.shown < 0) standIn(viewer);
+    return;
+  }
+  if (viewer.shown === at) return;
   const { side } = film;
   if (canvas.width !== side) canvas.width = canvas.height = side;
   const paper = canvas.getContext("2d")!;
@@ -129,11 +177,32 @@ function show(viewer: Viewer, at: number) {
   viewer.shown = at;
 }
 
+/** Crossfades two consecutive pictures on the viewer's canvas. */
+function showCross(viewer: Viewer, A: number, B: number, w: number) {
+  const { canvas, film } = viewer;
+  if (!film.strip || Math.max(A, B) >= film.drawn) return;
+  const { side } = film;
+  if (canvas.width !== side) canvas.width = canvas.height = side;
+  const paper = canvas.getContext("2d")!;
+  paper.clearRect(0, 0, side, side);
+  paper.globalCompositeOperation = "lighter";
+  paper.globalAlpha = 1 - w;
+  paper.drawImage(film.strip, (A % ROW) * side, Math.floor(A / ROW) * side, side, side, 0, 0, side, side);
+  paper.globalAlpha = w;
+  paper.drawImage(film.strip, (B % ROW) * side, Math.floor(B / ROW) * side, side, side, 0, 0, side, side);
+  paper.globalCompositeOperation = "source-over";
+  paper.globalAlpha = 1;
+  if (viewer.shown < 0) canvas.dataset.shows = film.scene.act;
+  viewer.shown = A;
+}
+
 const moving = new Map<Element, Viewer>();
 const seen = new IntersectionObserver((entries) => {
   for (const { target, isIntersecting } of entries) {
     const viewer = moving.get(target);
-    if (viewer) viewer.onScreen = isIntersecting;
+    if (!viewer) continue;
+    viewer.onScreen = isIntersecting;
+    if (isIntersecting) turn();
   }
 });
 
@@ -152,13 +221,18 @@ function unwatch(viewer: Viewer) {
 let clock = 0;
 let turning = false;
 
-/** One clock for all of them, which stops when none moves. The time that passed says which picture it is. */
+/** One clock for all of them, running every frame while some moving viewer is on screen. */
 function turn() {
   if (turning) return;
   turning = true;
   let last: number | null = null;
   const tick = (now: number) => {
     if (!moving.size) {
+      turning = false;
+      return;
+    }
+    // All off screen: pause; the observer restarts when one comes back.
+    if (![...moving.values()].some((v) => v.onScreen)) {
       turning = false;
       return;
     }
@@ -171,23 +245,30 @@ function turn() {
     if (last !== null) clock += Math.min(now - last, 250);
     last = now;
     for (const viewer of moving.values()) step(viewer);
-    // Nothing runs until the next picture is due.
-    const next = 1000 / RATE - (clock % (1000 / RATE));
-    setTimeout(() => requestAnimationFrame(tick), Math.max(0, next - 8));
+    requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
 }
 
 function step(viewer: Viewer) {
-  const { film, onEnd } = viewer;
+  const { film, onEnd, moves } = viewer;
   const whole = film.drawn === film.length;
   if (!whole && !(onEnd && clock - viewer.came > LATE_MS)) return;
   viewer.since ??= clock;
-  const at = Math.floor(((clock - viewer.since) / 1000) * RATE + 0.01);
-  if (onEnd && (!whole || at >= film.length)) {
-    unwatch(viewer);
-    onEnd();
-  } else if (viewer.onScreen) show(viewer, at % film.length);
+  const t = (clock - viewer.since) / 1000;
+  if (moves && whole) {
+    const { A, B, w, ended } = frameAt(t, film.length, onEnd !== undefined);
+    if (onEnd && ended) {
+      unwatch(viewer);
+      onEnd();
+    } else if (viewer.onScreen) showCross(viewer, A, B, w);
+  } else {
+    const at = Math.floor(t * RATE + 0.01);
+    if (onEnd && (!whole || at >= film.length)) {
+      unwatch(viewer);
+      onEnd();
+    } else if (viewer.onScreen) show(viewer, at % film.length);
+  }
 }
 
 const movesOn = (film: Film) => film.once || [...film.viewers].some(({ moves }) => moves);
@@ -201,6 +282,7 @@ function next(): Film | undefined {
   for (const film of films.values()) {
     if (film.drawn === film.length) continue;
     if (film.once && film.viewers.size) return film;
+    if (film.look && film.targeted) return film;
     if (film.once) ahead ??= film;
     if (!film.drawn && film.asked.size) asked ??= film;
     if (!film.viewers.size) continue;
@@ -259,18 +341,31 @@ function atOnce(film: Film): number {
 
 async function drawSome(film: Film) {
   const { side, scene } = film;
-  const count = movesOn(film) ? film.length : 1;
+  // Look grid draws all pictures; a moving film draws all; a still draws one.
+  const count = film.look ? film.length : movesOn(film) ? film.length : 1;
   const from = film.drawn;
   const ats = Array.from({ length: Math.min(atOnce(film), count - from) }, (_, nth) => from + nth);
   let pictures: HTMLCanvasElement[] = [];
   if (!plain) {
     try {
-      pictures = await Promise.all(ats.map((at, nth) => drawIn(scene, at / RATE, nth, ats.length === 1)));
+      if (film.look) {
+        // Look grid: cannot fall back to plain canvas (no gaze in drawPlain); skip if WebGL unavailable.
+        pictures = await Promise.all(
+          ats.map((at, nth) => drawIn(scene, lookMomentOf(scene.face, scene.act, YAW_STEPS[at % 7]!, PITCH_STEPS[Math.floor(at / 7)]!), nth, ats.length === 1)),
+        );
+      } else {
+        pictures = await Promise.all(ats.map((at, nth) => drawIn(scene, momentOf(scene.face, scene.act, at / RATE), nth, ats.length === 1)));
+      }
     } catch {
+      if (film.look) {
+        // Mark fully drawn with no strip so drawGazeBlend returns early.
+        film.drawn = film.length;
+        return;
+      }
       plain = document.createElement("canvas");
     }
   }
-  if (plain) {
+  if (plain && !film.look) {
     ats.length = 1;
     plain.width = plain.height = side;
     drawPlain(plain.getContext("2d")!, scene.face, scene.act, from / RATE, scene.size);
@@ -298,10 +393,10 @@ async function drawSome(film: Film) {
 /** What draws them once it is known that there is no WebGL. */
 let plain: HTMLCanvasElement | null = null;
 
-async function drawIn({ face, act, size, dark }: Scene, at: number, nth = 0, alone = true): Promise<HTMLCanvasElement> {
+async function drawIn({ face, size, dark }: Scene, opts: AvatarOptions, nth = 0, alone = true): Promise<HTMLCanvasElement> {
   const pen = penOf(face.coat, size, nth);
   const starts = frame().then(() => performance.now());
-  pen.player.update({ ...momentOf(face, act, at), size, theme: dark ? "dark" : "light", onRenderStatus: pen.onRenderStatus });
+  pen.player.update({ ...opts, size, theme: dark ? "dark" : "light", onRenderStatus: pen.onRenderStatus });
   const drawn = frame();
   const first = pen.drew === 0;
   await pen.ready;
@@ -314,6 +409,7 @@ async function drawIn({ face, act, size, dark }: Scene, at: number, nth = 0, alo
   pen.drew += 1;
   return pen.canvas;
 }
+
 
 let gauge: CanvasRenderingContext2D | null = null;
 
@@ -335,7 +431,7 @@ async function tellRest() {
     const film = films.values().next().value;
     if (!film || document.hidden) return;
     await quiet();
-    await drawIn(film.scene, at).catch(() => {});
+    await drawIn(film.scene, momentOf(film.scene.face, film.scene.act, at)).catch(() => {});
   }
 }
 
@@ -369,7 +465,7 @@ function penOf(coat: Face["coat"], size: number, nth: number): Pen {
 }
 
 function makeRoom() {
-  const idle = [...films].filter(([, { viewers, asked }]) => !viewers.size && !asked.size);
+  const idle = [...films].filter(([, { viewers, asked, gazers }]) => !viewers.size && !asked.size && !gazers);
   let bytes = idle.reduce((sum, [, film]) => sum + weigh(film), 0);
   for (const [key, film] of idle) {
     if (bytes <= ROOM_BYTES) return;
@@ -379,3 +475,135 @@ function makeRoom() {
 }
 
 const weigh = ({ strip }: Film) => (strip ? strip.width * strip.height * 4 : 0);
+
+type GazeState = {
+  canvas: HTMLCanvasElement;
+  scene: Scene;
+  target: { x: number; y: number } | null;
+  gaze: { yaw: number; pitch: number };
+};
+
+const gazes = new Map<HTMLCanvasElement, GazeState>();
+let gazing = false;
+const NOOP = () => {};
+
+/** Registers the overlay canvas for gaze animation. The look grid film is not asked for until the pointer enters. */
+export function watchGaze(canvas: HTMLCanvasElement, scene: Scene) {
+  gazes.set(canvas, { canvas, scene, target: null, gaze: { yaw: 0, pitch: 0 } });
+  filmOfLook(scene).gazers++;
+}
+
+/** Moves the gaze target; starts the gaze loop if needed. */
+export function aimGaze(canvas: HTMLCanvasElement, x: number, y: number) {
+  const state = gazes.get(canvas);
+  if (!state) return;
+  if (!state.target) {
+    const film = filmOfLook(state.scene);
+    film.targeted++;
+    if (!film.drawn) {
+      film.asked.add(NOOP);
+      void draw();
+    }
+  }
+  state.target = { x, y };
+  if (!gazing) gazeLoop();
+}
+
+/** Clears the target; the gaze settles back to centre. */
+export function releaseGaze(canvas: HTMLCanvasElement) {
+  const state = gazes.get(canvas);
+  if (!state) return;
+  if (state.target) filmOfLook(state.scene).targeted--;
+  state.target = null;
+}
+
+/** Removes the overlay canvas from gaze tracking. */
+export function unwatchGaze(canvas: HTMLCanvasElement) {
+  const state = gazes.get(canvas);
+  if (state) {
+    const film = filmOfLook(state.scene);
+    film.gazers--;
+    if (state.target) film.targeted--;
+  }
+  canvas.parentElement?.removeAttribute("data-looking");
+  gazes.delete(canvas);
+  makeRoom();
+}
+
+/** Draws the bilinear blend of the 4 nearest look-grid pictures onto the overlay canvas. */
+function drawGazeBlend(state: GazeState) {
+  const film = filmOfLook(state.scene);
+  if (!film.strip || film.drawn < LOOK_GRID) return;
+  const { gaze, canvas } = state;
+  const { side } = film;
+  // Map gaze in degrees to grid coordinates [0, 6] (yaw) and [0, 2] (pitch).
+  const yPos = Math.max(0, Math.min(6, (Math.max(-18, Math.min(18, gaze.yaw)) + 18) / 6));
+  const pPos = Math.max(0, Math.min(2, (Math.max(-12.75, Math.min(12.75, gaze.pitch)) + 12.75) / 12.75));
+  const yi0 = Math.min(5, Math.floor(yPos));
+  const yi1 = yi0 + 1;
+  const pi0 = Math.min(1, Math.floor(pPos));
+  const pi1 = pi0 + 1;
+  const wx = yPos - yi0;
+  const wy = pPos - pi0;
+  const corners: [number, number][] = [
+    [pi0 * 7 + yi0, (1 - wx) * (1 - wy)],
+    [pi0 * 7 + yi1, wx * (1 - wy)],
+    [pi1 * 7 + yi0, (1 - wx) * wy],
+    [pi1 * 7 + yi1, wx * wy],
+  ];
+  if (canvas.width !== side) canvas.width = canvas.height = side;
+  const paper = canvas.getContext("2d")!;
+  paper.clearRect(0, 0, side, side);
+  paper.globalCompositeOperation = "lighter";
+  for (const [idx, w] of corners) {
+    if (w <= 0) continue;
+    paper.globalAlpha = w;
+    paper.drawImage(film.strip, (idx % ROW) * side, Math.floor(idx / ROW) * side, side, side, 0, 0, side, side);
+  }
+  paper.globalCompositeOperation = "source-over";
+  paper.globalAlpha = 1;
+  state.canvas.parentElement?.setAttribute("data-looking", "");
+}
+
+/** Single rAF loop for all gaze animations. */
+function gazeLoop() {
+  if (gazing) return;
+  gazing = true;
+  let last: number | null = null;
+  const tick = (now: number) => {
+    if (isMoving()) {
+      last = null;
+      void still().then(() => requestAnimationFrame(tick));
+      return;
+    }
+    const dt = last !== null ? Math.min(now - last, 100) : 0;
+    last = now;
+    let running = false;
+    for (const state of gazes.values()) {
+      const film = filmOfLook(state.scene);
+      if (film.drawn < LOOK_GRID) {
+        if (state.target) running = true;
+        continue;
+      }
+      const tyaw = state.target ? state.target.x * MAX_YAW_LOOK : 0;
+      const tpitch = state.target ? -state.target.y * MAX_PITCH_LOOK : 0;
+      const alpha = dt > 0 ? 1 - Math.exp(-dt / GAZE_TAU) : 0;
+      state.gaze.yaw += (tyaw - state.gaze.yaw) * alpha;
+      state.gaze.pitch += (tpitch - state.gaze.pitch) * alpha;
+      const settled = Math.abs(state.gaze.yaw) < 0.1 && Math.abs(state.gaze.pitch) < 0.1 && !state.target;
+      if (!settled) {
+        drawGazeBlend(state);
+        running = true;
+      } else {
+        const { width } = state.canvas;
+        if (width > 0) state.canvas.getContext("2d")?.clearRect(0, 0, width, width);
+        state.canvas.parentElement?.removeAttribute("data-looking");
+        state.gaze.yaw = 0;
+        state.gaze.pitch = 0;
+      }
+    }
+    if (running) requestAnimationFrame(tick);
+    else gazing = false;
+  };
+  requestAnimationFrame(tick);
+}

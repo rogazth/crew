@@ -96,5 +96,6 @@ function Live({ face, mood, once, moves, follows, dark, size, onReady, onEnd }: 
     return () => clearTimeout(timer);
   }, [turn, gesture, ready, held]);
 
-  return <canvas ref={canvas} aria-hidden data-shows={ready ? (gesture ?? mood) : undefined} className="pointer-events-none absolute inset-0 block" />;
+  // Pointer events only on the big face so the library's idle state hears the pointer.
+  return <canvas ref={canvas} aria-hidden data-shows={ready ? (gesture ?? mood) : undefined} className={`${follows ? "" : "pointer-events-none "}absolute inset-0 block`} />;
 }
