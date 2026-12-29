@@ -7,7 +7,7 @@ export function Where({ workspaceId, root }: { workspaceId: string; root: FileRo
   const { machines, folders } = useRootChoices(workspaceId, root);
   if (machines.length < 2 && folders.length < 2) return null;
   return (
-    <div className="flex min-w-0">
+    <div data-where className="flex min-w-0 max-w-full">
       {machines.length > 1 && (
         <WherePicker
           chevron

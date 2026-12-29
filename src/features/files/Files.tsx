@@ -68,12 +68,18 @@ export default function Files({ workspaceId, side }: { workspaceId: string; side
   };
 
   return (
-    // It has no title but on a phone, where nothing else says it, and its field starts where they do.
     <ListedPage
       ref={page}
       top={
-        <div className="flex flex-col gap-1.5">
-          {phone && <PageHead title="Files" />}
+        // It has no title but on a phone, where nothing else says it: whose files these are is at its right, or over the field.
+        <div data-files className="flex flex-col gap-1.5">
+          {phone ? (
+            <PageHead title="Files">
+              <Where workspaceId={workspaceId} root={root} />
+            </PageHead>
+          ) : (
+            <Where workspaceId={workspaceId} root={root} />
+          )}
           <div className="flex items-center gap-1.5">
             <div className="min-w-0 flex-1">
               <MatchField
@@ -95,7 +101,6 @@ export default function Files({ workspaceId, side }: { workspaceId: string; side
             </div>
             {!looking && <NewFolder key={fileKey(root)} workspaceId={workspaceId} root={root} />}
           </div>
-          <Where workspaceId={workspaceId} root={root} />
         </div>
       }
     >
