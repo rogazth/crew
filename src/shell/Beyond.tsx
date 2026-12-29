@@ -92,8 +92,8 @@ export function Beyond({ list }: { list: RefObject<HTMLDivElement | null> }) {
     const news = out[way];
     if (!news) return null;
     return (
-      // Only the pill takes a press. With a finger it takes one a little around it too.
-      <div key={way} className={`pointer-events-none absolute inset-x-0 z-1 flex justify-center ${way === "above" ? "top-1 no-mouse:top-1.5" : "bottom-1 no-mouse:bottom-1.5"}`}>
+      // Only the pill takes a press. With a finger it takes one a little around it too, and that stays on the screen.
+      <div key={way} className={`pointer-events-none absolute inset-x-0 z-1 flex justify-center ${way === "above" ? "top-1 no-mouse:top-1.5" : "bottom-1 no-mouse:bottom-2.5"}`}>
         <button
           type="button"
           aria-label={`${SAID[news]} ${way}`}

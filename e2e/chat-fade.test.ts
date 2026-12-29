@@ -89,9 +89,8 @@ async function go(page: Page, name: string) {
   if (await back.isVisible()) await back.click();
   const list = page.getByRole("complementary", { name: "Sidebar" });
   const row = list.getByRole("button", { name: new RegExp(`^${name}\\b`) }).first();
-  const more = list.getByRole("button", { name: "Show more" }).first();
   await list.waitFor();
-  await waitFor(async () => (await row.count()) > 0 || ((await more.count()) > 0 && (await more.click(), false)), { message: `${name} is in the list` });
+  await waitFor(async () => (await row.count()) > 0, { message: `${name} is in the list` });
   await row.click();
 }
 

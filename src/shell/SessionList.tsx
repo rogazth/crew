@@ -15,10 +15,7 @@ import { BotSection } from "./BotSection";
 import { ChatMenu } from "./ChatMenu";
 import { dropOnList } from "./dropPlaces";
 import { readIntent } from "./readIntent";
-import { ShowMore } from "./ShowMore";
-import { useHeldOrder, useShownRows } from "./shownRows";
-
-const SIZE = { most: 14, cut: 12 };
+import { useHeldOrder } from "./shownRows";
 
 /** The workspace's bots, then its sessions, the one that moved last first. `top` and `foot`: what scrolls with them. */
 export function SessionList({ workspaceId, top, foot }: { workspaceId: string; top?: ReactNode; foot?: ReactNode }) {
@@ -55,9 +52,7 @@ export function SessionList({ workspaceId, top, foot }: { workspaceId: string; t
  * there are, and each row reads what is its own.
  */
 function Sessions({ workspaceId, ids, hold }: { workspaceId: string; ids: string[]; hold: boolean }) {
-  const [all, setAll] = useState(false);
   const [order] = useHeldOrder(ids, hold);
-  const { long, shown } = useShownRows(workspaceId, order, SIZE, all);
   // Each time it is asked for it is another menu, which starts from its lines.
   const [menu, setMenu] = useState({ on: "", times: 0 });
   const [open, setOpen] = useState(false);
@@ -86,10 +81,9 @@ function Sessions({ workspaceId, ids, hold }: { workspaceId: string; ids: string
         onTouchCancel={() => (touched.current = false)}
       >
         <Heading>Sessions</Heading>
-        {shown.map((id) => (
+        {order.map((id) => (
           <SessionRow key={id} id={id} workspaceId={workspaceId} asked={open && id === menu.on} />
         ))}
-        {long && (all || shown.length < order.length) && <ShowMore all={all} onClick={() => setAll(!all)} />}
       </ContextMenu.Trigger>
       {menu.on && <ChatMenu key={menu.times} id={menu.on} onDone={() => root.current?.close()} />}
     </ContextMenu.Root>

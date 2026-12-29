@@ -301,8 +301,6 @@ test("one left in the middle of its history is there again, whatever came meanwh
   const others = Array.from({ length: 9 }, (_, n) => `Passer ${n + 1}`);
   for (const name of others) await crew.request("session_create", { workspaceId, kind: "bot", name, provider: "claude", model: "", description: "", autonomy: "auto", worktree: null });
   await crew.window.locator('.win-list button[title="Passer 1"]').waitFor();
-  const more = crew.window.locator(".win-list").getByRole("button", { name: "Show more" });
-  if (await more.count()) await more.first().click();
   for (const name of others) {
     const before = asked.length;
     await open(name);

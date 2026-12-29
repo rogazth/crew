@@ -2,7 +2,6 @@ import { useDeferredValue, useEffect, useEffectEvent, useId, useLayoutEffect, us
 import { FileIcon } from "../../../kit/FileIcon";
 import { Glide } from "../../../kit/Glide";
 import { Icon } from "../../../kit/Icon";
-import { Mark } from "../../../kit/Mark";
 import { Lead } from "../../../kit/Menu";
 import { ITEM } from "../../../kit/popup";
 import { closest, commandsFor, named, type Asked } from "../../../lib/composing";
@@ -12,10 +11,10 @@ import type { ProjectFile, Session } from "../../../lib/types";
 import { envOfSession } from "../../../lib/client/registry";
 import { seen } from "../../../lib/seen";
 import { machineName } from "../../../state/machines";
-import { BotFace } from "../../../state/BotFace";
 import { filesKey, readCommands, readProjectFiles, useCommands, useProjectFiles } from "../../../state/composerCommands";
 import { namedIn } from "../../../state/composer";
 import { useSessions } from "../../../state/sessions";
+import { Portrait } from "../Portrait";
 import { addsIn, type Added } from "./adds";
 import { lead, light } from "./sheetKeys";
 import { byMouse } from "../../../lib/media";
@@ -88,7 +87,7 @@ function Mentions({ sessionId, asked, query, onPick, onReady }: ListProps) {
           key: id,
           name,
           word: `@${name}`,
-          picture: rows[id]?.kind === "bot" ? <BotFace sessionId={id} size={18} /> : <Mark provider={rows[id]?.provider ?? ""} />,
+          picture: <Portrait sessionId={id} />,
           ...(facts[at] && { aside: seen(facts[at]) }),
           pick: () => onPick({ kind: "who", who: { id, name } }),
         })),

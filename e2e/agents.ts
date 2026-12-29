@@ -67,9 +67,7 @@ export async function agentAtWork(crew: Crew, { name = `Agent ${made + 1}`, kind
   if (shown) {
     const list = crew.window.getByRole("complementary", { name: "Sidebar" });
     const row = list.getByRole("button", { name, exact: false }).first();
-    // The list shows the first few of many.
-    const more = list.getByRole("button", { name: "Show more" }).first();
-    await waitFor(async () => (await row.count()) > 0 || ((await more.count()) > 0 && (await more.click(), false)), { message: `${name} is in the list` });
+    await waitFor(async () => (await row.count()) > 0, { message: `${name} is in the list` });
     await row.click();
     await crew.window.getByRole("form", { name: "Message" }).first().waitFor();
   }

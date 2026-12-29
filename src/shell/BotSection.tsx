@@ -9,11 +9,9 @@ import { dragBot, moveBots } from "./botDrag";
 import { stepped } from "./botLayout";
 import { BotCell, BotRow } from "./BotRow";
 import { ReadChat } from "./ChatMenu";
-import { ShowMore } from "./ShowMore";
-import { useHeldOrder, useShownRows } from "./shownRows";
+import { useHeldOrder } from "./shownRows";
 import "./bots.css";
 
-const SIZE = { most: 5, cut: 4 };
 const STEP: Record<string, 1 | -1> = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 };
 
 /**
@@ -21,12 +19,10 @@ const STEP: Record<string, 1 | -1> = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1,
  * the arrows, or pinned from its menu. It reads only what changes which bots there are and where; each one reads what is its own.
  */
 export function BotSection({ workspaceId, pinned, rest, hold }: { workspaceId: string; pinned: string[]; rest: string[]; hold: boolean }) {
-  const [all, setAll] = useState(false);
   const [on, setOn] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const name = useSessions((state) => (on === null ? undefined : state.rows[on]?.name));
   const [order, holdAgain] = useHeldOrder(rest, hold);
-  const { long, shown } = useShownRows(workspaceId, order, SIZE, all);
 
   const put = (id: string, place: Place) => {
     holdAgain();
@@ -36,8 +32,7 @@ export function BotSection({ workspaceId, pinned, rest, hold }: { workspaceId: s
   const send = (id: string, place: Place) => {
     const scroller = document.querySelector<HTMLElement>(".win-list")!;
     moveBots(scroller, () => put(id, place));
-    // Back in the list, it may be among those a long one does not show.
-    const bot = scroller.querySelector<HTMLElement>(`[data-bot="${id}"]`) ?? scroller.querySelector<HTMLElement>("button[data-bot-tail]");
+    const bot = scroller.querySelector<HTMLElement>(`[data-bot="${id}"]`);
     bot?.focus({ preventScroll: true });
     bot?.scrollIntoView({ block: "nearest" });
   };
@@ -46,7 +41,7 @@ export function BotSection({ workspaceId, pinned, rest, hold }: { workspaceId: s
     const by = STEP[event.key];
     if (!id || !by || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
     event.preventDefault();
-    const place = stepped(pinned, shown, id, by);
+    const place = stepped(pinned, order, id, by);
     if (place) send(id, place);
   };
 
@@ -76,11 +71,10 @@ export function BotSection({ workspaceId, pinned, rest, hold }: { workspaceId: s
           ))}
         </div>
         <div data-bot-rows>
-          {shown.map((id) => (
+          {order.map((id) => (
             <BotRow key={id} id={id} workspaceId={workspaceId} asked={open && id === on} />
           ))}
         </div>
-        {long && (all || shown.length < order.length) && <ShowMore all={all} data-bot-tail onClick={() => setAll(!all)} />}
       </ContextMenu.Trigger>
       <MenuPopup label={name}>
         {on !== null && <ReadChat id={on} />}

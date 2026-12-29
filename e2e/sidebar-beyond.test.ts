@@ -63,14 +63,13 @@ const gone = (page: Page) => waitFor(async () => (await pill(page).count()) === 
 
 test("a pill leads to what waits past an edge, and goes once none is past it", async () => {
   const page = crew.window;
-  await page.getByRole("button", { name: "Show more" }).click();
+  await row(page, "Chat 34").waitFor();
   await gone(page);
   // The list goes by what moved last: the first one waits, and the rest move after it.
   const [low, high] = ["Chat 1", "Chat 34"];
   await status(ids[0]!, "needs-input");
   for (const id of ids.slice(1)) await status(id, "idle");
   await page.reload();
-  await page.getByRole("button", { name: "Show more" }).click();
   const below = page.getByRole("button", { name: "Waiting for you below" });
   await below.waitFor();
   await page.waitForTimeout(300);
@@ -82,8 +81,6 @@ test("a pill leads to what waits past an edge, and goes once none is past it", a
 
   await status(ids.at(-1)!, "error");
   await page.reload();
-  // A lit row shows whether the list is cut or not.
-  await page.getByRole("button", { name: "Show more" }).click();
   await scrollTo(page, "end");
   const above = page.getByRole("button", { name: "Stopped above" });
   await above.waitFor();
@@ -100,7 +97,6 @@ test("a pill leads to what waits past an edge, and goes once none is past it", a
 test("on a phone it is a finger's size and does the same", async () => {
   opened = await openPhone(crew);
   const { page } = opened;
-  await page.getByRole("button", { name: "Show more" }).tap();
   const below = page.getByRole("button", { name: "Waiting for you below" });
   await below.waitFor();
   await page.waitForTimeout(300);
@@ -126,9 +122,7 @@ test("a bot past an edge is told the same, in the list or featured", async () =>
     await window.reload();
     const bot = window.locator('.win-list [data-bot][aria-label="Planner"]');
     const above = window.getByRole("button", { name: "Unread above" });
-    await window.getByRole("button", { name: "Show more" })[press]();
     await bot.waitFor();
-    // Pressing "Show more" brought the list to it.
     await scrollTo(window, "top");
     await gone(window);
     await scrollTo(window, "end");
