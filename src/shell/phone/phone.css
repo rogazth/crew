@@ -236,7 +236,62 @@
   }
   .win-first {
     height: 44px;
-    margin-right: -6px;
+    gap: 12px;
+  }
+  /* The screen's title. */
+  .win-first .text-head {
+    height: 44px;
+    gap: 10px;
+    margin-left: -8px;
+    padding-inline: 8px;
+    border-radius: 12px;
+    font-size: 22px;
+    font-weight: 600;
+    line-height: 28px;
+
+    > svg {
+      flex: none;
+      width: 18px;
+      height: 18px;
+      margin-left: -4px;
+    }
+  }
+  /* What the list is worked from, each on a ground of its own. */
+  .win-tools {
+    gap: 8px;
+  }
+  .win-tools > button,
+  .win-seek > button {
+    height: 44px;
+    border-radius: 22px;
+    background-color: var(--card);
+    box-shadow: var(--lift);
+
+    &::after {
+      content: none;
+    }
+  }
+  .win-tools > button,
+  .win-seek > button:last-child {
+    width: 44px;
+    color: var(--t1);
+
+    > svg {
+      width: 24px;
+      height: 24px;
+    }
+  }
+  .win-seek {
+    gap: 8px;
+  }
+  .win-seek > button:first-child {
+    gap: 10px;
+    padding-inline: 14px;
+
+    > svg {
+      width: 20px;
+      height: 20px;
+    }
   }
   .win .win-side {
     padding-bottom: 0 !important;
@@ -262,8 +317,13 @@
   .win-turn > [inert] {
     z-index: -1;
   }
+  /* All that is in it starts and ends 16 from the edge of the screen, and the light of a row goes half way out. */
   .win-list {
-    --row: 44px;
+    --row: 46px;
+
+    margin-inline: -16px;
+    padding-inline: 8px;
+    mask-image: linear-gradient(transparent, #000 10px, #000 calc(100% - 14px), transparent);
 
     display: flex;
     flex-direction: column;
@@ -272,6 +332,48 @@
 
     > * {
       flex: none;
+    }
+    > :has(> .win-first) {
+      padding-inline: 8px;
+    }
+    h2 {
+      padding-inline: 8px;
+      font-size: 15px;
+      line-height: 20px;
+    }
+    /* What is said at its foot: who uses the browser, and an update that is ready. */
+    div.h-\[30px\] {
+      height: 44px;
+      padding-left: 8px;
+      font-size: 16px;
+      line-height: 22px;
+    }
+    .group\/item {
+      gap: 12px;
+      min-height: var(--row);
+      padding-inline: 8px;
+      border-radius: 12px;
+    }
+  }
+  /* With the bot a drag carries out of it (botDrag.ts). */
+  :is(.win-list, .bot-held) {
+    font-size: 17px;
+
+    [data-bot-name] {
+      font-weight: 500;
+    }
+    [data-bot] .text-small {
+      font-size: 15px;
+      line-height: 20px;
+    }
+    :is([data-bot], [data-chat]) [role="img"] {
+      width: 17px;
+      height: 17px;
+
+      > .rounded-full {
+        width: 9px;
+        height: 9px;
+      }
     }
   }
   /* What is past its edge is said over the line of the system, which has the finger there. */

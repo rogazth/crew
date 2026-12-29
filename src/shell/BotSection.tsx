@@ -1,13 +1,15 @@
 import { ContextMenu } from "@base-ui/react/context-menu";
-import { useState, type KeyboardEvent } from "react";
+import { useState, type CSSProperties, type KeyboardEvent } from "react";
 import { Heading } from "../kit/Heading";
 import { MenuItem, MenuPopup } from "../kit/Menu";
 import { liftable } from "../kit/pull";
+import { useMedia } from "../kit/useMedia";
+import { PHONE } from "../lib/media";
 import { placeBot, type Place } from "../state/pinned";
 import { openProfile } from "../state/profiles";
 import { useSessions } from "../state/sessions";
 import { dragBot, moveBots } from "./botDrag";
-import { stepped } from "./botLayout";
+import { DESK, HAND, inStyle, stepped } from "./botLayout";
 import { BotCell, BotRow } from "./BotRow";
 import { ReadChat } from "./ChatMenu";
 import { useHeldOrder } from "./shownRows";
@@ -23,6 +25,7 @@ export function BotSection({ workspaceId, pinned, rest, hold }: { workspaceId: s
   const [on, setOn] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const name = useSessions((state) => (on === null ? undefined : state.rows[on]?.name));
+  const sizes = useMedia(PHONE) ? HAND : DESK;
   const [order, holdAgain] = useHeldOrder(rest, hold);
 
   const put = (id: string, place: Place) => {
@@ -53,6 +56,7 @@ export function BotSection({ workspaceId, pinned, rest, hold }: { workspaceId: s
         render={<section />}
         aria-label="Bots"
         className="relative"
+        style={inStyle(sizes) as CSSProperties}
         onPointerDown={(press) => dragBot(press, workspaceId, put)}
         onKeyDown={step}
         onContextMenu={(event) => {
@@ -69,12 +73,12 @@ export function BotSection({ workspaceId, pinned, rest, hold }: { workspaceId: s
         )}
         <div data-bot-cells className="bot-grid">
           {pinned.map((id) => (
-            <BotCell key={id} id={id} workspaceId={workspaceId} asked={open && id === on} />
+            <BotCell key={id} id={id} size={sizes.big} workspaceId={workspaceId} asked={open && id === on} />
           ))}
         </div>
         <div data-bot-rows>
           {order.map((id) => (
-            <BotRow key={id} id={id} workspaceId={workspaceId} asked={open && id === on} />
+            <BotRow key={id} id={id} size={sizes.face} workspaceId={workspaceId} asked={open && id === on} />
           ))}
         </div>
       </ContextMenu.Trigger>

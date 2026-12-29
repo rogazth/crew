@@ -5,7 +5,8 @@ import { scrollAtEdge } from "../kit/edge";
 import { pull, type Held } from "../kit/pull";
 import type { Place } from "../state/pinned";
 import { BotHeld } from "./BotHeld";
-import { cellAt, cellUnder, gridHeight, gridIn, ROW, rowUnder } from "./botLayout";
+import { matches, PHONE } from "../lib/media";
+import { cellAt, cellUnder, DESK, gridHeight, gridIn, HAND, inStyle, rowUnder } from "./botLayout";
 import { calm, ease, glide } from "./glide";
 
 const LAND_MS = 180;
@@ -67,7 +68,9 @@ function lift(bot: HTMLElement, section: HTMLElement, from: { x: number; y: numb
   const tail = [...scroller.querySelectorAll<HTMLElement>("[data-bot-tail]")];
   const place = bot.getBoundingClientRect();
   const width = section.clientWidth;
-  const grid = gridIn(width);
+  const phone = matches(PHONE);
+  const sizes = phone ? HAND : DESK;
+  const grid = gridIn(width, sizes);
   const pointer = { ...from };
   const grab = { x: (from.x - place.left) / place.width, y: (from.y - place.top) / place.height };
 
@@ -75,11 +78,11 @@ function lift(bot: HTMLElement, section: HTMLElement, from: { x: number; y: numb
   box.className = "bot-held";
   box.ariaHidden = "true";
   box.inert = true;
-  for (const [name, value] of Object.entries({ "--row-width": `${width}px`, "--cell-width": `${grid.width}px`, "--grab-x": grab.x, "--grab-y": grab.y })) {
+  for (const [name, value] of Object.entries({ ...inStyle(sizes), "--row-width": `${width}px`, "--cell-width": `${grid.width}px`, "--grab-x": grab.x, "--grab-y": grab.y })) {
     box.style.setProperty(name, String(value));
   }
   const root = createRoot(box);
-  flushSync(() => root.render(createElement(BotHeld, { id, workspaceId })));
+  flushSync(() => root.render(createElement(BotHeld, { id, workspaceId, sizes })));
   const put = (x: number, y: number) => {
     box.style.translate = `calc(${x}px - ${grab.x * 100}%) calc(${y}px - ${grab.y * 100}%)`;
   };
@@ -90,7 +93,6 @@ function lift(bot: HTMLElement, section: HTMLElement, from: { x: number; y: numb
   bot.dataset.lifted = "";
   scroller.dataset.arranging = "";
 
-  const phone = document.documentElement.hasAttribute("data-phone");
   /** Under a finger, where it would land. */
   const mark = document.createElement("div");
   mark.className = "bot-mark";
@@ -109,7 +111,7 @@ function lift(bot: HTMLElement, section: HTMLElement, from: { x: number; y: numb
     const ground = cells.getBoundingClientRect();
     const [x, y] = [pointer.x - ground.left, pointer.y - ground.top];
     if (y < room) return { pinned: true, at: cellUnder(x, y, staying(cells).length, grid) };
-    return { pinned: false, at: rowUnder(y - room - grab.y * ROW, staying(rows).length) };
+    return { pinned: false, at: rowUnder(y - room - grab.y * sizes.row, staying(rows).length, sizes) };
   };
 
   let drawn = "";
@@ -130,15 +132,15 @@ function lift(bot: HTMLElement, section: HTMLElement, from: { x: number; y: numb
     });
     staying(rows).forEach((row, index) => {
       const to = !spot.pinned && index >= spot.at ? index + 1 : index;
-      shift(row, 0, down + (to - all[1].indexOf(row)) * ROW);
+      shift(row, 0, down + (to - all[1].indexOf(row)) * sizes.row);
     });
     const longer = staying(rows).length + (spot.pinned ? 0 : 1) - counts[1];
-    for (const element of tail) shift(element, 0, down + longer * ROW);
+    for (const element of tail) shift(element, 0, down + longer * sizes.row);
     slot?.style.setProperty("--grown", `${room}px`);
     slot?.toggleAttribute("data-over", spot.pinned);
     box.dataset.as = spot.pinned ? "cell" : "row";
     if (!phone) return;
-    const to = spot.pinned ? cellAt(spot.at, grid) : { x: 0, y: room + spot.at * ROW };
+    const to = spot.pinned ? cellAt(spot.at, grid) : { x: 0, y: room + spot.at * sizes.row };
     mark.dataset.as = box.dataset.as;
     mark.style.transform = `translate(${cells.offsetLeft + to.x}px, ${cells.offsetTop + to.y}px)`;
     mark.animate({ opacity: [0, 1] }, LAND_MS);

@@ -23,7 +23,7 @@ export function Row({ lead, name, end, current = false, unread = false, quiet = 
       className={`group/item flex h-[30px] w-full items-center gap-2 rounded-r2 px-1.5 text-left transition-colors duration-120 hover:text-t1 ${ink} ${current ? "bg-on" : "hover:bg-hover"} ${className ?? ""}`}
       {...rest}
     >
-      {lead && <span className="grid w-4 flex-none grid-cols-[100%] place-items-center text-quiet group-aria-[current]/item:text-t1">{lead}</span>}
+      {lead && <span className="grid w-(--lead,1rem) flex-none grid-cols-[100%] place-items-center text-quiet group-aria-[current]/item:text-t1">{lead}</span>}
       <span className="min-w-0 flex-1 truncate">{name}</span>
       <span className="grid h-[18px] min-w-4 flex-none items-center justify-items-end">{end}</span>
     </button>

@@ -8,7 +8,9 @@ import { reorder, step } from "../kit/reorder";
 import { RowGrip } from "../kit/RowGrip";
 import { Signal } from "../kit/Signal";
 import { WorkspaceLine } from "../kit/WorkspaceLine";
+import { useMedia } from "../kit/useMedia";
 import { WorkspaceTile } from "../kit/WorkspaceTile";
+import { PHONE } from "../lib/media";
 import type { WorkspaceRow } from "../lib/workspaceRows";
 import { useCanMakeWorkspace } from "../state/machineCan";
 import { watchEveryChat } from "../state/paletteReach";
@@ -20,20 +22,21 @@ import { activateWorkspace, moveWorkspace, useWorkspaces } from "../state/worksp
 export function WorkspaceMenu() {
   const active = useWorkspaceLook(useWorkspaces((state) => state.activeId) ?? "");
   const makes = useCanMakeWorkspace();
+  const size = useMedia(PHONE) ? 32 : 18;
   const only = useWorkspaceRows().length < 2 && !makes;
   if (!active) return <span className="h-[30px]" />;
   // Where the person already is, and nowhere to go: its name alone.
   if (only)
     return (
       <span className="flex h-[30px] min-w-0 items-center gap-1.5 px-1.5 text-head font-medium text-t1">
-        <WorkspaceTile workspace={active} size={18} />
+        <WorkspaceTile workspace={active} size={size} />
         <span className="min-w-0 truncate">{active.name}</span>
       </span>
     );
   return (
     <Menu.Root modal={false} onOpenChange={(open) => open && watchEveryChat()}>
       <Menu.Trigger className="group flex h-[30px] min-w-0 items-center gap-1.5 rounded-r2 px-1.5 text-head font-medium text-t1 transition-colors duration-120 hover:bg-hover data-popup-open:bg-hover">
-        <WorkspaceTile workspace={active} size={18} />
+        <WorkspaceTile workspace={active} size={size} />
         <span className="min-w-0 truncate">{active.name}</span>
         <Icon name="chevron-down" size={13} className="text-faint group-hover:text-t2 group-data-popup-open:text-t2" />
       </Menu.Trigger>

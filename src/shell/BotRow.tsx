@@ -7,11 +7,11 @@ import { isOpen, openSession, useTabs } from "../state/tabs";
 import type { News } from "./Beyond";
 import { SessionMark } from "./SessionMark";
 
-/** `held`: the copy a drag carries (BotHeld.tsx). `asked`: its menu is open. */
-type Props = { id: string; workspaceId: string; held?: boolean; asked?: boolean };
+/** `size`: its face's. `held`: the copy a drag carries (BotHeld.tsx). `asked`: its menu is open. */
+type Props = { id: string; workspaceId: string; size: number; held?: boolean; asked?: boolean };
 
 /** What a bot's row and its cell both say. */
-function useBot({ id, workspaceId }: Props) {
+function useBot({ id, workspaceId }: Pick<Props, "id" | "workspaceId">) {
   const name = useSessions((state) => state.rows[id]?.name ?? "");
   const light = useSessions((state) => state.lights[id]);
   const open = useTabs((state) => isOpen(state, workspaceId, id));
@@ -29,9 +29,9 @@ function useBot({ id, workspaceId }: Props) {
   };
 }
 
-/** A bot in the list: its face, its name and the last thing said. Always as high as ROW (botLayout.ts). */
+/** A bot in the list: its face, its name and the last thing said. How high it is, botLayout.ts says. */
 export function BotRow(props: Props) {
-  const { id, held = false, asked = false } = props;
+  const { id, size, held = false, asked = false } = props;
   const { name, open, news, signal, go } = useBot(props);
   const line = useLastLine(id);
   const said = useId();
@@ -45,14 +45,14 @@ export function BotRow(props: Props) {
       aria-current={open ? "page" : undefined}
       title={name}
       onClick={go}
-      className={`flex h-12 w-full scroll-mt-10 items-center gap-2 rounded-r2 px-1.5 text-left transition-colors duration-120 ${open ? "bg-on" : held ? "" : asked ? "bg-hover" : "hover:bg-hover"}`}
+      className={`flex h-(--bot-row) w-full scroll-mt-10 items-center gap-2 rounded-r2 px-(--bot-pad) in-data-phone:gap-3 in-data-phone:rounded-r3 text-left transition-colors duration-120 ${open ? "bg-on" : held ? "" : asked ? "bg-hover" : "hover:bg-hover"}`}
     >
       <span data-bot-face>
-        <SessionMark id={id} size={30} />
+        <SessionMark id={id} size={size} />
       </span>
       <span id={said} className="flex min-w-0 flex-1 items-center gap-2">
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className={`truncate ${open || news ? "text-t1" : "text-t2"}`}>{name}</span>
+          <span data-bot-name className={`truncate ${open || news ? "text-t1" : "text-t2"}`}>{name}</span>
           {line && <span className={`truncate text-small transition-colors duration-120 ${news ? "text-t1" : "text-t3"}`}>{line}</span>}
         </span>
         <span className="grid h-[18px] min-w-4 flex-none items-center justify-items-end">{signal}</span>
@@ -61,9 +61,9 @@ export function BotRow(props: Props) {
   );
 }
 
-/** A featured bot: its face, large, its light on the corner, and its name. As high as CELL (botLayout.ts). */
+/** A featured bot: its face, large, its light on the corner, and its name. How high it is, botLayout.ts says. */
 export function BotCell(props: Props) {
-  const { id, held = false, asked = false } = props;
+  const { id, size, held = false, asked = false } = props;
   const { name, light, open, news, signal, go } = useBot(props);
   return (
     <button
@@ -74,13 +74,13 @@ export function BotCell(props: Props) {
       aria-current={open ? "page" : undefined}
       title={name}
       onClick={go}
-      className={`flex h-21 min-w-0 scroll-mt-10 flex-col items-center gap-1.5 rounded-r3 px-1 pt-2.5 transition-colors duration-120 ${open ? "bg-on" : held ? "w-full" : asked ? "bg-hover" : "hover:bg-hover"}`}
+      className={`flex h-(--bot-cell) min-w-0 scroll-mt-10 flex-col items-center gap-1.5 rounded-r3 px-1 pt-2.5 transition-colors duration-120 ${open ? "bg-on" : held ? "w-full" : asked ? "bg-hover" : "hover:bg-hover"}`}
     >
       <span className="relative">
         <span data-bot-face data-corner={signal ? light : undefined}>
-          <SessionMark id={id} size={44} />
+          <SessionMark id={id} size={size} />
         </span>
-        <span className="absolute -top-0.5 -right-0.5 grid size-3.5 place-items-center">{signal}</span>
+        <span className="absolute -top-0.5 -right-0.5 grid size-3.5 place-items-center in-data-phone:size-4.5">{signal}</span>
       </span>
       <span className={`w-full truncate text-center text-small transition-colors duration-120 ${open || news ? "text-t1" : "text-t2"}`}>{name}</span>
     </button>

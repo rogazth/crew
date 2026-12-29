@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import { sectionOf } from "../features/settings/sections";
 import { openPalette } from "../features/palette/open";
 import { UpdateNotice } from "../features/update/UpdateNotice";
@@ -57,12 +58,12 @@ function Top({ workspaceId }: { workspaceId: string | null }) {
       <div className="flex flex-none flex-col gap-3 pb-3">
         <div className="win-first flex h-7 items-center justify-between gap-1.5">
           <WorkspaceMenu />
-          <div className="flex flex-none items-center">
+          <div className="win-tools flex flex-none items-center">
             <IconButton icon="workspace-settings" label="Workspace settings" disabled={!workspaceId} onClick={openWorkspaceSettings} />
             {phone && <OfApp />}
           </div>
         </div>
-        <div className="flex gap-1.5">
+        <div className="win-seek flex gap-1.5">
           <button
             type="button"
             aria-haspopup="dialog"
@@ -114,6 +115,7 @@ function OfApp() {
 }
 
 function Places({ workspaceId }: { workspaceId: string }) {
+  const phone = useMedia(PHONE);
   const places = usePlacesIn(workspaceId);
   const open = useTabs((state) => {
     const tab = activeTab(stripOf(state, workspaceId));
@@ -128,9 +130,9 @@ function Places({ workspaceId }: { workspaceId: string }) {
     endPeek();
   };
   return (
-    <nav aria-label="Places" className="flex-none">
+    <nav aria-label="Places" className="flex-none" style={phone ? ({ "--lead": "28px" } as CSSProperties) : undefined}>
       {places.map((place) => (
-        <Row key={place} lead={<Thing name={place} size={16} />} name={PLACE[place].name} current={place === open} onClick={() => go(place)} />
+        <Row key={place} lead={<Thing name={place} size={phone ? 28 : 16} />} name={PLACE[place].name} current={place === open} onClick={() => go(place)} />
       ))}
     </nav>
   );
