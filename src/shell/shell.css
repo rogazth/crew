@@ -148,6 +148,37 @@
   inherits: false;
   initial-value: 0px;
 }
+/* The same goes for what a side is moved by as it opens or closes: it changes on what holds a whole chat, or all the bots. */
+@property --side-x {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --panel-x {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --fits {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --span {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --least {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
 .win > *,
 .win-strip {
   --sw: inherit;
@@ -290,7 +321,7 @@
 .win[data-layout="inset"] .win-settings {
   right: 8px;
 }
-.win[data-side="off"] .win-settings {
+.win[data-side="off"] .win-settings > .win-strip {
   --before: var(--strip-off);
 }
 /* Where a scrollbar takes room it is there from the start: one page is not a little aside of the next. */
@@ -394,11 +425,11 @@
     --ll: inherit;
     --lr: inherit;
     --fits: 1158px; /* the column: kit/Page.tsx */
-    --room: calc(100vw - var(--sl) - var(--pr) - 2px);
+    --span: calc(100vw - var(--sl) - var(--pr) - 2px);
     --least: calc(100vw - var(--ll) - var(--lr) - 2px);
 
     width: var(--least);
-    translate: calc(var(--sl) - var(--ml) + (max(0px, var(--room) - var(--fits)) - max(0px, var(--least) - var(--fits))) / 2);
+    translate: calc(var(--sl) - var(--ml) + (max(0px, var(--span) - var(--fits)) - max(0px, var(--least) - var(--fits))) / 2);
   }
   [data-slides="chat"] {
     --fits: 728px;
@@ -568,10 +599,11 @@
 .win[data-layout="inset"]:not([data-panel="over"]) .win-panel {
   --column: calc(var(--pi) - 2px);
 }
-.win[data-side="off"] .win-main {
+/* On the tabs themselves: on the middle, all that is in it would be styled again whenever a side opens or closes. */
+.win[data-side="off"] .win-main > .win-strip {
   --before: var(--strip-off);
 }
-.win:not([data-panel="on"]) .win-main {
+.win:not([data-panel="on"]) .win-main > .win-strip {
   --after: calc(var(--gap) + 36px);
 }
 /* As wide as the room the tabs will have once nothing moves: it has no transition, so it is there from a slide's first frame. */
@@ -584,6 +616,8 @@
 /* The panel's switch stays where it is while the panel slides under it: the tabs end before it, wherever the strip is. So what is under it goes
    against the panel. */
 .win-panel::after {
+  --panel-x: inherit;
+
   position: absolute;
   top: 0;
   right: 0;
