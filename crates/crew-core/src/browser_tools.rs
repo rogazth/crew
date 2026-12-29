@@ -323,6 +323,7 @@ impl BrowserTools {
             None => crate::paths::tmp("agent-browser"),
         };
         let own = OwnBrowser::new(store.clone(), dir);
+        close_screenshots(&store);
         Self {
             store,
             relay,
@@ -1194,6 +1195,31 @@ pub fn screenshots(store: &Store, workspace_id: &str) -> Option<std::path::PathB
     Some(crate::placement::own_dir(&folder, "screenshots"))
 }
 
+/// A screenshot shows what the person is signed in to: its folder is theirs
+/// alone. One behind a link is a folder of theirs, and keeps what they gave it.
+fn keep_private(dir: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let link = |path: &std::path::Path| path.symlink_metadata().is_ok_and(|found| found.is_symlink());
+        if dir.is_dir() && !link(dir) && !dir.parent().is_some_and(link) {
+            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        }
+    }
+}
+
+/// The ones earlier builds made were open to whoever else is on the computer.
+fn close_screenshots(store: &Store) {
+    let ids = store.with(|conn| {
+        conn.prepare("SELECT id FROM workspaces")?
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()
+    });
+    for dir in ids.iter().flatten().filter_map(|id| screenshots(store, id)) {
+        keep_private(&dir);
+    }
+}
+
 impl BrowserTools {
     /// Puts the screenshot in `blocks` in a folder of its own: the image
     /// block alone reaches only the model, and a reply needs a path to show it. The note says where, or nothing when there was no image to keep
@@ -1209,6 +1235,7 @@ impl BrowserTools {
         let image = std::path::Path::new(&image.path);
         let name = format!("{}.{}", uuid::Uuid::new_v4(), image.extension()?.to_string_lossy());
         std::fs::create_dir_all(&dir).ok()?;
+        keep_private(&dir);
         let path = dir.join(name);
         crate::library::copy_as(image, &path).ok()?;
         let path = path.display();
@@ -1941,6 +1968,41 @@ mod tests {
         assert!(error.starts_with("No workspace"), "{error}");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_screenshots_folder_from_before_is_closed_to_others_and_a_linked_one_is_left() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let store = store();
+        let base = crate::paths::tmp(&format!("shots-{}", uuid::Uuid::new_v4()));
+        let (kept, linked, theirs) = (base.join("kept"), base.join("linked"), base.join("theirs"));
+        let shots = kept.join(".crew/screenshots");
+        for folder in [&shots, &theirs, &linked.join(".crew")] {
+            std::fs::create_dir_all(folder).expect("folder");
+        }
+        std::fs::write(shots.join("old.png"), b"shot").expect("an old one");
+        std::os::unix::fs::symlink(&theirs, linked.join(".crew/screenshots")).expect("link");
+        let mode = |path: &std::path::Path| std::fs::metadata(path).expect("there").permissions().mode() & 0o777;
+        for folder in [&shots, &theirs] {
+            std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o775)).expect("chmod");
+        }
+        let file = mode(&shots.join("old.png"));
+        for (id, root) in [("w1", &kept), ("w2", &linked)] {
+            store
+                .with(|conn| {
+                    conn.execute(
+                        "INSERT INTO workspaces (id, name, slug, path, root, created_at, sort_order) VALUES (?1, ?1, ?1, ?2, ?2, 0, 0)",
+                        [id, &root.to_string_lossy()],
+                    )
+                })
+                .expect("workspace");
+        }
+        let _tools = BrowserTools::new(store.clone(), BrowserRelay::new(), Leases::new());
+        assert_eq!(mode(&shots), 0o700);
+        assert_eq!(mode(&shots.join("old.png")), file);
+        assert_eq!(mode(&theirs), 0o775);
+        std::fs::remove_dir_all(base).expect("swept");
+    }
+
     #[test]
     fn a_screenshot_goes_out_as_an_image_block_not_as_text() {
         let store = store();
@@ -1988,6 +2050,13 @@ mod tests {
         let path = note.strip_prefix("Saved to ").expect("path");
         assert!(path.starts_with(screenshots(&store, "w1").expect("w1").to_str().unwrap()), "{note}");
         assert_eq!(std::fs::read(path).expect("saved"), b"\x89PNG\r\n\x1a\n");
+        // Its folder is the person's alone.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let folder = screenshots(&store, "w1").expect("w1");
+            assert_eq!(std::fs::metadata(folder).expect("made").permissions().mode() & 0o777, 0o700);
+        }
         // An agent that draws on its screenshot changes its own, not the one the chat shows.
         let shown = crate::media::save("image/png", "iVBORw0KGgo=", None).expect("the same image");
         use std::io::Write as _;
