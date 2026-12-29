@@ -79,6 +79,12 @@ pub(super) struct OpencodeLive {
     pub(super) active: bool,
     pub(super) cancelled: bool,
     pub(super) settled: bool,
+    /// opencode has the turn's own message. What is steered in before would
+    /// open a turn of opencode's ahead of it, whose end would be taken for
+    /// this one's.
+    taken: bool,
+    /// Something was not steered in for that: it is once the message is in.
+    early: bool,
     /// The running turn is one opencode started by itself. With no sender
     /// for its outcome it waits for the turn of Crew's being started.
     self_started: bool,
@@ -144,6 +150,8 @@ impl OpencodeLive {
             active: true,
             cancelled: false,
             settled: false,
+            taken: false,
+            early: false,
             self_started: false,
             turn_tx,
             saw_output: false,
@@ -169,6 +177,8 @@ impl OpencodeLive {
         self.active = true;
         self.cancelled = false;
         self.settled = false;
+        self.taken = self_started;
+        self.early = false;
         self.self_started = self_started;
         self.turn_tx = turn_tx;
         self.saw_output = false;
@@ -333,6 +343,10 @@ impl TurnHost {
             None if carries_conversation(session) => crate::providers::with_files(params.text.trim(), &files),
             None => bot_text(None, &params.text, &files),
         };
+        #[cfg(test)]
+        if let Some(hook) = self.before_message.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            hook();
+        }
         let client = conn.client();
         let skills = params.skills.clone().unwrap_or_default();
         let command = params.command.as_deref().filter(|name| crate::providers::invokes_at(params.text.trim(), 0, name));
@@ -361,6 +375,16 @@ impl TurnHost {
             }
         }
         self.confirm_carried(id);
+        let early = match self.lock().get_mut(id) {
+            Some(Live::Opencode(live)) => {
+                live.taken = true;
+                std::mem::take(&mut live.early)
+            }
+            _ => false,
+        };
+        if early {
+            self.wake(id);
+        }
         Ok(())
     }
 
@@ -694,6 +718,10 @@ impl TurnHost {
             let Some(oc) = live.oc.clone().filter(|_| live.active && !live.cancelled && !live.settled) else {
                 return Err("No opencode turn is running to take it.".into());
             };
+            if !live.taken {
+                live.early = true;
+                return Err("Its turn is only starting.".into());
+            }
             // In before the request: its delivery can beat the answer.
             live.steers.push((
                 None,
@@ -1812,8 +1840,7 @@ def run_turn(s, item):
     msg = hexid("msg_")
     def interrupted():
         emit("session.step.failed", {"sessionID": sid, "assistantMessageID": msg, "error": {"type": "aborted", "message": "Step interrupted"}, "tokens": tokens(), "cost": 0})
-        emit("session.execution.interrupted", {"sessionID": sid, "reason": "user"})
-        finish(s, "interrupted")
+        end(s, "interrupted", {"reason": "user"})
     emit("session.step.started", {"sessionID": sid, "assistantMessageID": msg})
     if "CRASH" in text:
         os._exit(3)
@@ -1919,8 +1946,7 @@ def run_turn(s, item):
         emit("session.step.started", {"sessionID": sid, "assistantMessageID": msg})
     if "FAIL" in last:
         emit("session.step.ended", {"sessionID": sid, "assistantMessageID": msg, "finish": "tool-calls", "cost": 0, "tokens": tokens()})
-        emit("session.execution.failed", {"sessionID": sid, "error": {"type": "provider", "message": "boom"}})
-        return finish(s, "failed")
+        return end(s, "failed", {"error": {"type": "provider", "message": "boom"}})
     reply = "NO_REPLY" if "QUIET" in last or "ROUTINE-QUIET" in text else "report: " + " + ".join(heard)
     half = len(reply) // 2
     emit("session.text.started", {"sessionID": sid, "assistantMessageID": msg, "ordinal": 0})
@@ -1928,8 +1954,7 @@ def run_turn(s, item):
         emit("session.text.delta", {"sessionID": sid, "assistantMessageID": msg, "ordinal": 0, "delta": piece})
     emit("session.text.ended", {"sessionID": sid, "assistantMessageID": msg, "ordinal": 0, "text": reply})
     emit("session.step.ended", {"sessionID": sid, "assistantMessageID": msg, "finish": "stop", "cost": 0, "tokens": tokens(5000 if "TOKENS" in last else 100)})
-    emit("session.execution.succeeded", {"sessionID": sid})
-    finish(s, "succeeded")
+    end(s, "succeeded")
     m = re.search(r"SELFSTART ([0-9.]+)", last)
     if m:
         def later():
@@ -1938,6 +1963,11 @@ def run_turn(s, item):
             emit("session.inbox.enqueued", {"inboxID": item["id"], "sessionID": sid, "item": {"type": "user", "payload": {"text": item["text"]}, "delivery": "steer"}})
             start(s, item)
         threading.Thread(target=later, daemon=True).start()
+# Idle before anyone hears it ended: what is sent on hearing it opens the next turn.
+def end(s, outcome, data={}):
+    with lock:
+        finish(s, outcome)
+        emit("session.execution." + outcome, {"sessionID": s["id"], **data})
 def finish(s, outcome):
     with lock:
         left = s["busy"]["inbox"] if s["busy"] else []
@@ -1964,8 +1994,7 @@ def compact(s, item):
     emit("session.inbox.delivered", {"sessionID": sid, "inboxID": item["id"]})
     emit("session.compaction.started", {"sessionID": sid, "reason": "manual"})
     emit("session.compaction.ended", {"sessionID": sid, "reason": "manual", "text": "Objective: the summary"})
-    emit("session.execution.succeeded", {"sessionID": sid})
-    finish(s, "succeeded")
+    end(s, "succeeded")
 COMMANDS = [{"name": "review", "description": "review changes"}, {"name": "init", "description": "guided AGENTS.md setup"}]
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.0"

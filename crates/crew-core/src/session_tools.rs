@@ -3526,6 +3526,8 @@ while True:
         assert_eq!(first["sessions"][0]["result"], "report: SLEEP 2");
         let second = w.wait(&parent, &id, json!({}));
         assert_eq!(second["sessions"][0]["result"], "report: then this", "{second}");
+        // Its result is out before its end hands the box over, and what is sent meanwhile goes with it.
+        w.settle(&id);
         // Nothing runs: a steer asked for by name goes in as a message, and says so.
         let steer = w.call(&parent, "send_message", json!({ "to": id, "text": "x", "steer": true })).expect("send");
         assert_eq!(steer["delivery"], "started", "{steer}");
@@ -7872,7 +7874,7 @@ time.sleep(600)
         w.settle(&mid);
         let mid_caller = Caller::from_session(w.row(&mid));
         // Busy, so it does not end a turn on the letter before it answers.
-        w.busy(&mid_caller, 3.0);
+        w.begin(&mid_caller, "SILENT");
         let (leaf, _) = w.codex(&mid_caller, "ASK", Some("auto"));
         until_asking(&w, &leaf);
         assert_eq!((letters_to(&w, &mid, "approval"), letters_to(&w, &top, "approval")), (1, 0));
@@ -7891,7 +7893,160 @@ time.sleep(600)
         w.turns.respond(&top, card.request_id, ApprovalDecision::Allow).expect("the user allows");
         w.settle(&leaf);
         assert!(has_said(&w, &leaf, "decision: accept"));
+        w.turns.stop(&mid).unwrap();
         w.settle(&mid);
+    }
+
+    /// A Claude subagent of `shell` in a turn of its own that ends when the
+    /// test says so, whose own subagent asks something. Its letter waits in
+    /// the box: nothing is steered into a turn with a message queued.
+    fn claude_asked(w: &World, shell: &Caller, queued: &str) -> (String, String) {
+        let (mid, _) = w.claude(shell, "plan");
+        w.settle(&mid);
+        until("it rests", || !w.turns.is_running(&mid) && !w.turns.is_closing(&mid));
+        let init = json!({ "type": "system", "subtype": "init", "session_id": "s", "model": "fake", "tools": [] });
+        w.turns.on_agent_lines("agent-stdout", &mid, vec![init.to_string()]);
+        assert!(w.turns.is_running(&mid));
+        mailbox::enqueue(w.turns.store(), &mid, &shell.sender(), queued).unwrap();
+        let (leaf, _) = w.codex(&Caller::from_session(w.row(&mid)), "QUESTION", Some("auto"));
+        until_asking(w, &leaf);
+        let top = shell.session_id().unwrap();
+        assert_eq!((letters_to(w, &mid, "question"), letters_to(w, top, "question")), (1, 0));
+        (mid, leaf)
+    }
+
+    fn claude_ends(w: &World, id: &str) {
+        let result = json!({ "type": "result", "subtype": "success", "is_error": false, "num_turns": 1, "result": "done", "origin": { "kind": "task-notification" }, "session_id": "s", "usage": {} });
+        w.turns.on_agent_lines("agent-stdout", id, vec![result.to_string()]);
+    }
+
+    /// The turn after may have what a subagent asks before the end of the one
+    /// before is told: that end does not take it from who is reading it.
+    #[test]
+    fn what_the_next_turn_reads_does_not_go_up_with_the_end_of_the_last() {
+        let w = world();
+        let shell = w.session("terminal", "shell", "full");
+        let top = shell.session_id().unwrap().to_string();
+        let (mid, leaf) = claude_asked(&w, &shell, "SLEEP 30");
+        let read = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (host, id, hooked) = (w.turns.clone(), mid.clone(), read.clone());
+        w.turns.test_before_settle(move || {
+            assert!(host.drain_mailbox(&id), "no turn started on the letter");
+            let letter = host.letter_on_for_test(&id).expect("it is still asked");
+            until("it is read", || mailbox::stage(host.store(), &letter) == Ok(Some(mailbox::Stage::Over)));
+            hooked.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        claude_ends(&w, &mid);
+        until("the last turn's end is told", || read.load(std::sync::atomic::Ordering::SeqCst) && !w.turns.is_settling(&mid));
+        assert!(w.turns.is_running(&mid));
+        assert_eq!(letters_to(&w, &top, "question"), 0, "it went up from under who reads it");
+        let mid_caller = Caller::from_session(w.row(&mid));
+        let sent = w.call(&mid_caller, "send_message", json!({ "to": leaf, "text": "Blue" })).expect("answer");
+        assert_eq!(sent["delivery"], "answered", "{sent}");
+        w.settle(&leaf);
+        assert!(has_said(&w, &leaf, r#"["Blue"]"#));
+        assert_eq!(letters_to(&w, &top, "question"), 0);
+        w.turns.stop(&mid).unwrap();
+        w.settle(&mid);
+    }
+
+    /// A CLI may keep what came as its turn ended, to start one of its own on
+    /// it: it is left to that turn, and goes up if none ever starts.
+    #[test]
+    fn what_a_cli_keeps_unread_goes_up_when_it_starts_no_turn_on_it() {
+        let w = world();
+        let shell = w.session("terminal", "shell", "full");
+        let top = shell.session_id().unwrap().to_string();
+        let (mid, leaf) = claude_asked(&w, &shell, "for later");
+        let kept = mailbox::claim_batch(w.turns.store(), &mid, mailbox::BATCH_CHARS).unwrap();
+        assert_eq!(kept.len(), 2);
+        claude_ends(&w, &mid);
+        until("its end is told", || !w.turns.is_running(&mid) && !w.turns.is_settling(&mid));
+        assert_eq!(letters_to(&w, &top, "question"), 0, "it went up before the CLI could start on it");
+        until("the question goes up", || letters_to(&w, &top, "question") == 1);
+        w.call(&shell, "send_message", json!({ "to": leaf, "text": "Blue" })).expect("answer");
+        w.settle(&leaf);
+        assert!(has_said(&w, &leaf, r#"["Blue"]"#));
+    }
+
+    /// A letter that comes as an opencode turn starts goes in behind that
+    /// turn's own message. Ahead of it, opencode would open a turn on the
+    /// letter alone, and its end would be taken for the end of this one.
+    #[test]
+    fn what_comes_as_an_opencode_turn_starts_does_not_go_in_ahead_of_its_message() {
+        let w = world();
+        let shell = w.session("terminal", "shell", "full");
+        let mid = w.start(&shell, "plan");
+        w.settle(&mid);
+        let (host, id, from) = (w.turns.clone(), mid.clone(), shell.sender());
+        w.turns.test_before_message(move || {
+            mailbox::put(host.store(), mailbox::Letter::new(&id, &from, "Which color?", mailbox::QUESTION, None)).unwrap();
+            host.wake(&id);
+        });
+        w.begin(&Caller::from_session(w.row(&mid)), "SLEEP 1");
+        w.settle(&mid);
+        let prompts: Vec<String> = w.launches().iter().map(|turn| turn["prompt"].as_str().unwrap().to_string()).collect();
+        assert_eq!(prompts.len(), 2, "the letter had a turn of its own: {prompts:?}");
+        assert!(prompts[1].contains("SLEEP 1"), "{prompts:?}");
+        let said: Vec<String> =
+            w.blocks(&mid).into_iter().filter(|block| block.role == BlockRole::Assistant).map(|block| block.text).collect();
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(said[1].starts_with("report: SLEEP 1 + "), "it was not read in the turn: {said:?}");
+    }
+
+    /// Stopped, its box waits for the user to write to it. What its own
+    /// subagent waits on does not: that one would wait with nobody knowing.
+    #[test]
+    fn what_a_stopped_subagent_had_not_read_goes_up() {
+        let w = world();
+        let shell = w.session("terminal", "shell", "full");
+        let top = shell.session_id().unwrap().to_string();
+        let mid = w.start(&shell, "plan");
+        w.settle(&mid);
+        let mid_caller = Caller::from_session(w.row(&mid));
+        w.begin(&mid_caller, "SILENT");
+        // With a message queued nothing is steered in.
+        mailbox::enqueue(w.turns.store(), &mid, &shell.sender(), "for later").unwrap();
+        let (leaf, _) = w.codex(&mid_caller, "QUESTION", Some("auto"));
+        until_asking(&w, &leaf);
+        assert_eq!((letters_to(&w, &mid, "question"), letters_to(&w, &top, "question")), (1, 0));
+        w.turns.stop(&mid).unwrap();
+        until("the question goes up", || letters_to(&w, &top, "question") == 1);
+        let left = mailbox::waiting(w.turns.store(), &mid).unwrap();
+        assert_eq!(left.iter().map(|letter| letter.text.as_str()).collect::<Vec<_>>(), ["for later"]);
+        w.call(&shell, "send_message", json!({ "to": leaf, "text": "Blue" })).expect("answer");
+        w.settle(&leaf);
+        assert!(has_said(&w, &leaf, r#"["Blue"]"#));
+    }
+
+    /// It ends for good while the letter to it is being written: its end found
+    /// nothing in the box, and nobody would look in it again.
+    #[test]
+    fn what_was_being_written_to_a_subagent_that_ends_goes_up_once() {
+        let w = world();
+        let shell = w.session("terminal", "shell", "full");
+        let top = shell.session_id().unwrap().to_string();
+        for told in [true, false] {
+            let before = letters_to(&w, &top, "question");
+            let mid = w.start(&shell, "plan");
+            w.settle(&mid);
+            let row = w.row(&mid);
+            let host = w.turns.clone();
+            w.turns.test_before_ask_letter(move || match told {
+                // Its end sees what waits on it, and sends it up itself.
+                true => host.exit_idle_child(&row, "stopped by a test", "Stopped"),
+                // It ended between being chosen and being asked.
+                false => host.transcripts().set_status(&row.id, "exited", None),
+            });
+            let (leaf, _) = w.codex(&Caller::from_session(w.row(&mid)), "QUESTION", Some("auto"));
+            until("the question goes up", || letters_to(&w, &top, "question") == before + 1);
+            until_asking(&w, &leaf);
+            assert_eq!(letters_to(&w, &top, "question"), before + 1, "it went up twice");
+            assert_eq!(mailbox::waiting_count(w.turns.store(), &mid), Ok(0), "its letter is left where nobody reads it");
+            w.call(&shell, "send_message", json!({ "to": leaf, "text": "Blue" })).expect("answer");
+            w.settle(&leaf);
+            assert!(has_said(&w, &leaf, r#"["Blue"]"#));
+        }
     }
 
     /// A subagent no letter wakes would never answer: what its own subagent
@@ -8532,13 +8687,18 @@ time.sleep(600)
         /// A bot turn running for `seconds`, so the bot is busy, as a bot
         /// calling a tool always is.
         fn busy(&self, bot: &Caller, seconds: f32) {
+            self.begin(bot, &format!("SLEEP {seconds}"));
+        }
+
+        /// A turn on `text`. On `SILENT`, one that lasts until it is stopped.
+        fn begin(&self, bot: &Caller, text: &str) {
             let me = bot.session_id().unwrap().to_string();
             let row = self.row(&me);
             self.turns
                 .start(TurnStart {
                     session_id: me,
                     cwd: session::cwd(self.turns.store(), &row).unwrap(),
-                    text: format!("SLEEP {seconds}"),
+                    text: text.to_string(),
                     files: None,
                     mentions: None,
                     hidden: None,

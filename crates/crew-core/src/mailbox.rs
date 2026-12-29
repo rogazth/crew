@@ -1094,6 +1094,35 @@ pub fn dispose_letter(store: &Store, to_session: &str, letter_id: &str) -> Resul
         .inspect(|&count| changed(store, to_session, count))
 }
 
+/// Where a letter is on its way to being read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// In its box.
+    Waiting,
+    /// Out of its box and not read yet: a turn that starts carries it, or a
+    /// CLI holds it and may start a turn of its own on it.
+    Carried,
+    /// A turn read it, or it was set aside.
+    Over,
+}
+
+/// `None` when there is no such letter.
+pub fn stage(store: &Store, letter_id: &str) -> Result<Option<Stage>, String> {
+    store.with(|conn| {
+        conn.prepare_cached(&format!(
+            "SELECT {PENDING}, delivered_at IS NULL AND disposed_at IS NULL FROM mailbox WHERE id = ?1"
+        ))?
+        .query_row(params![letter_id], |row| {
+            Ok(match (row.get(0)?, row.get(1)?) {
+                (true, _) => Stage::Waiting,
+                (false, true) => Stage::Carried,
+                (false, false) => Stage::Over,
+            })
+        })
+        .optional()
+    })
+}
+
 /// A child's job ended, or its parent heard it is compacting some other way:
 /// the notice still waiting says nothing new.
 pub fn dispose_notices(store: &Store, to_session: &str, from_session: &str) -> Result<usize, String> {

@@ -1063,6 +1063,9 @@ pub struct TurnHost {
     /// Runs once, as a turn that has left `running` is about to be settled.
     #[cfg(test)]
     before_settle: Arc<Mutex<Option<Hook>>>,
+    /// Runs once, as the letter of what a subagent asks is about to be written.
+    #[cfg(test)]
+    before_ask_letter: Arc<Mutex<Option<Hook>>>,
 }
 
 /// The end of a session's turn while it is told. More than one is told at once
@@ -1148,6 +1151,8 @@ impl TurnHost {
             before_message: Arc::new(Mutex::new(None)),
             #[cfg(test)]
             before_settle: Arc::new(Mutex::new(None)),
+            #[cfg(test)]
+            before_ask_letter: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -2312,7 +2317,7 @@ impl TurnHost {
             self.transcripts.set_status(session_id, "idle", None);
             self.transcripts.flush(session_id);
             self.child_event(&session, "turn", "stopped");
-            self.pass_up_unanswered(session_id);
+            self.pass_up_unanswered(session_id, true);
         }
     }
 
@@ -4145,8 +4150,10 @@ impl TurnHost {
                 return false;
             }
         }
-        if self.is_running(session_id) {
-            return self.steer_waiting(&session, &pending);
+        // The turn may end while it is written into, and its end finds these
+        // letters taken: back in the box, nobody else would hand them over.
+        if self.is_running(session_id) && self.steer_waiting(&session, &pending) {
+            return true;
         }
         self.drain_mailbox(session_id)
     }
@@ -4272,7 +4279,7 @@ impl TurnHost {
             (TurnOutcome::Completed, None) if self.transcripts.read(id, crate::session_events::said_nothing) => {
                 self.transcripts.set_status(id, "idle", None);
                 self.transcripts.flush(id);
-                self.pass_up_unanswered(id);
+                self.pass_up_unanswered(id, false);
                 self.drain_mailbox(id);
                 return;
             }
@@ -4298,15 +4305,16 @@ impl TurnHost {
         self.transcripts.set_status(id, status, None);
         self.transcripts.flush(id);
         self.child_event(session, kind, &detail);
-        self.pass_up_unanswered(id);
+        // Stopped from the window is the user saying enough: what is queued
+        // waits for them, as it does for a bot, unless they stopped it to send
+        // a message now. What its own subagents wait on cannot.
+        let rests = detail == "stopped" && !sent_now;
+        self.pass_up_unanswered(id, rests);
         if status == "exited" {
             let _ = mailbox::drop_waiting(&self.store, id);
             return;
         }
-        // Stopped from the window is the user saying enough: what is queued
-        // waits for them, as it does for a bot, unless they stopped it to send
-        // a message now.
-        if detail != "stopped" || sent_now {
+        if !rests {
             self.drain_mailbox(id);
         }
     }
@@ -4509,7 +4517,7 @@ impl TurnHost {
         self.transcripts.append_system(&session.id, note, NoteKind::Note);
         self.transcripts.set_status(&session.id, "exited", None);
         self.transcripts.flush(&session.id);
-        self.pass_up_unanswered(&session.id);
+        self.pass_up_unanswered(&session.id, true);
         let _ = mailbox::drop_waiting(&self.store, &session.id);
         self.record_child_event(session, "exited", why, false);
     }
@@ -6611,6 +6619,11 @@ impl TurnHost {
     /// Runs `hook` once, as the next turn to end is about to be settled.
     pub(crate) fn test_before_settle(&self, hook: impl FnOnce() + Send + 'static) {
         *self.before_settle.lock().unwrap() = Some(Box::new(hook));
+    }
+
+    /// Runs `hook` once, as the letter of the next thing a subagent asks is about to be written.
+    pub(crate) fn test_before_ask_letter(&self, hook: impl FnOnce() + Send + 'static) {
+        *self.before_ask_letter.lock().unwrap() = Some(Box::new(hook));
     }
 
     /// Runs `hook` once, as the next Claude turn is about to write its message.

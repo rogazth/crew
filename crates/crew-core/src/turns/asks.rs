@@ -17,6 +17,11 @@ use crew_protocol::SubagentRef;
 /// `app_state`: an open card, `ask_card:<chat>:<request id>`. Its session's row counts them.
 pub const CARD_KEY: &str = "ask_card:";
 
+/// How long the letter of an ask may be out of its box with no turn on it,
+/// before what it asks goes up all the same. Past what a CLI is given to let
+/// go of what it holds ([`STEER_GRACE`], [`TAKE_BACK_TRIES`] times).
+const CARRIED_GRACE: Duration = STEER_GRACE.saturating_mul(TAKE_BACK_TRIES + 1);
+
 #[derive(Clone, Debug)]
 pub struct Ask {
     /// Its own, and its card's request id: past what any provider counts to,
@@ -114,6 +119,12 @@ impl TurnHost {
         })
     }
 
+    /// The letter of what waits on `holder`.
+    #[cfg(test)]
+    pub(crate) fn letter_on_for_test(&self, holder: &str) -> Option<String> {
+        self.held_by(holder).pop()?.letter
+    }
+
     /// `ask_from_below` was handed over in a call: its letter would say it again.
     pub fn ask_told(&self, ask: &Ask) {
         self.drop_letter(ask);
@@ -170,6 +181,10 @@ impl TurnHost {
         };
         let (ask, letter) = ask;
         let asking = Asking { host: self.clone(), id: ask.id };
+        #[cfg(test)]
+        if let Some(hook) = self.before_ask_letter.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            hook();
+        }
         let written = crate::session_events::record_reporting(
             &self.store,
             session_id,
@@ -185,8 +200,8 @@ impl TurnHost {
         }
         self.signal.notify();
         match holder {
-            Some(holder) => {
-                self.wake(&holder.id);
+            Some(_) => {
+                self.letter_put(&ask);
             }
             None => self.nobody_answers(&ask),
         }
@@ -204,13 +219,18 @@ impl TurnHost {
             if driven(&row)? != Driven::Child {
                 return Some(row);
             }
-            let asleep = !self.is_running(&row.id) && self.is_stalled(&row.id);
-            if !asleep && row.status != "exited" && session::refuse_closed(&self.store, &row).is_ok() {
+            if self.can_answer(&row) {
                 return Some(row);
             }
             at = row.parent_id;
         }
         None
+    }
+
+    /// Whether a letter still comes to `row`, a subagent.
+    fn can_answer(&self, row: &Session) -> bool {
+        let asleep = !self.is_running(&row.id) && self.is_stalled(&row.id);
+        !asleep && row.status != "exited" && session::refuse_closed(&self.store, row).is_ok()
     }
 
     fn ask_letter(&self, ask: &Ask, to: &Session) -> mailbox::Letter {
@@ -229,9 +249,38 @@ impl TurnHost {
         mailbox::Letter::new(&to.id, &from, &body, kind, Some(ask.cursor))
     }
 
+    /// Where its letter is. `None` with no such letter: it is being written, or could not be.
+    fn stage_of(&self, ask: &Ask) -> Option<mailbox::Stage> {
+        mailbox::stage(&self.store, ask.letter.as_deref()?).ok().flatten()
+    }
+
     fn is_unread(&self, ask: &Ask) -> bool {
-        mailbox::waiting(&self.store, ask.holder())
-            .is_ok_and(|letters| letters.iter().any(|letter| Some(&letter.id) == ask.letter.as_ref()))
+        self.stage_of(ask) == Some(mailbox::Stage::Waiting)
+    }
+
+    /// `ask` as it is now, if it still waits on whom it did.
+    fn still_held(&self, ask: &Ask) -> bool {
+        self.lock_asks().iter().any(|held| held.id == ask.id && held.holder() == ask.holder())
+    }
+
+    /// The letter of `ask` was put in the box of who has it, which may have
+    /// ended meanwhile: its end looked at what waited on it before this was
+    /// there to be read, and nothing looks again. Returns who has it then.
+    fn letter_put(&self, ask: &Ask) -> Option<Session> {
+        if !self.still_held(ask) {
+            // Answered, or gone up: the letter would ask for nothing.
+            self.drop_letter(ask);
+            let now = self.lock_asks().iter().find(|held| held.id == ask.id).map(|held| held.holder().to_string());
+            return self.row(&now?);
+        }
+        let holder = self.row(ask.holder());
+        let comes = |row: &Session| driven(row) != Some(Driven::Child) || self.can_answer(row);
+        let Some(holder) = holder.filter(|row| self.stage_of(ask).is_some() && comes(row)) else {
+            return self.pass_up(ask);
+        };
+        self.signal.notify();
+        self.wake(&holder.id);
+        Some(holder)
     }
 
     fn drop_letter(&self, ask: &Ask) {
@@ -244,31 +293,27 @@ impl TurnHost {
     /// and then it has been answered with a no.
     fn pass_up(&self, ask: &Ask) -> Option<Session> {
         self.drop_letter(ask);
+        if !self.still_held(ask) {
+            return None;
+        }
         let Some(next) = self.row(ask.holder()).and_then(|holder| self.who_answers(&holder)) else {
             self.nobody_answers(ask);
             return None;
         };
         let letter = self.ask_letter(ask, &next);
-        let letter_id = letter.id.clone();
-        {
+        let ask = {
             let mut asks = self.lock_asks();
             // Answered meanwhile, or already passed on.
             let held = asks.iter_mut().find(|held| held.id == ask.id && held.holder() == ask.holder())?;
             held.path.push(next.id.clone());
-            held.letter = Some(letter_id.clone());
-        }
+            held.letter = Some(letter.id.clone());
+            held.clone()
+        };
         tracing::info!(session_id = %ask.child, request_id = ask.request_id, "ask.passed_up");
         if let Err(error) = mailbox::put(&self.store, letter) {
             tracing::warn!(session_id = %ask.child, error = %crate::trace::error_text(&error), "ask.unwritten");
         }
-        // Answered while the letter was on its way: it would say so for nothing.
-        if !self.lock_asks().iter().any(|held| held.id == ask.id) {
-            let _ = mailbox::dispose_letter(&self.store, &next.id, &letter_id);
-            return None;
-        }
-        self.signal.notify();
-        self.wake(&next.id);
-        Some(next)
+        self.letter_put(&ask)
     }
 
     /// Nobody is left to ask: a no, so the subagent goes on and says so in its result.
@@ -369,16 +414,61 @@ impl TurnHost {
         }
     }
 
+    fn held_by(&self, holder: &str) -> Vec<Ask> {
+        self.lock_asks().iter().filter(|ask| ask.holder() == holder).cloned().collect()
+    }
+
     /// `holder`'s turn ended. What it read and left unanswered goes up, and
-    /// all it has when nothing wakes it again.
-    pub(super) fn pass_up_unanswered(&self, holder: &str) {
-        let held: Vec<Ask> = self.lock_asks().iter().filter(|ask| ask.holder() == holder).cloned().collect();
+    /// all it has when nothing wakes it again; `rests`: its box waits for the
+    /// user to write to it.
+    ///
+    /// Out of its box is not read: another turn may have it. One started
+    /// meanwhile, or the one a CLI starts by itself on what came as this one
+    /// ended, which is for that turn to answer, and its end looks here again.
+    pub(super) fn pass_up_unanswered(&self, holder: &str, rests: bool) {
+        let held = self.held_by(holder);
         if held.is_empty() {
             return;
         }
-        let gone = self.is_stalled(holder) || self.row(holder).is_none_or(|row| row.status == "exited");
+        let gone = self.row(holder).is_none_or(|row| !self.can_answer(&row)) || (rests && !self.is_running(holder));
+        let mut carried = Vec::new();
         for ask in held {
-            if gone || !self.is_unread(&ask) {
+            // Before whether a turn runs: one that has read it is running by then.
+            match self.stage_of(&ask) {
+                _ if gone => {
+                    self.pass_up(&ask);
+                }
+                Some(mailbox::Stage::Over) if !self.is_running(holder) => {
+                    self.pass_up(&ask);
+                }
+                Some(mailbox::Stage::Carried) => carried.extend(ask.letter),
+                // One being written is looked at once it is (`letter_put`).
+                _ => {}
+            }
+        }
+        if !carried.is_empty() {
+            let (host, holder) = (self.clone(), holder.to_string());
+            self.after(CARRIED_GRACE, move || {
+                thread::spawn(move || host.look_again(&holder, &carried));
+            });
+        }
+    }
+
+    /// `letters` of what waits on `holder` were out of its box when its turn
+    /// ended, for a turn that was about to start. With none by now, nobody
+    /// has them and none is coming.
+    fn look_again(&self, holder: &str, letters: &[String]) {
+        for ask in self.held_by(holder) {
+            if !ask.letter.as_ref().is_some_and(|letter| letters.contains(letter)) {
+                continue;
+            }
+            let stage = self.stage_of(&ask);
+            if self.is_running(holder) {
+                return;
+            }
+            if stage == Some(mailbox::Stage::Waiting) {
+                self.wake(holder);
+            } else {
                 self.pass_up(&ask);
             }
         }
@@ -386,8 +476,7 @@ impl TurnHost {
 
     /// `holder` is gone for good, its row with it or about to be: what waited on it is answered with a no.
     pub fn holder_gone(&self, holder: &str) {
-        let held: Vec<Ask> = self.lock_asks().iter().filter(|ask| ask.holder() == holder).cloned().collect();
-        for ask in held {
+        for ask in self.held_by(holder) {
             self.nobody_answers(&ask);
         }
     }
