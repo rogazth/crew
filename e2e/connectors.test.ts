@@ -152,7 +152,14 @@ test("the logos move a little under the pointer, and not at all under a finger",
     };
     const chip = phone.page.locator(".apps-chip:visible").last();
     await chip.waitFor();
-    const logos = () => at(chip.locator(".apps-logo"));
+    // By the chip, and as parts of it: the window behind the drawer goes back a little, and all of this with it.
+    const logos = () =>
+      chip.locator(".apps-logo").evaluateAll((ones) =>
+        ones.map((one) => {
+          const [logo, by] = [one.getBoundingClientRect(), one.closest(".apps-chip")!.getBoundingClientRect()];
+          return [logo.x - by.x, logo.y - by.y, logo.width].map((n) => Math.round((n / by.width) * 100)).join();
+        }),
+      );
     const apart = await still(logos);
     assert.equal((await logos()).length, 3);
     await chip.tap();
