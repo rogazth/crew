@@ -23,6 +23,11 @@ const middle = () => crew.window.getByRole("tabpanel", { name: "Open tab", exact
 const openTab = (name: string) => crew.window.getByRole("tablist", { name: "Tabs", exact: true }).getByRole("tab", { name, exact: true, selected: true });
 const chatOpen = (name: string) => openTab(name).waitFor();
 const status = (chat: Session, is: string) => waitFor(async () => (await ask<Session>("session_get", { id: chat.id })).status === is, { message: `${chat.name} is ${is}` });
+/** It said that in the middle, and is done: one that ends once the test has gone elsewhere is news in the middle of the next one. */
+const answered = async (chat: Session, said: RegExp) => {
+  await crew.window.locator(".win-main .chat").getByText(said).first().waitFor();
+  await status(chat, "idle");
+};
 const ended = (service: Process) => waitFor(async () => (await ask<Process[]>("process_list", { workspaceId: service.workspaceId })).find(({ id }) => id === service.id)!.runs[0]?.state === "exited", { message: `${service.name} ended` });
 /** Nothing of the window's, and nothing more of the system's than there was. */
 const silent = async (before: string[]) => {
@@ -264,7 +269,7 @@ test("many at once are three and a count, that peek behind one another and stand
 test("they stand in the corner of the middle, and in a chat over all of its foot as it grows", async () => {
   const { window } = crew;
   const rect = (selector: string) => window.locator(selector).first().evaluate((one) => one.getBoundingClientRect().toJSON() as DOMRect);
-  await makeChat(ask, app(), "Room");
+  const room = await makeChat(ask, app(), "Room");
   await startService(ask, await makeService(ask, app(), "Corner", "exit 1"));
   await toastsAre(crew, ["Corner: Ended with an error (code 1)"]);
   const isAt = async (bottom: () => Promise<number>) =>
@@ -282,6 +287,7 @@ test("they stand in the corner of the middle, and in a chat over all of its foot
   await field.fill("hello");
   await field.press("Enter");
   await window.locator(".win-main .chat:not([data-fresh])").waitFor();
+  await answered(room, /^Reply 1:/);
   const foot = async () => (await rect(".win-main .chat-foot")).top - 8;
   await waitFor(() => window.locator(".win-main .chat-foot").evaluate((one) => one.getAnimations().length === 0), { message: "the composer is in its place" });
   await isAt(foot);
@@ -312,7 +318,7 @@ test("in a bot's chat too, where its way to the profile floats over what is said
   const size = (width: number, height: number) => crew.app.evaluate(({ BrowserWindow }, to) => BrowserWindow.getAllWindows()[0]!.setContentSize(...to), [width, height] as [number, number]);
   const before = await window.evaluate(() => [innerWidth, innerHeight] as const);
   const bot = sidebar("Scout").or(window.getByRole("complementary", { name: "Sidebar" }).getByRole("button", { name: /^Scout/ })).first();
-  await ask("session_create", { workspaceId: app().id, kind: "bot", name: "Scout", provider: "claude", model: "", description: "", autonomy: "full", worktree: null });
+  const scout = await ask<Session>("session_create", { workspaceId: app().id, kind: "bot", name: "Scout", provider: "claude", model: "", description: "", autonomy: "full", worktree: null });
   /** 8 over the composer of that side's chat. */
   const overFoot = (side: string) =>
     waitFor(async () => Math.abs((await rect(`${side} .chat-foot`)).top - 8 - (await rect(".notice")).bottom) < 1, { message: `it stands over the composer of ${side}` });
@@ -322,6 +328,7 @@ test("in a bot's chat too, where its way to the profile floats over what is said
   await field.fill("hello");
   await field.press("Enter");
   await window.locator(".win-main .chat:not([data-fresh]) .chat-door button").waitFor();
+  await answered(scout, /^Reply 1:/);
   await startService(ask, await makeService(ask, app(), "Door", "exit 1"));
   await toastsAre(crew, ["Door: Ended with an error (code 1)"]);
   await overFoot(".win-main");
@@ -423,6 +430,7 @@ test("a card that waits for an answer is never under them: they go over it, or t
   await window.locator(card).waitFor({ state: "detached" });
   await isAt(overFoot, "it is over the composer again");
   await clear();
+  await answered(chat, /asks deny/);
   await size(...before);
   await sidebar("Library").click();
 });
