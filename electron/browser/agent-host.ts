@@ -19,7 +19,7 @@ import { createScripts } from "./scripts";
 import { guestOf, hasGuest, isLocked, pageNow, releaseUnleased, tabDriver, tabOfGuest, usedAt } from "./tab-guests";
 import { presses } from "./user-press";
 import { originOf } from "../../src/lib/browser/permissions";
-import { CHANNELS, partitionFor, type ExpectedPage, type GivenLeave, type HoldAct, type ShownPages } from "../../src/lib/browser/bridge";
+import { CHANNELS, partitionFor, type ExpectedPage, type GivenLeave, type HoldAct, type RefusedLeave, type ShownPages } from "../../src/lib/browser/bridge";
 
 /** The Mac's name as its owner set it, for a machine with more than one Mac to tell them apart. */
 function macName(): string {
@@ -75,6 +75,14 @@ function givenLeave(value: unknown): GivenLeave | null {
   const { machine, sessionId, workspaceId, url, tab, any, signsIn } = (value ?? {}) as Partial<GivenLeave>;
   if (typeof machine !== "string" || typeof sessionId !== "string" || typeof workspaceId !== "string" || typeof url !== "string") return null;
   return { machine, sessionId, workspaceId, url, tab: typeof tab === "string" ? tab : null, any: any === true, signsIn: signsIn === true };
+}
+
+const words = (value: unknown): value is string[] => Array.isArray(value) && value.length > 0 && value.length <= 10_000 && value.every((one) => typeof one === "string");
+
+function refusedLeave(value: unknown): RefusedLeave | null {
+  const { machine, workspaceId, url, signsIn, kin } = (value ?? {}) as Partial<RefusedLeave>;
+  if (typeof machine !== "string" || typeof workspaceId !== "string" || typeof url !== "string" || !words(kin)) return null;
+  return { machine, workspaceId, url, signsIn: signsIn === true, kin };
 }
 
 type Running = { setPages: (shown: ShownPages) => void; stop: () => void };
@@ -234,6 +242,13 @@ export function offerBrowser(hosts: Hosts): { stop(): void } {
   ipcMain.handle(CHANNELS.allow, ({ sender }, value: unknown) => {
     const given = givenLeave(value);
     return given !== null && pressed(sender) && guard.allow(given);
+  });
+  ipcMain.handle(CHANNELS.refuse, ({ sender }, value: unknown) => {
+    const no = refusedLeave(value);
+    if (no && isAppWindow(sender)) guard.refuse(no);
+  });
+  ipcMain.on(CHANNELS.wrote, ({ sender }, sessions: unknown) => {
+    if (isAppWindow(sender) && words(sessions)) guard.wrote(new Set(sessions));
   });
   ipcMain.handle(CHANNELS.answerLeave, ({ sender }, id: unknown, answer: unknown) => {
     if (typeof id !== "string") return false;

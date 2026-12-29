@@ -7,6 +7,7 @@ import { plainMentions } from "../lib/crewRefs";
 import { failureText } from "../lib/failure";
 import type { AttachedFile } from "../lib/blocks";
 import type { MailboxChanged, ThreadLetter, TurnStarted } from "../lib/protocol";
+import { wroteTo } from "./browserNos";
 import { commandsOf, folderOf } from "./composerCommands";
 import { BLANK, canSend, changeDraft, draftOf, dropPreviews, keptHere, openDraft, putBack, useDrafts, type Draft, type Outgoing } from "./drafts";
 import { pathOf, retryFile } from "./draftFiles";
@@ -63,6 +64,7 @@ function forget(sessionId: string, nonce: string) {
 const lines = new Map<string, Promise<void>>();
 
 function deliver(sessionId: string, message: Outgoing) {
+  wroteTo(sessionId);
   lines.set(sessionId, (lines.get(sessionId) ?? Promise.resolve()).then(() => tryOnce(sessionId, message)));
 }
 

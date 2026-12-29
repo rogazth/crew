@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { agentAtWork, allow, allowAll, askEach, askOf, holdBar, leases, uidOf, type Agent } from "./agents.ts";
+import { agentAtWork, allow, allowAll, askEach, askOf, holdBar, leases, uidOf, type Agent, wroteIn } from "./agents.ts";
 import { closePages, goTo, html, inPage, launchBrowser, loaded, openPage, over, serveWeb, strip, stripIs, tabNamed, type Web } from "./browser.ts";
 import { holdsFor, waitFor, type Crew } from "./harness.ts";
 
@@ -188,6 +188,7 @@ test("the card says whose site it is, whatever the address and the names are mad
   await card.getByText("http://bank.example@127.0.0.1").waitFor();
   await card.getByRole("button", { name: "Deny" }).click();
   assert.equal((await asking).ok, false);
+  await wroteIn(crew, other);
   // One that was stopped has to be let in anew for anything.
   const again = other.crew("tabs", "open", at("/form"), "--browser", "user");
   await allow(crew, "Personal[U+202E]gnp.[U+200B]");

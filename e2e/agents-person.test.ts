@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { agentAtWork, allow, allowAll, askEach, askOf, holdBar, leases, uidOf } from "./agents.ts";
+import { agentAtWork, allow, allowAll, askEach, askOf, holdBar, leases, uidOf, wroteIn } from "./agents.ts";
 import { closePages, html, inPage, keysInPage, launchBrowser, loaded, openPage, over, pressInPage, serveWeb, strip, stripOf, type Web } from "./browser.ts";
 import { externalOpens, holdsFor, waitFor, withSystemClipboard, type Crew } from "./harness.ts";
 
@@ -107,6 +107,10 @@ test("full autonomy does not let a helper in: the person does, or the leave it h
   assert.equal(await askOf(crew, "Helper").count(), 1);
   assert.ok(!web.asked.includes("/helper"));
   await askOf(crew, "Helper").getByRole("button", { name: "Deny" }).click();
+  // A no to one of its helpers is a no in its chat, until they write there.
+  assert.match((await boss.crew("tabs", "open", at("/boss"), "--browser", "user")).text, /Declined by the user/);
+  assert.equal(await askOf(crew, "Boss").count(), 0);
+  await wroteIn(crew, boss);
   // With leave of its own, those it starts have that and no more.
   const own = boss.open(at("/boss"));
   await allow(crew, "Boss");

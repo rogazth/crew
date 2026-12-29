@@ -64,13 +64,13 @@ function pinHeld() {
   for (const id of useLoaded.getState().ids) pin(id, "driven", holds[id] !== undefined);
 }
 
-function hearAgents({ holds, reloads, asks, leaves }: AgentsSay) {
+function hearAgents({ holds, reloads, asks, nos, leaves }: AgentsSay) {
   const before = useHolds.getState();
   const now = Object.fromEntries(holds.map((hold) => [idOf(hold.tab), hold]));
   for (const id of Object.keys(before)) if (now[id]?.sessionId !== before[id]!.sessionId) dropHand(id);
   useHolds.setState(now, true);
   useLeftRunning.setState(Object.fromEntries(reloads.map((left) => [idOf(left.tab), left])), true);
-  hearLeave(asks, leaves);
+  hearLeave(asks, nos, leaves);
   pinHeld();
 }
 

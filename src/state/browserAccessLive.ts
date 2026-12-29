@@ -1,4 +1,4 @@
-import type { AgentLeave, LeaveAsk } from "../lib/browser/bridge";
+import type { AgentLeave, LeaveAsk, LeaveNo } from "../lib/browser/bridge";
 import { aliasOfHost, onMachine } from "../lib/browser/machines";
 import { siteOf } from "../lib/browser/site";
 import { spaceOfHost } from "../lib/browser/space";
@@ -9,6 +9,7 @@ import { browserHost } from "../lib/host";
 import type { BrowserAccess, BrowserAccessRequest } from "../lib/protocol";
 import { useAccess, type AccessAnswer, type AccessAsk, type AccessEnd } from "./browserAccess";
 import { aliasOf } from "./browserMachines";
+import { hearNos, isRefused, refuse } from "./browserNos";
 import { usePages } from "./browserPages";
 import { onKin, withChats } from "./chatsOf";
 import { machineFeed } from "./machineFeed";
@@ -49,6 +50,10 @@ function settle() {
   const said = [...ofCrewds, ...ofMain];
   const live = new Set(said.map(({ id }) => id));
   for (const id of answered.keys()) if (!live.has(id)) answered.delete(id);
+  for (const { id, envId } of ofCrewds.filter((ask) => !answered.has(ask.id) && isRefused(ask))) {
+    answered.set(id, "deny");
+    client.request("browser_access_answer", { requestId: id, allow: false }, envId).catch(() => answered.delete(id));
+  }
   const asks = said.filter(({ id }) => !answered.has(id)).sort((a, b) => a.createdAt - b.createdAt);
   for (const ask of useAccess.getState().asks) if (!live.has(ask.id)) end(ask, "gone");
   show(asks);
@@ -61,7 +66,8 @@ function show(asks: readonly AccessAsk[]) {
 }
 
 /** What main asks and what it has written down, each time either changes. */
-export function hearLeave(asks: readonly LeaveAsk[], leaves: readonly AgentLeave[]) {
+export function hearLeave(asks: readonly LeaveAsk[], nos: readonly LeaveNo[], leaves: readonly AgentLeave[]) {
+  hearNos(nos);
   const held = new Map(ofMain.map((ask) => [ask.id, ask]));
   ofMain = asks.map(({ machine, ...ask }) => held.get(ask.id) ?? withChats({ ...ask, by: "main", envId: machine, chats: [] }));
   for (const { id, sessionId, workspaceId } of ofMain) {
@@ -86,6 +92,7 @@ async function give(ask: AccessAsk, answer: AccessAnswer) {
     return;
   }
   const { envId, sessionId, workspaceId, url, tab, signsIn } = ask;
+  if (answer === "deny") await refuse(ask);
   if (answer !== "deny" && !(await host.allow?.({ machine: envId, sessionId, workspaceId, url, tab, signsIn, any: answer === "any" }))) throw new Error(NOT_HEARD);
   try {
     await client.request("browser_access_answer", { requestId: ask.id, allow: answer !== "deny" }, envId);

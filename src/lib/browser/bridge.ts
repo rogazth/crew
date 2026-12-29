@@ -76,6 +76,10 @@ export const CHANNELS = {
   hold: "browser:hold",
   /** window → main: the person pressed Allow on what a crewd asked (a `GivenLeave`). Main believes it only as they press. */
   allow: "browser:allow",
+  /** window → main: the person said no to what a crewd asked (a `RefusedLeave`). */
+  refuse: "browser:refuse",
+  /** window → main: the person wrote to these sessions, so a no they had may be asked again. */
+  wrote: "browser:wrote",
   /** window → main: what the person pressed on a card main raised. */
   answerLeave: "browser:answer-leave",
   /** window → main: the person takes a session's leave back, which stops it wherever it is. */
@@ -197,6 +201,15 @@ export type LeaveAsk = {
   createdAt: number;
 };
 export type LeaveAnswer = "allow" | "any" | "deny";
+/** A yes for a site lasts this long after it was last used, and this long at most. */
+export const LEAVE_MS = 30 * 60_000;
+export const LEAVE_MOST_MS = 2 * 60 * 60_000;
+/** The same, in the card's words. */
+export const LEAVE_LASTS = "30 minutes after its last use, 2 hours at most";
+/** What the person said no to, which is not asked again until they write in `chat`, that of whoever started the session. `tab`: only for a page (`used`). */
+export type LeaveNo = Pick<LeaveAsk, "machine" | "workspaceId" | "site" | "tab" | "why" | "signsIn"> & { chat: string };
+/** The person's no to what a crewd asked. `kin`: the session and whoever started it, the nearest first. */
+export type RefusedLeave = { machine: string; workspaceId: string; url: string; signsIn: boolean; kin: string[] };
 /** The person's yes to what a crewd asked, with what the card said. Main reads the site off the address itself. */
 export type GivenLeave = { machine: string; sessionId: string; workspaceId: string; url: string; tab: string | null; any: boolean; signsIn: boolean };
 export type ExpectedPage = { machine: string; url: string };
@@ -205,7 +218,7 @@ export type ExpectedPage = { machine: string; url: string };
  * is being loaded again. In both it hears nothing of theirs. `left`: they said not now, and it may still read what they do there.
  */
 export type Reload = { tab: string; name: string; state: "asks" | "loads" | "left" };
-export type AgentsSay = { holds: BrowserHold[]; asks: LeaveAsk[]; leaves: AgentLeave[]; reloads: Reload[] };
+export type AgentsSay = { holds: BrowserHold[]; asks: LeaveAsk[]; nos: LeaveNo[]; leaves: AgentLeave[]; reloads: Reload[] };
 export type ShownPages = { pages: { pageId: string; context: string; url: string; title: string }[]; workspaces: string[] };
 
 /** In the page's own pixels, from its corner. `press`: it clicks there. */

@@ -38,15 +38,22 @@ test("nobody answers and it waits; its turn ends and it is asked no longer", asy
   await agent.end();
 });
 
-test("a no is for that once, and a yes lasts until it is taken back", async () => {
+test("a no lasts until they write in that chat again, and a yes until it is taken back", async () => {
   const agent = await agentAtWork(crew, { name: "Asker", kind: "terminal" });
   const refused = agent.crew("tabs", "open", at("/no"), "--browser", "user");
   await askOf(crew, "Asker").getByRole("button", { name: "Deny" }).click();
   assert.match((await refused).text, /Declined by the user/);
   await row("Asker", "Denied").waitFor();
-  assert.ok(!web.asked.includes("/no"));
+  // For any page of that site, and nothing comes up.
+  assert.match((await agent.crew("tabs", "open", at("/no-more"), "--browser", "user")).text, /Declined by the user/);
+  assert.equal(await askOf(crew, "Asker").count(), 0);
+  await messageField(crew.window).fill("Try again");
+  await messageField(crew.window).press("Enter");
+  await waitFor(async () => (await messageField(crew.window).textContent())!.trim() !== "Try again", { message: "what they wrote is sent" });
+  assert.ok(!web.asked.some((path) => path.startsWith("/no")));
 
   const opening = agent.open(at("/yes"));
+  await askOf(crew, "Asker").getByText("30 minutes after its last use, 2 hours at most").waitFor();
   // With the focus on the card the keys answer too.
   await askOf(crew, "Asker").getByRole("button", { name: "Allow", exact: true }).and(crew.window.locator(":enabled")).waitFor();
   await askOf(crew, "Asker").focus();

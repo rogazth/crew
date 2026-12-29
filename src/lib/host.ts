@@ -5,6 +5,7 @@ import type {
   AgentsSay,
   ExpectedPage,
   GivenLeave,
+  RefusedLeave,
   LeaveAnswer,
   ShownPages,
   ClearRequest,
@@ -200,6 +201,10 @@ export type BrowserHost = {
   onAgents?(cb: (say: AgentsSay) => void): () => void;
   /** The person said yes to what a crewd asked. Whether main saw them press. */
   allow?(given: GivenLeave): Promise<boolean>;
+  /** They said no to it: it is not asked again until they write in that chat. */
+  refuse?(no: RefusedLeave): Promise<void>;
+  /** They wrote to these sessions. */
+  wrote?(sessions: string[]): void;
   /** What they said to what main asked. */
   answerLeave?(id: string, answer: LeaveAnswer | "unknown"): Promise<boolean>;
   /** They take a session's leave back: it stops everywhere. */

@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { LeaveAsk } from "../../src/lib/browser/bridge";
 import { STOPPED, type BrowserCall } from "./agent-tools";
 import { BARRED, createGuard, DECLINED, NO_ANSWER, NO_SITE, NOBODY, STOP_MS, UNKNOWN } from "./guard";
-import { LEAVE_MS, type Who } from "./leaves";
+import { LEAVE_MOST_MS, LEAVE_MS, type LeaveAsk } from "../../src/lib/browser/bridge";
+import type { Who } from "./leaves";
 import type { Left } from "./scripts";
 import { IN_CONTROL, QUIET_MS } from "./holds";
 
@@ -87,19 +87,8 @@ describe("whom main lets in", () => {
     expect(asks()).toEqual([]);
   });
 
-  it("does not ask of a session the window does not know, nor again right after a no", async () => {
-    const { guard, send, asks, asked } = setup();
-    expect((await asked("deny", "browser_snapshot")).came).toBe(DECLINED);
-    expect(await send("browser_snapshot")).toBe(DECLINED);
-    expect(asks()).toEqual([]);
-    // In another turn it is asked again, and not over and over.
-    for (let turn = 0; turn < 2; turn++) {
-      vi.advanceTimersByTime(1000);
-      expect((await asked("deny", "browser_snapshot")).came).toBe(DECLINED);
-    }
-    vi.advanceTimersByTime(5 * 60_000);
-    expect(await send("browser_snapshot")).toBe(DECLINED);
-    expect(asks()).toEqual([]);
+  it("does not ask of a session the window does not know", async () => {
+    const { guard, send, asks } = setup();
     const sending = send("browser_snapshot", { by: caller("s5") });
     await vi.waitFor(() => expect(asks()).toHaveLength(1));
     guard.answer(asks()[0]!.id, "unknown");
@@ -107,7 +96,66 @@ describe("whom main lets in", () => {
   });
 });
 
+describe("a no", () => {
+  const chief = { by: caller("child", { parents: ["lead", "head"] }) };
+
+  it("stands turn after turn, for whoever the chat starts, until the person writes there", async () => {
+    const { guard, send, asks, asked } = setup();
+    expect((await asked("deny", "browser_snapshot", chief)).came).toBe(DECLINED);
+    for (const hours of [0, 1, 24]) {
+      vi.advanceTimersByTime(hours * 3_600_000);
+      // Another that is started for it, and the head itself, ask for the same.
+      for (const by of [chief.by, caller("child2", { parents: ["head"] }), caller("head")]) expect(await send("browser_snapshot", { by })).toBe(DECLINED);
+    }
+    expect(asks()).toEqual([]);
+    guard.wrote(new Set(["other"]));
+    expect(await send("browser_snapshot", chief)).toBe(DECLINED);
+    guard.wrote(new Set(["head"]));
+    expect(guard.say().nos).toEqual([]);
+    expect((await asked("allow", "browser_snapshot", chief)).came).toBe("runs");
+  });
+
+  it("is for that site and that machine, and answers all in the chat that wait for the same", async () => {
+    const { send, asks, asked, guard, page } = setup();
+    const waiting = [send("browser_snapshot", chief), send("browser_snapshot", { by: caller("head") })];
+    await vi.waitFor(() => expect(asks()).toHaveLength(2));
+    guard.answer(asks()[0]!.id, "deny");
+    expect(await Promise.all(waiting)).toEqual([DECLINED, DECLINED]);
+    expect((await asked("allow", "browser_snapshot", { ...chief, machine: "devbox" })).came).toBe("runs");
+    guard.lost("devbox");
+    page.url = "https://other.example/";
+    expect((await asked("allow", "browser_snapshot", chief)).came).toBe("runs");
+  });
+
+  it("to what a crewd asked is one to main too", async () => {
+    const { guard, send, asks } = setup();
+    guard.refuse({ machine: "local", workspaceId: "w1", url: "https://mail.example/x", signsIn: false, kin: ["s1"] });
+    expect(guard.say().nos).toEqual([{ machine: "local", chat: "s1", workspaceId: "w1", site: "mail.example", tab: null, why: "site", signsIn: false }]);
+    expect(await send("browser_snapshot")).toBe(DECLINED);
+    expect(asks()).toEqual([]);
+  });
+});
+
 describe("a yes", () => {
+  it("lasts two hours at most, however much it is used, and one for the page the person is in adds nothing to it", async () => {
+    const { guard, asked, send, asks, state, noted, cleaned } = setup();
+    guard.leases("local", [{ tab: TAB, holder: "S1", sessionId: "s1" }]);
+    await asked("any", "browser_evaluate");
+    const uses = LEAVE_MOST_MS / 60_000 / 20;
+    for (let i = 1; i < uses; i++) {
+      vi.advanceTimersByTime(20 * 60_000);
+      expect(await send("browser_snapshot")).toBe("runs");
+    }
+    state.used = Date.now();
+    expect((await asked("allow", "browser_evaluate")).ask.why).toBe("used");
+    expect([...noted.keys()]).toEqual([TAB]);
+    vi.advanceTimersByTime(20 * 60_000 + 1);
+    // What ran by it goes as it ends, and the next call is asked about.
+    expect(cleaned).toEqual([TAB]);
+    void send("browser_snapshot");
+    await vi.waitFor(() => expect(asks().map(({ why }) => why)).toEqual(["site"]));
+  });
+
   it("is for its session, its machine, its workspace and its site", async () => {
     const { guard, send, page, asks } = setup();
     guard.allow({ machine: "local", sessionId: "s1", workspaceId: "w1", url: "https://mail.example/x", tab: null, any: false, signsIn: false });
@@ -202,6 +250,7 @@ describe("a page the person is in", () => {
     guard.leases("local", []);
     expect((await asked("deny", "browser_snapshot")).ask.why).toBe("used");
     vi.advanceTimersByTime(1000);
+    guard.wrote(new Set(["s1"]));
     expect((await asked("allow", "browser_snapshot")).ask.why).toBe("used");
     expect(await send("browser_click")).toBe("runs");
     expect(told).toContain("local browser_tab_take_control");

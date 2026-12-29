@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "../../../kit/Button";
 import { Checkbox } from "../../../kit/Checkbox";
+import { LEAVE_LASTS } from "../../../lib/browser/bridge";
 import { seenInLine } from "../../../lib/seen";
 import { BotFace } from "../../../state/BotFace";
 import { revokeAccess, useAccess, type AccessAnswer, type AccessAsk, type AccessEnd } from "../../../state/browserAccess";
@@ -65,6 +66,7 @@ function Ask({ ask, place }: { ask: AccessAsk; place: number }) {
     ...(envId !== LOCAL ? [{ name: "Runs on", value: machineName(envId) }] : []),
     ...(near ? [{ name: "Reaches", value: "This machine or your network" }] : []),
     ...(signsIn ? [{ name: "Signs you in", value: "As the agent is there" }] : []),
+    { name: "Lasts", value: why === "used" ? "Until you use the page again" : LEAVE_LASTS },
     ...(title.trim() ? [{ name: "Page", value: title.trim() }] : []),
     ...(more ? [{ name: "Address", value: url }] : []),
   ];

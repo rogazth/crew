@@ -6,7 +6,7 @@
  * It outlives a window that loads again: what the person stopped or took back is so until they say otherwise.
  */
 
-import type { AgentsSay, BrowserHold, GivenLeave, HoldAct, LeaveAnswer } from "../../src/lib/browser/bridge";
+import type { AgentsSay, BrowserHold, GivenLeave, HoldAct, LeaveAnswer, RefusedLeave } from "../../src/lib/browser/bridge";
 import { aliasOfHost, isPlainLoopback, onMachine } from "../../src/lib/browser/machines";
 import { addressOfPage, siteOf, siteOfPage, type Place } from "../../src/lib/browser/site";
 import { spaceOfHost } from "../../src/lib/browser/space";
@@ -208,7 +208,7 @@ export function createGuard({ now = Date.now, whereIs, usedAt, aliasOf, isNear, 
         break;
       }
       asking(true);
-      const answer = await asks.ask({ machine, sessionId: who.sessionId, sessionName: who.name, workspaceId, ...missing }, until - (now() - started), signal, { began: who.began });
+      const answer = await asks.ask({ machine, sessionId: who.sessionId, sessionName: who.name, workspaceId, ...missing }, kinOf(who), until - (now() - started), signal);
       asking(false);
       if (answer === "deny") return DECLINED;
       if (answer === "unknown") return UNKNOWN;
@@ -262,7 +262,7 @@ export function createGuard({ now = Date.now, whereIs, usedAt, aliasOf, isNear, 
       going.set(tab, waits.add(wait));
       if (!isLocked(tab)) wait.abort();
       onAsk();
-      const answer = await asks.ask({ machine, sessionId: who.sessionId, sessionName: who.name, workspaceId, site, url, title: "", tab: null, why: "site", near, signsIn: false }, WAIT_MS, wait.signal, { stays: false });
+      const answer = await asks.ask({ machine, sessionId: who.sessionId, sessionName: who.name, workspaceId, site, url, title: "", tab: null, why: "site", near, signsIn: false }, kinOf(who), WAIT_MS, wait.signal, false);
       waits.delete(wait);
       if (waits.size === 0) going.delete(tab);
       return !wait.signal.aborted && (answer === "allow" || answer === "any");
@@ -299,8 +299,8 @@ export function createGuard({ now = Date.now, whereIs, usedAt, aliasOf, isNear, 
     return until > now();
   };
 
-  const giveLeave = ({ machine, sessionId, workspaceId, tab, any, signsIn }: Omit<GivenLeave, "url">, site: string) => {
-    leaves.give(machine, sessionId, workspaceId, site, any);
+  const giveLeave = ({ machine, sessionId, workspaceId, tab, any, signsIn }: Omit<GivenLeave, "url">, site: string | null) => {
+    if (site) leaves.give(machine, sessionId, workspaceId, site, any);
     if (signsIn) brings.add(`${machine}\n${sessionId}\n${site}`);
     if (tab) holds.letAct(machine, sessionId, tab);
     yeses.set(`${machine}\n${sessionId}`, now());
@@ -354,11 +354,18 @@ export function createGuard({ now = Date.now, whereIs, usedAt, aliasOf, isNear, 
       giveLeave(given, site);
       return true;
     },
+    /** The person said no to what a crewd asked. */
+    refuse: ({ url, kin, ...no }: RefusedLeave) => {
+      const site = siteOf(placeOf(no.machine, url));
+      if (site) asks.refuse({ ...no, site, tab: null, why: "site" }, kin);
+    },
+    /** The person wrote to these sessions: a no they had there is over. */
+    wrote: asks.wrote,
     /** The person pressed on a card of main's own, or the window could not show it. */
     answer: (id: string, answer: LeaveAnswer | "unknown"): boolean => {
       const ask = asks.get(id);
       if (!ask) return false;
-      if (answer === "allow" || answer === "any") giveLeave({ ...ask, any: answer === "any" }, ask.site);
+      if (answer === "allow" || answer === "any") giveLeave({ ...ask, any: answer === "any" }, ask.why === "used" ? null : ask.site);
       return asks.answer(id, answer);
     },
     expect: (machine: string, url: string) => {
@@ -403,7 +410,7 @@ export function createGuard({ now = Date.now, whereIs, usedAt, aliasOf, isNear, 
     },
     /** What ran out since it was last looked at. */
     look,
-    say: (): AgentsSay => ({ holds: last, asks: asks.list(), leaves: leaves.list(), reloads: scripts.list() }),
+    say: (): AgentsSay => ({ holds: last, asks: asks.list(), nos: asks.nos(), leaves: leaves.list(), reloads: scripts.list() }),
     /** The person lets agents in no more: nothing they were let do is left, nor anything of the agents' in a page. What they stopped stays so. */
     shut: () => {
       leaves.clear();
