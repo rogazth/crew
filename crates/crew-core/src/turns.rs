@@ -37,6 +37,7 @@ use crate::store::Store;
 use crate::transcript::TranscriptHub;
 use crate::working_set;
 
+mod asks;
 mod codex;
 mod dreaming;
 mod episode;
@@ -48,6 +49,9 @@ mod opencode_server;
 mod quota;
 mod sign_in;
 mod waking;
+#[cfg(test)]
+pub(crate) use asks::CARD_KEY;
+pub use asks::{Ask, Raised};
 #[cfg(test)]
 pub(crate) use codex::fake_codex;
 use codex::CodexLive;
@@ -146,10 +150,10 @@ const STDERR_TAIL: usize = 12;
 /// Said once when Claude starts in another mode than the auto it was asked for.
 const AUTO_REFUSED: &str = "Auto mode is not available here, so Claude will ask before every action.";
 
-/// Whether a session running with `autonomy` would do what `request` asks
-/// without asking anyone: what a parent may decide for its child. Full does
-/// anything; auto nothing, since Crew cannot speak for its reviewer.
-pub(crate) fn may_decide(autonomy: &Autonomy, _request: &Value) -> bool {
+/// Whether a session running with `autonomy` would do what a subagent asks
+/// without asking anyone, and so may allow it. Full does anything; auto
+/// nothing, since Crew cannot speak for its reviewer.
+pub(crate) fn may_allow(autonomy: &Autonomy) -> bool {
     *autonomy == Autonomy::Full
 }
 
@@ -945,6 +949,9 @@ pub struct TurnHost {
     /// Questions answered, by session and request: the second answer to one,
     /// from the window or from `send_message`, is told it came too late.
     answered: Arc<Mutex<HashSet<(String, u64)>>>,
+    /// What subagents wait on, oldest first (see `asks`).
+    asks: Arc<Mutex<Vec<asks::Ask>>>,
+    last_ask: Arc<std::sync::atomic::AtomicU64>,
     /// The tool families beside Crew's own, so the sheet in a bot's prompt
     /// names theirs too.
     toolbox: crate::tools::Toolbox,
@@ -1100,6 +1107,8 @@ impl TurnHost {
             runtime: Arc::new(Mutex::new(None)),
             cancelled: Arc::new(Mutex::new(HashSet::new())),
             answered: Arc::new(Mutex::new(HashSet::new())),
+            asks: Arc::default(),
+            last_ask: Arc::default(),
             toolbox: crate::tools::Toolbox::default(),
             signal: crate::session_events::Signal::default(),
             exiting: Arc::new(Mutex::new(HashMap::new())),
@@ -2299,7 +2308,8 @@ impl TurnHost {
             self.transcripts.append_system(session_id, "Stopped", NoteKind::Quiet);
             self.transcripts.set_status(session_id, "idle", None);
             self.transcripts.flush(session_id);
-            self.child_event(&session, "turn", "stopped", None);
+            self.child_event(&session, "turn", "stopped");
+            self.pass_up_unanswered(session_id);
         }
     }
 
@@ -2954,8 +2964,18 @@ impl TurnHost {
     /// `send_message` alike: the first decision wins, and the other is told it
     /// was already answered.
     pub fn respond(&self, session_id: &str, request_id: u64, decision: ApprovalDecision) -> Result<(), String> {
+        if let Some(done) = self.respond_card(session_id, request_id, &decision) {
+            return done;
+        }
         let key = (session_id.to_string(), request_id);
         let decided = format!("{decision:?}");
+        let resolution = match decision {
+            ApprovalDecision::Allow => ApprovalResolution::Allow,
+            ApprovalDecision::Always => ApprovalResolution::Always,
+            ApprovalDecision::Deny => ApprovalResolution::Deny,
+        };
+        // Off the list before the wait for it hears: the end of that wait would let it go as cancelled.
+        let ask = self.take_ask(|ask| ask.child == session_id && ask.request_id == request_id && !ask.is_question());
         let taken = self.codex_respond(session_id, request_id, decision.clone()).is_some()
             || self.grok_respond(session_id, request_id, decision.clone()).is_some()
             || self.opencode_respond(session_id, request_id, decision.clone()).is_some()
@@ -2977,6 +2997,9 @@ impl TurnHost {
                 }
             };
         if !taken {
+            if let Some(ask) = ask {
+                self.ask_over(ask, ApprovalResolution::Cancelled);
+            }
             if self.answered.lock().unwrap_or_else(|e| e.into_inner()).contains(&key) {
                 return Err("That approval was already answered.".into());
             }
@@ -2984,12 +3007,8 @@ impl TurnHost {
         }
         self.answered.lock().unwrap_or_else(|e| e.into_inner()).insert(key);
         tracing::info!(session_id, request_id, decision = %decided, "approval.decided");
-        // Decided: an approval letter still waiting to wake the parent has
-        // nothing left to ask.
-        if let Ok(Some(row)) = session::get(&self.store, session_id.to_string()) {
-            if let Some(parent) = row.parent_id.as_deref() {
-                let _ = mailbox::dispose_approvals(&self.store, parent, session_id);
-            }
+        if let Some(ask) = ask {
+            self.ask_over(ask, resolution);
         }
         Ok(())
     }
@@ -3013,6 +3032,7 @@ impl TurnHost {
     pub fn answer(&self, session_id: &str, request_id: u64, answers: Option<Answers>) -> Result<(), String> {
         let key = (session_id.to_string(), request_id);
         let dismissed = answers.is_none();
+        let ask = self.take_ask(|ask| ask.child == session_id && ask.request_id == request_id && ask.is_question());
         let taken = self.codex_answer(session_id, request_id, answers.clone()).is_some()
             || self.grok_answer(session_id, request_id, answers.clone()).is_some()
             || self.opencode_answer(session_id, request_id, answers.clone()).is_some()
@@ -3033,6 +3053,9 @@ impl TurnHost {
                 }
             };
         if !taken {
+            if let Some(ask) = ask {
+                self.ask_over(ask, ApprovalResolution::Cancelled);
+            }
             if self.answered.lock().unwrap_or_else(|e| e.into_inner()).contains(&key) {
                 return Err("That question was already answered.".into());
             }
@@ -3040,12 +3063,8 @@ impl TurnHost {
         }
         self.answered.lock().unwrap_or_else(|e| e.into_inner()).insert(key);
         tracing::info!(session_id, request_id, dismissed, "question.answered");
-        // Answered: a question letter still waiting to wake the parent has
-        // nothing left to ask.
-        if let Ok(Some(row)) = session::get(&self.store, session_id.to_string()) {
-            if let Some(parent) = row.parent_id.as_deref() {
-                let _ = mailbox::dispose_questions(&self.store, parent, session_id);
-            }
+        if let Some(ask) = ask {
+            self.ask_over(ask, ApprovalResolution::Cancelled);
         }
         Ok(())
     }
@@ -3872,6 +3891,7 @@ impl TurnHost {
             }
         }
         self.release(run_id);
+        self.holder_gone(run_id);
         self.forget_context(run_id);
         self.episode_turns.lock().unwrap_or_else(|e| e.into_inner()).remove(run_id);
         self.user_turns.lock().unwrap_or_else(|e| e.into_inner()).remove(run_id);
@@ -4249,6 +4269,7 @@ impl TurnHost {
             (TurnOutcome::Completed, None) if self.transcripts.read(id, crate::session_events::said_nothing) => {
                 self.transcripts.set_status(id, "idle", None);
                 self.transcripts.flush(id);
+                self.pass_up_unanswered(id);
                 self.drain_mailbox(id);
                 return;
             }
@@ -4273,7 +4294,8 @@ impl TurnHost {
         };
         self.transcripts.set_status(id, status, None);
         self.transcripts.flush(id);
-        self.child_event(session, kind, &detail, None);
+        self.child_event(session, kind, &detail);
+        self.pass_up_unanswered(id);
         if status == "exited" {
             let _ = mailbox::drop_waiting(&self.store, id);
             return;
@@ -4359,36 +4381,28 @@ impl TurnHost {
     /// Write a child's event at the end of its transcript, with the report
     /// to a bot parent in the same transaction; then wake whoever waits, and
     /// only then try to hand the report over.
-    fn child_event(&self, session: &crate::session::Session, kind: &str, outcome: &str, request: Option<&Value>) {
-        self.record_child_event(session, kind, outcome, request, true);
+    fn child_event(&self, session: &crate::session::Session, kind: &str, outcome: &str) {
+        self.record_child_event(session, kind, outcome, true);
     }
 
     /// [`TurnHost::child_event`], with a letter to a bot parent only when
     /// `tell` says so.
-    fn record_child_event(
-        &self,
-        session: &crate::session::Session,
-        kind: &str,
-        outcome: &str,
-        request: Option<&Value>,
-        tell: bool,
-    ) {
+    fn record_child_event(&self, session: &crate::session::Session, kind: &str, outcome: &str, tell: bool) {
         let id = session.id.as_str();
         let cursor = self.transcripts.len(id) as i64;
         let report = match kind {
-            "needs-input" => String::new(),
             // Its own words alone: one the CLI started by itself has no
             // message before it to tell them from the last turn's.
             "turn" => self.transcripts.read(id, |blocks| crate::session_events::report(crate::session_events::last_turn(blocks))),
             _ => self.transcripts.read(id, crate::session_events::report),
         };
         // Its turn is over: that it was compacting is old news.
-        if let (Some(parent), true) = (session.parent_id.as_deref(), kind != "needs-input") {
+        if let Some(parent) = session.parent_id.as_deref() {
             let _ = mailbox::dispose_notices(&self.store, parent, id);
         }
-        let letter = if tell { self.report_letter(session, kind, outcome, &report, request, cursor) } else { None };
+        let letter = if tell { self.report_letter(session, kind, outcome, &report, cursor) } else { None };
         let written =
-            crate::session_events::record_reporting(&self.store, id, cursor, kind, outcome, &report, request, letter.as_ref());
+            crate::session_events::record_reporting(&self.store, id, cursor, kind, outcome, &report, None, letter.as_ref());
         if let Err(error) = &written {
             tracing::warn!(session_id = %id, error = %crate::trace::error_text(&error.to_string()), "transcript.event_unwritten");
         }
@@ -4398,57 +4412,9 @@ impl TurnHost {
         }
     }
 
-    /// A child stopped to ask. Only a child has anyone to tell.
-    fn child_asks(&self, session_id: &str, request: Value) {
-        let Ok(Some(session)) = session::get(&self.store, session_id.to_string()) else {
-            return;
-        };
-        if session.kind != "child" {
-            return;
-        }
-        let parent = session.parent_id.as_deref().and_then(|id| session::get(&self.store, id.to_string()).ok().flatten());
-        let to_parent = parent.as_ref().is_some_and(|parent| self.asks_parent(parent, &request));
-        let mut request = request;
-        request["asks_of"] = json!(if to_parent { "parent" } else { "user" });
-        self.child_event(&session, "needs-input", "", Some(&request));
-        // The user's to answer: told in the chat they drive, however deep the subagent is.
-        if !to_parent {
-            let kind = if request.get("questions").is_some() { "question" } else { "approval" };
-            let root = self.root_of(&session);
-            self.store.user_asked(&root, &session.id, kind, &mailbox::user_asked_text(&session.name, &request));
-        }
-    }
-
-    /// Whether what a subagent waits on goes to its parent: one with turns to
-    /// wake, not held, that can decide it. A question is the parent's
-    /// whatever its autonomy, since it wrote the task; an approval only when
-    /// it would do the same without asking. The rest is the user's.
-    fn asks_parent(&self, parent: &crate::session::Session, request: &Value) -> bool {
-        if driven(parent).is_none() || self.is_stalled(&parent.id) {
-            return false;
-        }
-        request.get("kind").and_then(Value::as_str) == Some("question") || may_decide(&self.autonomy(parent), request)
-    }
-
-    /// The session at the top of `session`'s line of parents: the one the user drives.
-    fn root_of(&self, session: &crate::session::Session) -> String {
-        let mut id = session.id.clone();
-        let mut parent = session.parent_id.clone();
-        // Bounded: a line of parents never loops, and is never this deep.
-        for _ in 0..32 {
-            let Some(next) = parent.and_then(|id| session::get(&self.store, id).ok().flatten()) else { break };
-            id = next.id.clone();
-            parent = if next.kind == "child" { next.parent_id.clone() } else { None };
-        }
-        id
-    }
-
     /// A session that started a subagent hears how each turn ended in its own
     /// box, as a `report` letter that wakes it, so it never sits in a wait to
-    /// find out; what it asks, as a `question` letter it answers with
-    /// `send_message`; and what it wants approved, when it may decide it, as
-    /// an `approval` letter it allows or denies. The card stays either way,
-    /// and the user may answer it first.
+    /// find out. What it asks comes by `child_asks`.
     /// `None` when there is no parent with turns to tell.
     fn report_letter(
         &self,
@@ -4456,7 +4422,6 @@ impl TurnHost {
         kind: &str,
         outcome: &str,
         report: &str,
-        request: Option<&Value>,
         cursor: i64,
     ) -> Option<mailbox::Letter> {
         let parent = session.parent_id.as_deref().and_then(|id| session::get(&self.store, id.to_string()).ok().flatten())?;
@@ -4465,8 +4430,7 @@ impl TurnHost {
             return None;
         }
         // What the user started in the subagent's tab is theirs: how the turn
-        // ended is not the parent's to hear. Questions, approvals and an exit
-        // mid-turn still are.
+        // ended is not the parent's to hear. An exit mid-turn still is.
         if matches!(kind, "turn" | "error") && self.user_started.lock().unwrap_or_else(|e| e.into_inner()).contains(&session.id) {
             return None;
         }
@@ -4483,24 +4447,6 @@ impl TurnHost {
             kind: Some("session".into()),
             machine: None,
         };
-        if kind == "needs-input" {
-            let request = request?;
-            // What the user answers is not the parent's to hear of.
-            if request.get("asks_of").and_then(Value::as_str) == Some("user") {
-                return None;
-            }
-            return match request.get("kind").and_then(Value::as_str) {
-                Some("question") => {
-                    let body = mailbox::questions_text(request);
-                    Some(mailbox::Letter::new(&parent.id, &from, &body, mailbox::QUESTION, Some(cursor)))
-                }
-                Some("approval") => {
-                    let body = mailbox::approval_text(request);
-                    Some(mailbox::Letter::new(&parent.id, &from, &body, mailbox::APPROVAL, Some(cursor)))
-                }
-                _ => None,
-            };
-        }
         let what = match (kind, outcome) {
             ("turn", "completed") => None,
             ("turn", _) => Some("Its turn was stopped. What it said last:".to_string()),
@@ -4560,8 +4506,9 @@ impl TurnHost {
         self.transcripts.append_system(&session.id, note, NoteKind::Note);
         self.transcripts.set_status(&session.id, "exited", None);
         self.transcripts.flush(&session.id);
+        self.pass_up_unanswered(&session.id);
         let _ = mailbox::drop_waiting(&self.store, &session.id);
-        self.record_child_event(session, "exited", why, None, false);
+        self.record_child_event(session, "exited", why, false);
     }
 
     /// Sessions a restart of the daemon caught mid-turn: `settle_open_turns`
@@ -4611,7 +4558,7 @@ impl TurnHost {
                 Some(first) => (first.text, first.from_bot, None, first.letter_id),
                 None if child => {
                     self.transcripts.set_status(&row.id, "error", None);
-                    self.child_event(row, "error", "Crew restarted before its first turn began", None);
+                    self.child_event(row, "error", "Crew restarted before its first turn began");
                     return;
                 }
                 None => {
@@ -4645,7 +4592,7 @@ impl TurnHost {
             self.transcripts.apply(&row.id, HarnessEvent::SessionError { message: error.clone(), kind: None });
             self.transcripts.set_status(&row.id, "error", None);
             if child {
-                self.child_event(row, "error", &error, None);
+                self.child_event(row, "error", &error);
             }
         }
     }
@@ -6272,7 +6219,7 @@ impl TurnHost {
             self.transcripts.set_status(&session_id, "needs-input", None);
             let asked = json!({ "request_id": ui_id, "kind": "question", "questions": questions });
             self.transcripts.apply(&session_id, HarnessEvent::QuestionRequested { request_id: ui_id, questions });
-            self.child_asks(&session_id, asked);
+            let _asking = self.child_asks(&session_id, asked);
             let reply = rx.recv().unwrap_or(QuestionReply::Dropped);
             match reply {
                 QuestionReply::Cancelled => {
@@ -6351,7 +6298,7 @@ impl TurnHost {
                 subagent: None,
             },
         );
-        self.child_asks(&session_id, asked);
+        let _asking = self.child_asks(&session_id, asked);
         let Some(decision) = rx.recv().ok().flatten() else {
             // Let go undecided: the card ends cancelled, and a CLI still
             // waiting on it (work it runs between turns) is told no, as

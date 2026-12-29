@@ -140,8 +140,8 @@ pub fn paused(store: &Store, session_id: &str) -> bool {
 
 /// Whether a turn a letter from `from` starts in `session_id` counts toward
 /// its pause, and waits while it is paused. The user's does not, nor one from
-/// its own subagent: that is the work it handed out coming back, not two
-/// sessions answering each other. A subagent and its parent that keep
+/// a subagent under it, at any depth: that is the work it handed out coming
+/// back, not two sessions answering each other. A subagent and its parent that keep
 /// answering each other still stop, as the parent's letters count on the
 /// subagent's side.
 pub fn counts_toward_pause(store: &Store, session_id: &str, from: &crew_protocol::BotRef) -> bool {
@@ -149,7 +149,7 @@ pub fn counts_toward_pause(store: &Store, session_id: &str, from: &crew_protocol
     from.kind.as_deref() != Some("user")
         && (from.machine.is_some()
             || from.id.is_empty()
-            || !get(store, from.id.clone()).ok().flatten().is_some_and(|sender| sender.parent_id.as_deref() == Some(session_id)))
+            || !crate::browser_access::chain_of(store, &from.id).iter().skip(1).any(|above| above == session_id))
 }
 
 /// A session's last event as a chip reads it (see [`LastEvent::kind`]).
@@ -160,7 +160,7 @@ pub struct LastEvent {
     pub kind: String,
     pub at: i64,
     pub cursor: i64,
-    /// For a question or an approval: `user` or `parent`, whoever was asked.
+    /// For a question or an approval: `parent`, whoever was asked. Rows of an older crewd may say `user`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asks_of: Option<String>,
     /// For an approval: the id its card answers with.
@@ -240,7 +240,9 @@ pub const SESSION_COLUMNS: &str = "s.id, s.workspace_id, s.kind, COALESCE(b.name
                                    COALESCE((SELECT CAST(value AS INTEGER) FROM app_state
                                               WHERE key = 'auto_turns:' || s.id), 0),
                                    (SELECT COUNT(*) FROM confirmations c
-                                     WHERE c.session_id = s.id AND c.state = 'pending'),
+                                     WHERE c.session_id = s.id AND c.state = 'pending')
+                                   + (SELECT COUNT(*) FROM app_state
+                                       WHERE key >= 'ask_card:' || s.id || ':' AND key < 'ask_card:' || s.id || ';'),
                                    (SELECT CAST(value AS INTEGER) FROM app_state WHERE key = 'limit_until:' || s.id),
                                    (SELECT json_extract(value, '$.at') FROM app_state WHERE key = 'wake:' || s.id),
                                    (SELECT NULLIF(NULLIF(s.cwd, ''), NULLIF(wf.path, '')) FROM workspaces wf

@@ -238,7 +238,7 @@ impl SessionTools {
                 name: row.name.clone(),
                 kind: if row.kind == "bot" { "bot" } else { "session" }.into(),
                 // Nobody on another machine answers what it asks.
-                status: match self.peer_status(&Self::stranger(row, "", "auto"), row).as_str() {
+                status: match self.peer_status(row).as_str() {
                     "question" | "approval" => "waiting_for_user".into(),
                     other => other.to_string(),
                 },

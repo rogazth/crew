@@ -32,7 +32,7 @@ use crate::session::{self, Session};
 use crate::session_events::{self, Event, Signal};
 use crate::store::{now_millis, Store};
 use crate::tools::{cli, provider_models, provider_names, text, unknown_model, Audience, Tool, ToolFamily, ToolOutput};
-use crate::turns::{TurnHost, STEERABLE};
+use crate::turns::{Ask, Raised, TurnHost, STEERABLE};
 use crate::worktree::Worktree;
 
 pub mod remote;
@@ -160,12 +160,8 @@ pub struct SessionTools {
 }
 
 /// Said to a parent that still names `ask_user`.
-const ASK_USER_GONE: &str = "decision is allow or deny. There is no ask_user: what your subagent waits on that you cannot \
-     decide went to the user by itself, and they decide it in Crew. To ask the user something yourself, use your own question tool.";
-
-/// What a subagent waits on that is the user's to decide.
-const WAITS_ON_USER: &str =
-    "It waits on the user, who decides it in Crew; nothing you send decides it. Its result wakes you when its turn ends.";
+const ASK_USER_GONE: &str = "decision is allow or deny. There is no ask_user: allowing what your autonomy does not cover \
+     asks whoever is above you by itself. To ask the user something yourself, use your own question tool.";
 
 /// What a caller may ask a session to run with, least first. `ask` and
 /// `edits`, which Crew no longer has, are auto.
@@ -285,85 +281,87 @@ impl SessionTools {
         }
     }
 
-    /// The question a session is waiting on, as it asked it: only while it
-    /// waits, and only one it asked with its question tool (an approval is
-    /// the user's).
-    fn pending_question(&self, row: &Session) -> Option<Value> {
-        if row.status != "needs-input" {
-            return None;
-        }
-        let event = session_events::latest(&self.store, &row.id).ok().flatten()?;
-        let request = event.request.filter(|_| event.kind == "needs-input")?;
-        (request.get("kind").and_then(Value::as_str) == Some("question")).then_some(request)
-    }
-
-    /// The approval a session is waiting on, as it asked it: only while it
-    /// waits.
-    /// The request to use the user's browser `row` waits on, if any.
+    /// The request to use the user's browser a session's own call waits on, if any.
     fn pending_browser(&self, row: &Session) -> Option<crew_protocol::BrowserAccessRequest> {
         self.turns.browser_access()?.pending_of(&row.id)
     }
 
-    fn pending_approval(&self, row: &Session) -> Option<Value> {
-        if row.status != "needs-input" {
-            return None;
-        }
-        let event = session_events::latest(&self.store, &row.id).ok().flatten()?;
-        let request = event.request.filter(|_| event.kind == "needs-input")?;
-        (request.get("kind").and_then(Value::as_str) == Some("approval")).then_some(request)
+    /// Whether the user has something to answer in `row`'s chat: its own, or
+    /// what it asks them for its subagents.
+    fn waits_on_user(&self, row: &Session) -> bool {
+        let browser = self.turns.browser_access().is_some_and(|access| access.asked_in(&row.id));
+        browser || row.status == "needs-input" || (!self.turns.is_running(&row.id) && self.turns.has_card(&row.id))
     }
 
-    /// Whether `caller` may allow `request` for `row`: the user always; the
-    /// session that started it, when it could do the same itself. Past that
-    /// it can only deny it or ask the user, so autonomy cannot be borrowed.
-    fn may_decide(&self, caller: &Caller, row: &Session, request: &Value) -> bool {
-        match caller {
-            Caller::User { .. } => true,
-            Caller::Bot(me) | Caller::Terminal(me) | Caller::Child(me) | Caller::Routine { bot: me, .. } => {
-                row.parent_id.as_deref() == Some(me.id.as_str())
-                    && crate::turns::may_decide(&self.turns.effective_autonomy(me), request)
+    /// Whether `caller` may allow what a subagent asks: the user always, a
+    /// session when it could do the same itself, so autonomy cannot be borrowed.
+    fn may_allow(&self, caller: &Caller) -> bool {
+        match caller.session() {
+            Some(me) => crate::turns::may_allow(&self.turns.effective_autonomy(me)),
+            None => true,
+        }
+    }
+
+    /// Whether what `row` asked is `caller`'s to decide: the user's, that of
+    /// whoever started it, or of whom it has gone up to since.
+    fn drives(caller: &Caller, row: &Session, ask: Option<&Ask>) -> bool {
+        match caller.session_id() {
+            None => matches!(caller, Caller::User { .. }),
+            Some(me) => {
+                row.kind == "child" && (row.parent_id.as_deref() == Some(me) || ask.is_some_and(|ask| ask.has_reached(me)))
             }
         }
-    }
-
-    /// Whether what `row` waits on for approval is `caller`'s to decide: the
-    /// user's always, a parent's only when its autonomy covers it. What a
-    /// parent cannot decide went to the user, not to it.
-    fn decides(&self, caller: &Caller, row: &Session, request: &Value) -> bool {
-        Self::acts_on(caller, row) && self.may_decide(caller, row, request)
-    }
-
-    /// Whether `row` is a subagent of `caller`'s, and so has it to answer to.
-    fn is_parent(caller: &Caller, row: &Session) -> bool {
-        row.kind == "child" && row.parent_id.is_some() && caller.session_id() == row.parent_id.as_deref()
-    }
-
-    /// Whether what `row` waits on is `caller`'s to act on: the user's, or its parent's.
-    fn acts_on(caller: &Caller, row: &Session) -> bool {
-        matches!(caller, Caller::User { .. }) || Self::is_parent(caller, row)
     }
 
     /// How `caller` can act on an approval `row` waits on.
-    fn approval_note(&self, caller: &Caller, row: &Session, request: &Value) -> String {
-        if self.decides(caller, row, request) {
-            format!("send_message to {} with decision allow or deny.", row.id)
-        } else {
-            WAITS_ON_USER.to_string()
+    fn approval_note(&self, caller: &Caller, row: &Session, ask: &Ask) -> String {
+        if !Self::drives(caller, row, Some(ask)) {
+            return "Whoever started it decides it.".into();
+        }
+        let decide = format!("send_message to {} with decision allow or deny.", row.id);
+        if self.may_allow(caller) {
+            return decide;
+        }
+        if ask.is_with_the_user() {
+            return "The user has it on a card in the chat at the top. You can still deny it.".into();
+        }
+        let above = match caller {
+            Caller::Child(_) => "Your autonomy does not cover it, so allow passes it to whoever started you.",
+            Caller::Routine { .. } => {
+                "Your autonomy does not cover it and no user reads this run, so deny it, or tell it another way."
+            }
+            _ => "Your autonomy does not cover it, so allow asks the user, on a card in your chat.",
+        };
+        format!("{decide} {above}")
+    }
+
+    /// What `row` still waits on after one answer: its letters are set aside
+    /// as read with that one, so it is said here.
+    fn also_asks(&self, row: &Session) -> String {
+        if let Some(ask) = self.turns.ask_of(&row.id, false) {
+            return format!(" It also waits on an approval, decided the same way:\n{}", mailbox::approval_text(&ask.request));
+        }
+        match self.turns.ask_of(&row.id, true) {
+            Some(ask) => format!(" It also waits on a question, answered with text:\n{}", mailbox::questions_text(&ask.request)),
+            None => String::new(),
         }
     }
 
-    /// The status as `caller` reads it: waiting on a question it can answer,
-    /// on an approval that is its to act on, or on the user.
-    fn peer_status(&self, caller: &Caller, row: &Session) -> String {
-        match row.status.as_str() {
-            "needs-input" if self.pending_question(row).is_some() => "question".into(),
-            "needs-input" if self.pending_approval(row).is_some_and(|request| self.decides(caller, row, &request)) => {
-                "approval".into()
+    /// The status as another reads it. A subagent never waits on the user:
+    /// it waits on whoever started it, and the chat at the top on the user.
+    fn peer_status(&self, row: &Session) -> String {
+        if row.kind == "child" {
+            if self.turns.ask_of(&row.id, true).is_some() {
+                return "question".into();
             }
-            // Waiting on the user's browser is a call that runs, to the session's status.
-            _ if self.pending_browser(row).is_some() => "waiting_for_user".into(),
-            "needs-input" => "waiting_for_user".into(),
-            "starting" => "working".into(),
+            if self.turns.ask_of(&row.id, false).is_some() {
+                return "approval".into();
+            }
+        } else if self.waits_on_user(row) {
+            return "waiting_for_user".into();
+        }
+        match row.status.as_str() {
+            "starting" | "needs-input" => "working".into(),
             "done" => "idle".into(),
             other => other.to_string(),
         }
@@ -542,7 +540,7 @@ impl SessionTools {
                         "child" => "subagent",
                         _ => "session",
                     },
-                    "status": self.peer_status(caller, row),
+                    "status": self.peer_status(row),
                 });
                 if let Some(parent) = row.parent_id.as_deref() {
                     out["parent"] = json!(if Some(parent) == me { "you".to_string() } else { self.who(Some(parent)) });
@@ -641,7 +639,10 @@ impl SessionTools {
                 return self.send_away(caller, &to, body.as_deref(), asked, only_here, unknown);
             }
         };
-        self.may_send(caller, &target)?;
+        // A decision alone hands out no work, and allowing goes by the caller's own autonomy.
+        if decision.is_none() || body.is_some() {
+            self.may_send(caller, &target)?;
+        }
         // Read only: no letter, answer or decision reaches a retired provider's session.
         session::refuse_closed(&self.store, &target)?;
         if let Some(decision) = decision {
@@ -649,8 +650,8 @@ impl SessionTools {
         }
         // A subagent stopped on a question takes this as the answer, from
         // anyone who may write to it: whoever may write may answer.
-        if let Some(request) = self.pending_question(&target).filter(|_| target.kind == "child") {
-            return self.answer(caller, &target, &request, body.as_deref(), answers);
+        if let Some(ask) = self.turns.ask_of(&target.id, true) {
+            return self.answer(caller, &target, &ask.request, body.as_deref(), answers);
         }
         let Some(body) = body else {
             return Err(format!(
@@ -756,6 +757,8 @@ impl SessionTools {
             format!("{} had exited, and could not be resumed now; the letter waits in its mailbox.", target.name)
         } else if started {
             format!("{} is reading it now.", target.name)
+        } else if target.status == "needs-input" && target.kind == "child" {
+            format!("{} waits on an approval; it reads this when its turn ends.", target.name)
         } else if target.status == "needs-input" {
             format!("{} is waiting for the user's approval in Crew; it reads this when its turn ends.", target.name)
         } else if paused {
@@ -947,56 +950,66 @@ impl SessionTools {
             }
             _ => "It carries on with your answer.",
         };
+        let note = format!("{note}{}", self.also_asks(target));
         Ok(json!({ "to": target.name, "id": target.id, "letter_id": letter.id, "delivery": "answered", "note": note }))
     }
 
-    /// `send_message` with a decision: allow or deny the approval a child is
-    /// waiting on, through the same door the window's card uses, so the first
-    /// answer wins. Allowing is only for a parent that could do it itself;
-    /// denying gives nothing away, so any parent may. `text`, if any, follows
-    /// as a message.
+    /// `send_message` with a decision, on the oldest approval a subagent waits
+    /// on. It goes through the same door as its card in the window, so the
+    /// first answer wins. A no gives nothing away, so whoever it asked may say
+    /// it. A yes counts only from one that could do it itself: from any other
+    /// it asks whoever is above, and the user in the end. `text`, if any,
+    /// follows as a message.
     fn decide(&self, caller: &Caller, target: &Session, decision: ApprovalDecision, note: Option<&str>) -> Result<Value, String> {
-        let drives = matches!(caller, Caller::User { .. }) || caller.session_id() == target.parent_id.as_deref();
-        if target.kind != "child" || !drives {
+        let ask = self.turns.ask_of(&target.id, false);
+        if target.kind != "child" || !Self::drives(caller, target, ask.as_ref()) {
             return Err(format!(
                 "{} ({}) is not a session you started: a decision is only for an approval your own session waits on.",
                 target.name, target.id
             ));
         }
         let allow = decision == ApprovalDecision::Allow;
-        if self.pending_browser(target).is_some() {
+        if ask.is_none() && self.pending_browser(target).is_some() {
             return Err(format!(
-                "{} waits for leave to use the user's browser, which only the user gives, in Crew. Nothing was decided. \
-                 With leave of your own, the sessions you start have it too.",
+                "{} waits for leave to use the user's browser, which only the user gives, in the chat at the top. Nothing \
+                 was decided. With leave of your own, the sessions you start have it too.",
                 target.name
             ));
         }
-        let verb = if allow { "allowed" } else { "denied" };
-        let by = match caller {
-            Caller::User { .. } => "The user".to_string(),
-            _ => caller.session().map(|me| me.name.clone()).unwrap_or_default(),
-        };
-        let mine = caller.autonomy().to_string();
-        let refused = |what: &str| {
-            format!(
-                "Your autonomy is {mine}: you would have to ask before doing {what} yourself, so it is not yours to \
-                 allow for {}. Nothing was decided: deny it, or leave it to the user, who can answer it in Crew.",
+        let Some(ask) = ask else {
+            return Err(format!(
+                "{} is not waiting on an approval: it was already answered (the user may have decided it in Crew), or \
+                 it never asked. Nothing was decided.",
                 target.name
-            )
+            ));
         };
-        let title = if let Some(request) = self.pending_approval(target) {
-            if allow && !self.may_decide(caller, target, &request) {
-                return Err(refused("this"));
-            }
-            let request_id = request.get("request_id").and_then(Value::as_u64).ok_or("The approval has no request id")?;
-            let title = request
-                .get("title")
-                .and_then(Value::as_str)
-                .filter(|title| !title.trim().is_empty())
-                .or_else(|| request.get("tool").and_then(Value::as_str))
-                .unwrap_or("its request")
-                .to_string();
-            self.turns.respond(&target.id, request_id, decision).map_err(|error| {
+        let title = ask.title();
+        let mut text;
+        let mut out = json!({ "to": target.name, "id": target.id });
+        if allow && !self.may_allow(caller) {
+            let me = caller.session().ok_or("Only a session asks whoever is above it")?;
+            let (delivery, said) = if ask.holder() != me.id {
+                ("passed_up", format!("{title}: it went on to whoever is above you, who decides it. Nothing was decided."))
+            } else {
+                match self.turns.raise(&ask, me)? {
+                    Raised::ToTheUser => (
+                        "asked_user",
+                        format!(
+                            "{title}: your autonomy does not cover it, so the user has it on a card in your chat. {} waits \
+                             until they answer, and carries on by itself. Do not ask them again.",
+                            target.name
+                        ),
+                    ),
+                    Raised::To(name) => (
+                        "passed_up",
+                        format!("{title}: your autonomy does not cover it, so it went to {name}, who started you. It carries on when that is answered."),
+                    ),
+                }
+            };
+            out["delivery"] = json!(delivery);
+            text = said;
+        } else {
+            self.turns.respond(&target.id, ask.request_id, decision).map_err(|error| {
                 if error.contains("already answered") {
                     format!(
                         "{}'s approval was already answered (the user may have decided it in Crew). Nothing was decided.",
@@ -1007,33 +1020,35 @@ impl SessionTools {
                 }
             })?;
             self.saw(caller, target, target.cursor);
-            title
-        } else {
-            return Err(format!(
-                "{} is not waiting on an approval: it was already answered (the user may have decided it in Crew), or \
-                 it never asked. Nothing was decided.",
-                target.name
-            ));
-        };
-        // Who decided, in the session's own transcript, beside the card.
-        self.turns.transcripts().apply(
-            &target.id,
-            crew_protocol::HarnessEvent::SessionNote {
-                message: format!("{by} {verb}: {title}"),
-                kind: Some(crew_protocol::NoteKind::Quiet),
-            },
-        );
-        let said = format!("{}: {title}", if allow { "Allowed" } else { "Denied" });
-        let letter = mailbox::record_delivered(&self.store, &target.id, &caller.sender(), &said)?;
-        let mut out = json!({ "to": target.name, "id": target.id, "letter_id": letter.id, "delivery": "answered" });
-        let mut text = format!("{} {verb}. It carries on.", title);
+            let verb = if allow { "allowed" } else { "denied" };
+            let by = match caller {
+                Caller::User { .. } => "The user".to_string(),
+                _ => caller.session().map(|me| me.name.clone()).unwrap_or_default(),
+            };
+            // Who decided, in the session's own transcript, beside the card.
+            self.turns.transcripts().apply(
+                &target.id,
+                crew_protocol::HarnessEvent::SessionNote {
+                    message: format!("{by} {verb}: {title}"),
+                    kind: Some(crew_protocol::NoteKind::Quiet),
+                },
+            );
+            let said = format!("{}: {title}", if allow { "Allowed" } else { "Denied" });
+            let letter = mailbox::record_delivered(&self.store, &target.id, &caller.sender(), &said)?;
+            out["letter_id"] = json!(letter.id);
+            out["delivery"] = json!("answered");
+            text = format!("{title} {verb}. It carries on.");
+        }
         if let Some(note) = note.filter(|note| !note.trim().is_empty()) {
             let queued = mailbox::enqueue(&self.store, &target.id, &caller.sender(), note)?;
             self.turns.deliver_to(target);
             out["message_letter_id"] = json!(queued.id);
             text.push_str(" Your text follows as a message, read when its current turn ends.");
         }
-        if Self::woken_by_reports(caller) {
+        if out["delivery"] == "answered" {
+            text.push_str(&self.also_asks(target));
+        }
+        if Self::woken_by_reports(caller) && target.parent_id.as_deref() == caller.session_id() {
             text.push_str(" Its result wakes you when its turn ends.");
         }
         out["note"] = json!(text);
@@ -1120,7 +1135,7 @@ impl SessionTools {
         if repeated {
             out["repeated"] = json!(true);
             if !wait {
-                out["status"] = json!(self.peer_status(caller, &row));
+                out["status"] = json!(self.peer_status(&row));
                 out["note"] = json!("An earlier call with this request_id already started it; nothing new was started. read_session shows what it did.");
             }
         }
@@ -1435,33 +1450,11 @@ impl SessionTools {
                 Some("event") => {
                     let event = &out["sessions"][0];
                     if event["event"] == "needs-input" {
-                        let request = &event["request"];
-                        if matches!(request["kind"].as_str(), Some("approval")) {
-                            // Not this caller's to decide: it went to the user, and the wait would only
-                            // hold the caller until the user is back.
-                            if !self.decides(caller, &now, request) {
-                                return Ok(json!({ "status": "waiting_for_user", "note": WAITS_ON_USER }));
-                            }
-                            let asked = mailbox::approval_text(request);
-                            return Ok(json!({
-                                "status": "approval",
-                                "approval": asked,
-                                "note": format!("It waits on an approval. {}", self.approval_note(caller, &now, request))
-                            }));
+                        match self.asked(caller, &now) {
+                            Some(asked) => return Ok(asked),
+                            // Already answered, by the user in its tab: it goes on.
+                            None => continue,
                         }
-                        if request["kind"] != "question" {
-                            continue;
-                        }
-                        return Ok(json!({
-                            "status": "question",
-                            "questions": request["questions"],
-                            "note": format!(
-                                "It stopped to ask. Answer with send_message to {}: text answers a single question, \
-                                 answers gives one per question in order. If you do not know, ask the user with your own \
-                                 question tool, then answer it.",
-                                row.id
-                            )
-                        }));
                     }
                     let status = match (event["event"].as_str(), event["outcome"].as_str()) {
                         (Some("turn"), Some("completed")) => "returned",
@@ -1503,9 +1496,24 @@ impl SessionTools {
                 }
                 Some("nothing-running") => {
                     return Ok(json!({
-                        "status": self.peer_status(caller, &now),
+                        "status": self.peer_status(&now),
                         "note": "It is not working, and has no new result. read_session shows what it did."
                     }))
+                }
+                // One further down asks this caller, which is the one waiting.
+                Some("from-below") => {
+                    let ask = caller.session_id().and_then(|me| self.turns.ask_from_below(me, &row.id));
+                    let Some((ask, under)) = ask
+                        .and_then(|ask| Some((session::get(&self.store, ask.child.clone()).ok()??, ask)))
+                        .map(|(under, ask)| (ask, under))
+                    else {
+                        continue;
+                    };
+                    self.turns.ask_told(&ask);
+                    if let Some(mut asked) = self.asked(caller, &under) {
+                        asked["from"] = json!({ "id": under.id, "name": under.name });
+                        return Ok(asked);
+                    }
                 }
                 Some("compacting") => {
                     // Said here, so the letter does not say it again.
@@ -1524,10 +1532,33 @@ impl SessionTools {
         }
     }
 
+    /// What `row` waits on, as a wait hands it to `caller`.
+    fn asked(&self, caller: &Caller, row: &Session) -> Option<Value> {
+        if let Some(ask) = self.turns.ask_of(&row.id, false) {
+            return Some(json!({
+                "status": "approval",
+                "approval": mailbox::approval_text(&ask.request),
+                "note": format!("{} waits on an approval. {}", row.name, self.approval_note(caller, row, &ask))
+            }));
+        }
+        let ask = self.turns.ask_of(&row.id, true)?;
+        Some(json!({
+            "status": "question",
+            "questions": ask.request["questions"],
+            "note": format!(
+                "{} stopped to ask. Answer with send_message to {}: text answers a single question, answers gives one per \
+                 question in order. If you do not know, ask {}, then answer it.",
+                row.name,
+                row.id,
+                if matches!(caller, Caller::Child(_)) { "whoever started you" } else { "the user with your own question tool" }
+            )
+        }))
+    }
+
     fn still_running(&self, caller: &Caller, row: &Session, timeout: Duration) -> Value {
         let mut note = format!("Still working after {}s; it carries on.", timeout.as_secs());
-        if self.peer_status(caller, row) == "waiting_for_user" {
-            note.push_str(" It is waiting for the user to approve something in Crew.");
+        if self.pending_browser(row).is_some() {
+            note.push_str(" It asked for the user's browser, which the user answers in the chat at the top.");
         }
         note.push_str(match caller {
             c if Self::woken_by_reports(c) => " Its result will wake you: end your turn.",
@@ -1641,6 +1672,12 @@ impl SessionTools {
             if targets.iter().zip(&told_before).any(|(target, before)| told(target) > *before || noticed(target)) {
                 return Ok(json!({ "result": "compacting" }));
             }
+            // An ask that went up to this caller waits on it, and it is the one waiting here.
+            let below =
+                |target: &Session| caller.session_id().is_some_and(|me| self.turns.ask_from_below(me, &target.id).is_some());
+            if targets.iter().any(below) {
+                return Ok(json!({ "result": "from-below" }));
+            }
             if !self.signal.wait(mark, deadline) {
                 return Ok(json!({
                     "result": "timed-out",
@@ -1708,7 +1745,7 @@ impl SessionTools {
         if let Some(at) = args.get("around").filter(|at| !at.is_null()) {
             let at = at.as_i64().filter(|at| *at >= 1).ok_or("around is a block number from a line or a hit (#12 is 12)")?;
             let window = args.get("window").and_then(Value::as_u64).map(|n| n.clamp(1, AROUND_MAX)).unwrap_or(AROUND_DEFAULT);
-            return self.around(caller, &row, at as usize, window as usize, &read);
+            return self.around(&row, at as usize, window as usize, &read);
         }
         let since = args.get("since").and_then(Value::as_i64).map(|n| n.max(0) as usize);
         let days = days(args);
@@ -1774,7 +1811,7 @@ impl SessionTools {
         if advances {
             self.saw(caller, &row, end as i64);
         }
-        let status = self.peer_status(caller, &row);
+        let status = self.peer_status(&row);
         let mut note = if end < total {
             "There is more after cursor: call again with since = cursor.".to_string()
         } else {
@@ -1789,10 +1826,10 @@ impl SessionTools {
                 row.id
             )),
             "approval" => {
-                let how = self.pending_approval(&row).map(|request| self.approval_note(caller, &row, &request));
+                let how = self.turns.ask_of(&row.id, false).map(|ask| self.approval_note(caller, &row, &ask));
                 note.push_str(&format!(" It is waiting on an approval. {}", how.unwrap_or_default()));
             }
-            "waiting_for_user" => note.push_str(" It is waiting for the user to approve something in Crew."),
+            "waiting_for_user" => note.push_str(" It is waiting for the user in Crew."),
             _ => {}
         }
         Ok(json!({
@@ -1808,7 +1845,7 @@ impl SessionTools {
 
     /// The blocks either side of `at`, to scroll a conversation from a hit or
     /// a line. A look back: nothing it reads is marked seen.
-    fn around(&self, caller: &Caller, row: &Session, at: usize, window: usize, read: &Read) -> Result<Value, String> {
+    fn around(&self, row: &Session, at: usize, window: usize, read: &Read) -> Result<Value, String> {
         let (text, start, end, total) = self
             .turns
             .transcripts()
@@ -1823,7 +1860,7 @@ impl SessionTools {
         }
         Ok(json!({
             "session": row.id,
-            "status": self.peer_status(caller, row),
+            "status": self.peer_status(row),
             "text": text,
             "start": start,
             "cursor": end,
@@ -2126,6 +2163,7 @@ impl SessionTools {
         let mut ids = Vec::new();
         for one in &all {
             self.take_down(one);
+            self.turns.holder_gone(&one.id);
             session::delete(&self.store, one.id.clone())?;
             self.turns.transcripts().forget(&one.id);
             self.turns.background().forget(&one.id);
@@ -2505,7 +2543,7 @@ fn start_schema(wait: bool) -> Value {
     });
     properties["request_id"] = request_id_property();
     if wait {
-        properties["wait"] = json!({ "type": "boolean", "description": "Block until its turn ends and return its result, or sooner with its question if it asks one or waits on the user. Not for work that takes more than a few minutes." });
+        properties["wait"] = json!({ "type": "boolean", "description": "Block until its turn ends and return its result, or sooner if it or one below it asks you something. Not for work that takes more than a few minutes." });
         properties["timeout_s"] = json!({ "type": "integer", "minimum": 1, "maximum": WAIT_MAX_S, "description": "With wait: seconds to wait, 600 by default, 3600 at most. On timeout it keeps working (status running)." });
     }
     properties["effort"] = crate::tools::effort_property();
@@ -2518,7 +2556,7 @@ pub fn catalog() -> Vec<Tool> {
     let mut tools = vec![
         Tool {
             name: "list_peers",
-            description: "Who here you may need to write to: id, name, type (bot; subagent, started with delegate, with its parent; session, one of the user's, with launched_by if another session started it) and status (idle, working, question: one you can answer, approval: one you can decide, waiting_for_user, error, exited). worktree when not the main checkout; write: false when send_message would not reach it; machine when on another computer, machine_off while that is off. Your own subagents also have context_used, held now, and tokens and compactions, all spent. By default: the bots, your subagents that have not exited and busy sessions; hidden counts the rest.",
+            description: "Who here you may need to write to: id, name, type (bot; subagent, started with delegate, with its parent; session, one of the user's, with launched_by if another session started it) and status (idle, working, question or approval: a subagent waiting on whoever started it, waiting_for_user, error, exited). worktree when not the main checkout; write: false when send_message would not reach it; machine when on another computer, machine_off while that is off. Your own subagents also have context_used, held now, and tokens and compactions, all spent. By default: the bots, your subagents that have not exited and busy sessions; hidden counts the rest.",
             schema: json!({
                 "type": "object",
                 "properties": {
@@ -2535,7 +2573,7 @@ pub fn catalog() -> Vec<Tool> {
             name: "send_message",
             description: concat!(
                 "Write to a bot or a session here: any but yourself, and none that runs with more autonomy than you (write: false in list_peers; the user can write to all). It arrives as a turn, in an envelope naming you. Idle, the reader starts on it; busy, see steer. A message to an exited session, a subagent included, resumes it; a subagent may always write to the session that started it. ",
-                "To a subagent waiting on a question it is the answer, from anyone who may write. To one waiting on an approval you were told of, decision allows or denies it; what you cannot decide goes to the user. ",
+                "To a subagent waiting on a question it is the answer, from anyone who may write. To one you started waiting on an approval, decision allows or denies it. ",
                 "One with a machine has other files: quote yours, not their paths. ",
                 "Returns started, queued, steered, answered, or waiting while its machine is off. A reply comes as a message."
             ),
@@ -2546,7 +2584,7 @@ pub fn catalog() -> Vec<Tool> {
                     "text": { "type": "string", "description": "What to say. Give it everything it needs; it cannot see your conversation." },
                     "steer": { "type": "boolean", "description": "True by default: a busy reader takes it into its running turn at its next step, without interrupting a tool (Grok and Cursor read it when their turn ends). false holds it until the turn ends, for something that must not touch the work in progress." },
                     "answers": { "type": "array", "items": { "type": "string" }, "description": "To a subagent waiting on several questions: one answer per question, in the order asked. With one question, text is enough." },
-                    "decision": { "type": "string", "enum": ["allow", "deny"], "description": "To a subagent you started that waits on an approval you were told of (a command, an edit; only full autonomy hears of them): allow or deny it. text, if any, follows as a message." },
+                    "decision": { "type": "string", "enum": ["allow", "deny"], "description": "To a subagent waiting on your approval, its oldest: allow or deny it, once. An allow past your autonomy grants nothing: it asks the user in your chat or, if you are a subagent, whoever started you. text, if any, follows as a message." },
                     "options": {
                         "type": "array",
                         "items": { "type": "object", "properties": { "label": { "type": "string" }, "description": { "type": "string" } }, "required": ["label"] },
@@ -2625,7 +2663,7 @@ pub fn catalog() -> Vec<Tool> {
             description: concat!(
                 "Read a conversation here as numbered lines (#12 is block 12): what was said, and each tool that ran as one line. Without session it is your own; with an id, any session or bot here. query searches it (words, not meaning) and answers hits with the words around each match; around reads the blocks either side of a block number, to scroll from a hit; since reads on from a cursor; days alone reads that many days back; nothing reads the tail. ",
                 "cursor is where a read stopped: pass it back as since to read only what is new. Only the session a subagent returns its result to advances what it has seen (with since or the tail, and no roles), so another reader never swallows a result. ",
-                "status says whether it waits on a question (answer with send_message), an approval you can decide (send_message with decision), or the user."
+                "status says whether it waits on a question (answer with send_message) or an approval (send_message with decision, from whoever started it)."
             ),
             schema: json!({
                 "type": "object",
@@ -7803,10 +7841,11 @@ time.sleep(600)
         assert!(!lead_heard.iter().any(|b| b.from_bot.as_ref().is_some_and(|f| f.id == leaf)), "the bot heard the leaf");
     }
 
-    /// An approval of a grandchild goes to a parent that is a subagent on full
-    /// autonomy, which decides it; one that is not full leaves it to the user.
+    /// An approval of a grandchild goes to the subagent that started it, which
+    /// decides it when it is on full autonomy. On auto its yes grants nothing:
+    /// it goes up to the chat at the top, and there to the user.
     #[test]
-    fn a_subagent_parent_decides_its_childs_approval_only_when_it_is_full() {
+    fn a_grandchilds_approval_goes_up_one_at_a_time() {
         // Full: the approval is the subagent's, and it may allow it.
         let w = world();
         let shell = w.session("terminal", "shell", "full");
@@ -7815,7 +7854,7 @@ time.sleep(600)
         let mid_caller = Caller::from_session(w.row(&mid));
         let (leaf, _) = w.codex(&mid_caller, "ASK", Some("ask"));
         until_asking(&w, &leaf);
-        assert_eq!(letters_from(&w, &leaf, "approval"), 1, "the subagent was not asked");
+        assert_eq!(letters_to(&w, &mid, "approval"), 1, "the subagent was not asked");
         assert_eq!(w.row(&leaf).last_event.and_then(|event| event.asks_of).as_deref(), Some("parent"));
         assert_eq!(w.peer(&mid_caller, &leaf)["status"], "approval");
         let decided = w.call(&mid_caller, "send_message", json!({ "to": leaf, "decision": "allow" })).expect("allow");
@@ -7824,39 +7863,127 @@ time.sleep(600)
         assert_eq!(done["sessions"][0]["result"], "report: ASK + decision: accept", "{done}");
         w.settle(&mid);
 
-        // Not full: it goes to the user, and the subagent cannot allow it.
+        // Auto: whoever started it is asked, and never the user in its place.
         let w = world();
+        let heard = user_asks(&w);
         let shell = w.session("terminal", "shell", "auto");
+        let top = shell.session_id().unwrap().to_string();
         let mid = w.start(&shell, "plan");
         w.settle(&mid);
         let mid_caller = Caller::from_session(w.row(&mid));
+        // Busy, so it does not end a turn on the letter before it answers.
+        w.busy(&mid_caller, 3.0);
         let (leaf, _) = w.codex(&mid_caller, "ASK", Some("auto"));
         until_asking(&w, &leaf);
-        assert_eq!(letters_from(&w, &leaf, "approval"), 0, "a subagent was woken for what it cannot decide");
-        assert_eq!(w.row(&leaf).last_event.and_then(|event| event.asks_of).as_deref(), Some("user"));
-        assert_eq!(w.peer(&mid_caller, &leaf)["status"], "waiting_for_user");
-        let refused = w.call(&mid_caller, "send_message", json!({ "to": leaf, "decision": "allow" }));
-        assert!(refused.is_err_and(|e| e.contains("Your autonomy is auto")));
-        let request = session_events::latest(w.turns.store(), &leaf).unwrap().unwrap().request.unwrap();
-        w.turns.respond(&leaf, request["request_id"].as_u64().unwrap(), ApprovalDecision::Allow).expect("the user allows");
+        assert_eq!((letters_to(&w, &mid, "approval"), letters_to(&w, &top, "approval")), (1, 0));
+        assert_eq!(w.peer(&mid_caller, &leaf)["status"], "approval");
+        let up = w.call(&mid_caller, "send_message", json!({ "to": leaf, "decision": "allow" })).expect("goes up");
+        assert_eq!(up["delivery"], "passed_up", "{up}");
+        assert_eq!(w.row(&leaf).status, "needs-input", "a subagent on auto allowed it");
+        assert_eq!(letters_to(&w, &top, "approval"), 1, "the chat at the top was not asked");
+        assert!(heard.lock().unwrap().is_empty(), "the user was asked before the chat at the top");
+        // The one it went up to decides for a subagent it did not start.
+        let raised = w.call(&shell, "send_message", json!({ "to": leaf, "decision": "allow" })).expect("the top allows");
+        assert_eq!(raised["delivery"], "asked_user", "{raised}");
+        assert_eq!(w.row(&leaf).status, "needs-input", "the chat at the top on auto allowed it");
+        let card = the_card(&w, &top);
+        assert_eq!(card.subagent.as_ref().map(|who| who.id.as_str()), Some(leaf.as_str()));
+        w.turns.respond(&top, card.request_id, ApprovalDecision::Allow).expect("the user allows");
         w.settle(&leaf);
+        assert!(has_said(&w, &leaf, "decision: accept"));
         w.settle(&mid);
     }
 
-    /// A question of a grandchild goes to its subagent parent, and to the user
-    /// when that parent waits for its plan's limit.
+    /// A subagent no letter wakes would never answer: what its own subagent
+    /// asks goes to the one above it, and never to the user.
     #[test]
-    fn a_held_subagent_parent_leaves_its_childs_question_to_the_user() {
+    fn a_held_subagent_is_passed_over() {
         let w = world();
+        let heard = user_asks(&w);
         let shell = w.session("terminal", "shell", "full");
+        let top = shell.session_id().unwrap().to_string();
         let mid = w.start(&shell, "plan");
         w.settle(&mid);
         let mid_caller = Caller::from_session(w.row(&mid));
         w.hold(&mid);
         let (leaf, _) = w.codex(&mid_caller, "QUESTION", Some("auto"));
         until_asking(&w, &leaf);
-        assert_eq!(letters_from(&w, &leaf, "question"), 0, "a held subagent was asked");
-        assert_eq!(w.row(&leaf).last_event.and_then(|event| event.asks_of).as_deref(), Some("user"));
+        assert_eq!((letters_to(&w, &mid, "question"), letters_to(&w, &top, "question")), (0, 1));
+        assert_eq!(w.row(&leaf).last_event.and_then(|event| event.asks_of).as_deref(), Some("parent"));
+        assert_eq!(w.peer(&shell, &leaf)["status"], "question");
+        assert!(heard.lock().unwrap().is_empty(), "the user was asked for a subagent");
+        w.call(&shell, "send_message", json!({ "to": leaf, "text": "Blue" })).expect("answer");
+        w.settle(&leaf);
+        assert!(has_said(&w, &leaf, r#"["Blue"]"#));
+    }
+
+    /// A subagent that reads what its own asked and ends its turn without an
+    /// answer has nothing to come back for: it goes up.
+    #[test]
+    fn what_a_subagent_leaves_unanswered_goes_up() {
+        let w = world();
+        let shell = w.session("terminal", "shell", "full");
+        let top = shell.session_id().unwrap().to_string();
+        let mid = w.start(&shell, "plan");
+        w.settle(&mid);
+        let mid_caller = Caller::from_session(w.row(&mid));
+        let (leaf, _) = w.codex(&mid_caller, "QUESTION", Some("auto"));
+        until("the question goes up", || letters_to(&w, &top, "question") == 1);
+        assert!(w.heard(&mid, &leaf).iter().any(|block| block.text.contains("Which color?")), "it never read it");
+        let letter = mailbox::waiting(w.turns.store(), &top).unwrap().into_iter().find(|l| l.kind == mailbox::QUESTION).unwrap();
+        assert!(letter.text.contains(&format!("({mid}), which could not answer this")), "{}", letter.text);
+        w.call(&shell, "send_message", json!({ "to": leaf, "text": "Blue" })).expect("answer");
+        w.settle(&leaf);
+        w.settle(&mid);
+    }
+
+    /// The same when what ends is a turn the CLI started by itself and closed
+    /// without a word: it tells nobody, and what waited on it still goes up.
+    #[test]
+    fn what_waits_on_a_subagent_goes_up_when_a_turn_with_nothing_in_it_ends() {
+        let w = world();
+        let shell = w.session("terminal", "shell", "full");
+        let top = shell.session_id().unwrap().to_string();
+        let (mid, _) = w.claude(&shell, "plan");
+        w.settle(&mid);
+        until("it rests", || !w.turns.is_running(&mid) && !w.turns.is_closing(&mid));
+        let init = json!({ "type": "system", "subtype": "init", "session_id": "s", "model": "fake", "tools": [] });
+        w.turns.on_agent_lines("agent-stdout", &mid, vec![init.to_string()]);
+        assert!(w.turns.is_running(&mid));
+        // With a message queued nothing is steered into the turn, and with its plan spent nothing starts after it.
+        mailbox::enqueue(w.turns.store(), &mid, &shell.sender(), "for later").unwrap();
+        w.hold(&mid);
+        let (leaf, _) = w.codex(&Caller::from_session(w.row(&mid)), "QUESTION", Some("auto"));
+        until_asking(&w, &leaf);
+        assert_eq!((letters_to(&w, &mid, "question"), letters_to(&w, &top, "question")), (1, 0));
+        let result = json!({ "type": "result", "subtype": "success", "is_error": false, "num_turns": 0, "result": "", "origin": { "kind": "task-notification" }, "session_id": "s", "usage": {} });
+        w.turns.on_agent_lines("agent-stdout", &mid, vec![result.to_string()]);
+        until("the question goes up", || letters_to(&w, &top, "question") == 1);
+        assert_eq!(letters_from(&w, &mid, "report"), 1, "a turn with nothing in it reported");
+        w.call(&shell, "send_message", json!({ "to": leaf, "text": "Blue" })).expect("answer");
+        w.settle(&leaf);
+        assert!(has_said(&w, &leaf, r#"["Blue"]"#));
+    }
+
+    /// A subagent that is stopped takes nobody down with it: what waited on it goes up.
+    #[test]
+    fn what_waited_on_a_subagent_that_ended_goes_up_and_with_nobody_left_is_denied() {
+        let w = world();
+        let shell = w.session("terminal", "shell", "full");
+        let top = shell.session_id().unwrap().to_string();
+        let mid = w.start(&shell, "plan");
+        w.settle(&mid);
+        let mid_caller = Caller::from_session(w.row(&mid));
+        w.busy(&mid_caller, 4.0);
+        let (leaf, _) = w.codex(&mid_caller, "ASK", Some("ask"));
+        until_asking(&w, &leaf);
+        w.settle(&mid);
+        until("it goes up", || letters_to(&w, &top, "approval") == 1);
+        // Whoever has it is gone, and nobody is above: it goes on with a no.
+        w.turns.holder_gone(&top);
+        w.settle(&leaf);
+        assert!(has_said(&w, &leaf, "decision: decline"));
+        assert!(w.blocks(&leaf).iter().any(|block| block.text == "Nobody was left to answer this"));
     }
 
     /// Stopping a subagent stops what it started first, at any depth; a
@@ -8787,6 +8914,40 @@ time.sleep(600)
             .unwrap()
     }
 
+    fn letters_to(w: &World, id: &str, kind: &str) -> i64 {
+        w.turns
+            .store()
+            .with(|conn| {
+                conn.query_row("SELECT COUNT(*) FROM mailbox WHERE to_session = ?1 AND kind = ?2", [id, kind], |row| row.get(0))
+            })
+            .unwrap()
+    }
+
+    /// What the user is notified of: the chat, the subagent and the line.
+    fn user_asks(w: &World) -> Arc<Mutex<Vec<(String, String, String)>>> {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let sink = asked.clone();
+        w.turns.store().set_listener(Arc::new(move |what| {
+            if let crate::store::Changed::UserAsked { session, subagent, text, .. } = what {
+                sink.lock().unwrap().push((session.to_string(), subagent.to_string(), text.to_string()));
+            }
+        }));
+        asked
+    }
+
+    /// The cards in `chat` for its subagents, answered or not.
+    fn cards(w: &World, chat: &str) -> Vec<crew_protocol::BlockApproval> {
+        w.blocks(chat).into_iter().filter_map(|block| block.approval).filter(|card| card.subagent.is_some()).collect()
+    }
+
+    fn the_card(w: &World, chat: &str) -> crew_protocol::BlockApproval {
+        cards(w, chat).pop().expect("no card in the chat")
+    }
+
+    fn has_said(w: &World, id: &str, words: &str) -> bool {
+        w.blocks(id).iter().any(|block| block.role == BlockRole::Assistant && block.text.contains(words))
+    }
+
     /// An approval of an ask child wakes a bot parent on full autonomy with
     /// what it wants to run and why; the parent allows it with send_message,
     /// the child carries on, the transcript says who decided, and the
@@ -8826,42 +8987,147 @@ time.sleep(600)
         w.settle(&me);
     }
 
-    /// An approval its parent could not decide goes to the user, not to the
-    /// parent: no letter wakes it, the user is told in the chat they drive,
-    /// the parent reads it as waiting on the user and cannot allow it, and the
-    /// user's answer reaches the subagent straight.
+    /// A chat on auto is asked what its subagent wants, and its yes is not
+    /// enough: it puts a card in its own chat, for the user, that says which
+    /// subagent it is for and what that one asked, in its provider's words.
+    /// The user's yes there answers that one request.
     #[test]
-    fn an_approval_past_a_parents_autonomy_goes_to_the_user() {
+    fn an_approval_past_a_parents_autonomy_is_asked_in_the_parents_chat() {
         let w = world();
-        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let sink = asked.clone();
-        w.turns.store().set_listener(Arc::new(move |what| {
-            if let crate::store::Changed::UserAsked { session, subagent, text, .. } = what {
-                sink.lock().unwrap().push((session.to_string(), subagent.to_string(), text.to_string()));
-            }
-        }));
+        let heard = user_asks(&w);
         let bot = w.session("bot", "Careful", "auto");
         let me = bot.session_id().unwrap().to_string();
+        w.busy(&bot, 3.0);
         let (id, _) = w.codex(&bot, "ASK", Some("auto"));
         until_asking(&w, &id);
-        assert_eq!(letters_from(&w, &id, "approval"), 0, "the parent was woken for what it cannot decide");
+        assert_eq!(letters_to(&w, &me, "approval"), 1, "the parent was not asked");
+        assert!(heard.lock().unwrap().is_empty(), "the user was asked for a subagent");
+        assert_eq!(w.peer(&bot, &id)["status"], "approval");
+        let read = w.call(&bot, "read_session", json!({ "session": id })).expect("read");
+        assert!(read["note"].as_str().unwrap().contains("allow asks the user, on a card in your chat"), "{read}");
+
+        let sent = json!({ "to": id, "decision": "allow", "text": "It is only listing files" });
+        let raised = w.call(&bot, "send_message", sent).expect("asks the user");
+        assert_eq!(raised["delivery"], "asked_user", "{raised}");
+        assert_eq!(w.row(&id).status, "needs-input", "an allow on auto granted it");
+        let card = the_card(&w, &me);
+        let who = card.subagent.clone().expect("whose it is");
+        assert_eq!((who.id.as_str(), who.name.as_str()), (id.as_str(), w.row(&id).name.as_str()));
+        let shown = w.blocks(&me).into_iter().rfind(|block| block.approval.is_some()).expect("card").text;
+        assert!(shown.contains("touch asked.txt") && !shown.contains("listing files"), "{shown}");
+        assert!(card.input.as_ref().is_some_and(|input| input.to_string().contains("touch asked.txt")), "{:?}", card.input);
+        assert_eq!(card.always, Some(false), "one yes would cover more than this");
         {
-            let heard = asked.lock().unwrap();
+            let heard = heard.lock().unwrap();
             assert_eq!(heard.len(), 1, "{heard:?}");
-            assert_eq!((heard[0].0.as_str(), heard[0].1.as_str()), (me.as_str(), id.as_str()));
+            assert_eq!((heard[0].0.as_str(), heard[0].1.as_str()), (me.as_str(), me.as_str()), "{heard:?}");
             assert!(heard[0].2.contains("touch asked.txt"), "{heard:?}");
         }
-        assert_eq!(w.peer(&bot, &id)["status"], "waiting_for_user");
-        let read = w.call(&bot, "read_session", json!({ "session": id })).expect("read");
-        assert!(read["note"].as_str().unwrap().contains("waiting for the user to approve"), "{read}");
-        assert_eq!(w.row(&id).last_event.and_then(|event| event.asks_of).as_deref(), Some("user"));
-        let refused = w.call(&bot, "send_message", json!({ "to": id, "decision": "allow" }));
-        assert!(refused.is_err_and(|e| e.contains("Your autonomy is auto")));
-        assert_eq!(w.row(&id).status, "needs-input", "a refused allow moved it");
-        let request = session_events::latest(w.turns.store(), &id).unwrap().unwrap().request.unwrap();
-        w.turns.respond(&id, request["request_id"].as_u64().unwrap(), ApprovalDecision::Allow).expect("the user allows");
+        // The chat is what waits on the user, and only it.
+        assert_eq!((w.row(&me).pending_confirms, w.row(&id).pending_confirms), (1, 0));
+        w.settle(&me);
+        let stranger = w.session("terminal", "stranger", "full");
+        assert_eq!(w.peer(&stranger, &me)["status"], "waiting_for_user");
+        assert_eq!(w.peer(&stranger, &id)["status"], "approval");
+        // Its turn is over, and the card is still up. Allowing again asks nothing twice.
+        assert_eq!(the_card(&w, &me).decided, None);
+        assert_eq!(w.turns.open_cards(&me).len(), 1);
+        w.call(&bot, "send_message", json!({ "to": id, "decision": "allow" })).expect("again");
+        assert_eq!((cards(&w, &me).len(), heard.lock().unwrap().len()), (1, 1));
+
+        w.turns.respond(&me, card.request_id, ApprovalDecision::Always).expect("the user allows");
+        w.settle(&id);
+        assert!(has_said(&w, &id, "decision: accept") && !has_said(&w, &id, "acceptForSession"), "one yes became a standing one");
+        assert!(w.blocks(&id).iter().any(|block| block.text.starts_with("The user allowed: ")));
+        assert!(the_card(&w, &me).decided.is_some());
+        assert_eq!(w.row(&me).pending_confirms, 0);
+        assert!(w.turns.open_cards(&me).is_empty());
+        let late = w.turns.respond(&me, card.request_id, ApprovalDecision::Deny);
+        assert!(late.is_err_and(|e| e.contains("already answered")));
+        w.settle(&me);
+    }
+
+    /// A no gives nothing away, so a parent on auto says it by itself, before
+    /// or after it asked the user, and the card goes with it.
+    #[test]
+    fn a_parent_on_auto_denies_by_itself_and_takes_its_card_down() {
+        let w = world();
+        let heard = user_asks(&w);
+        let bot = w.session("bot", "Careful", "auto");
+        let me = bot.session_id().unwrap().to_string();
+        w.busy(&bot, 3.0);
+        let (id, _) = w.codex(&bot, "ASK", Some("auto"));
+        until_asking(&w, &id);
+        let denied = w.call(&bot, "send_message", json!({ "to": id, "decision": "deny" })).expect("deny");
+        assert_eq!(denied["delivery"], "answered", "{denied}");
+        w.settle(&id);
+        assert!(has_said(&w, &id, "decision: decline"));
+        assert!(heard.lock().unwrap().is_empty() && cards(&w, &me).is_empty());
+
+        w.call(&bot, "send_message", json!({ "to": id, "text": "ASK again" })).expect("another turn");
+        until_asking(&w, &id);
+        w.call(&bot, "send_message", json!({ "to": id, "decision": "allow" })).expect("asks the user");
+        assert_eq!(w.row(&me).pending_confirms, 1);
+        w.call(&bot, "send_message", json!({ "to": id, "decision": "deny" })).expect("deny");
+        assert!(the_card(&w, &me).decided.is_some(), "the card stayed up");
+        assert_eq!(w.row(&me).pending_confirms, 0);
         w.settle(&id);
         w.settle(&me);
+    }
+
+    /// Stopping the subagent takes its card down: a yes then would reach nobody.
+    #[test]
+    fn a_card_goes_when_its_subagent_stops() {
+        let w = world();
+        let bot = w.session("bot", "Careful", "auto");
+        let me = bot.session_id().unwrap().to_string();
+        w.busy(&bot, 2.0);
+        let (id, _) = w.codex(&bot, "ASK", Some("auto"));
+        until_asking(&w, &id);
+        w.call(&bot, "send_message", json!({ "to": id, "decision": "allow" })).expect("asks the user");
+        let card = the_card(&w, &me);
+        w.call(&bot, "stop_session", json!({ "session": id })).expect("stop");
+        until("the card goes", || the_card(&w, &me).decided.is_some());
+        assert_eq!(w.row(&me).pending_confirms, 0);
+        assert!(w.turns.respond(&me, card.request_id, ApprovalDecision::Allow).is_err());
+        w.settle(&me);
+    }
+
+    /// What a daemon left up when it stopped asks for something that went with it.
+    #[test]
+    fn a_start_takes_down_the_cards_the_last_daemon_left() {
+        let w = world();
+        let me = w.session("bot", "Careful", "auto").session_id().unwrap().to_string();
+        let card = crew_protocol::HarnessEvent::ApprovalRequested {
+            request_id: 41,
+            name: "bash".into(),
+            title: "touch asked.txt".into(),
+            input: None,
+            always: Some(false),
+            remember: None,
+            subagent: Some(crew_protocol::SubagentRef { id: "gone".into(), name: "codex: build".into() }),
+        };
+        w.turns.transcripts().apply(&me, card);
+        crate::store::set(w.turns.store(), format!("{}{me}:41", crate::turns::CARD_KEY), "gone".into()).unwrap();
+        assert_eq!(w.row(&me).pending_confirms, 1);
+        w.turns.sweep_cards();
+        assert!(the_card(&w, &me).decided.is_some());
+        assert_eq!(w.row(&me).pending_confirms, 0);
+    }
+
+    /// Two at once: each is read and decided, the oldest first, and answering one says what is left.
+    #[test]
+    fn two_approvals_at_once_are_both_decided() {
+        let w = world();
+        let shell = w.session("terminal", "shell", "full");
+        let (id, _) = w.codex(&shell, "BOTH", Some("ask"));
+        until("both are asked", || letters_to(&w, shell.session_id().unwrap(), "approval") == 2);
+        let first = w.call(&shell, "send_message", json!({ "to": id, "decision": "allow" })).expect("first");
+        assert!(first["note"].as_str().unwrap().contains("touch second.txt"), "{first}");
+        let second = w.call(&shell, "send_message", json!({ "to": id, "decision": "deny" })).expect("second");
+        assert!(!second["note"].as_str().unwrap().contains("It also waits"), "{second}");
+        w.settle(&id);
+        assert!(has_said(&w, &id, "decisions: accept, decline"), "{:?}", w.blocks(&id).last());
     }
 
     /// A question goes to the parent whatever its autonomy: it wrote the task.
@@ -8879,10 +9145,10 @@ time.sleep(600)
         w.settle(&me);
     }
 
-    /// A parent waiting on its child with wait: true that cannot decide what
-    /// it asks hears at once that it waits on the user, not at the timeout.
+    /// A parent waiting on its child with wait: true that cannot allow what it
+    /// asks is handed it all the same, and told where allowing takes it.
     #[test]
-    fn a_wait_returns_at_once_when_the_child_waits_on_the_user() {
+    fn a_wait_returns_an_approval_past_the_parents_autonomy() {
         let w = world();
         let (fake, _) = crate::turns::fake_codex(&w.dir);
         w.turns.override_binary("codex", fake);
@@ -8894,45 +9160,72 @@ time.sleep(600)
                 json!({ "provider": "codex", "model": "gpt-5.6-luna", "prompt": "ASK", "wait": true, "timeout_s": 20 }),
             )
             .expect("start");
-        assert_eq!(out["status"], "waiting_for_user", "{out}");
+        assert_eq!(out["status"], "approval", "{out}");
+        assert!(out["note"].as_str().unwrap().contains("allow asks the user"), "{out}");
         let id = out["id"].as_str().unwrap().to_string();
-        let request = session_events::latest(w.turns.store(), &id).unwrap().unwrap().request.unwrap();
-        w.turns.respond(&id, request["request_id"].as_u64().unwrap(), ApprovalDecision::Deny).expect("deny");
+        w.call(&bot, "send_message", json!({ "to": id, "decision": "deny" })).expect("deny");
         w.settle(&id);
         w.settle(bot.session_id().unwrap());
     }
 
-    /// A parent that cannot be woken would never act, so what its subagent
-    /// waits on reaches the user, however little the subagent usually does.
+    /// A chat that waits on its subagent is the one that must answer what
+    /// goes up to it from further down: the wait hands it over.
     #[test]
-    fn what_waits_on_a_held_parent_reaches_the_user() {
+    fn a_wait_returns_what_comes_up_from_below() {
         let w = world();
-        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let sink = asked.clone();
-        w.turns.store().set_listener(Arc::new(move |what| {
-            if let crate::store::Changed::UserAsked { session, subagent, text, .. } = what {
-                sink.lock().unwrap().push((session.to_string(), subagent.to_string(), text.to_string()));
-            }
-        }));
         let bot = w.session("bot", "Lead", "full");
         let me = bot.session_id().unwrap().to_string();
-        let (id, _) = w.codex(&bot, "ASK", Some("ask"));
+        // Longer than any of this takes on a busy machine: a turn that ended would pass the question up by itself.
+        w.busy(&bot, 60.0);
+        // Named, or its name would be its prompt, and the fake below it would take the `SLEEP` from there.
+        let started = w.call(&bot, "delegate", json!({ "provider": "opencode", "prompt": "SLEEP 60", "name": "Middle" }));
+        let mid = started.expect("start")["id"].as_str().expect("id").to_string();
+        // At work already: a question that came before its turn would be the turn.
+        until_tool(&w, &bot, &mid);
+        let mid_caller = Caller::from_session(w.row(&mid));
+        let (leaf, _) = w.codex(&mid_caller, "QUESTION", Some("auto"));
+        until_asking(&w, &leaf);
+        // As a subagent on its way up does it: what it cannot answer goes on.
+        let ask = w.turns.ask_of(&leaf, true).expect("the question");
+        assert_eq!(w.turns.raise(&ask, &w.row(&mid)), Ok(Raised::To("Lead".into())));
+        let out = w.tools.await_turn(&bot, &w.row(&mid), Duration::from_secs(5)).expect("wait");
+        assert_eq!((out["status"].clone(), out["from"]["id"].clone()), (json!("question"), json!(leaf)), "{out}");
+        assert_eq!(mailbox::waiting(w.turns.store(), &me).unwrap().len(), 0, "the letter would say it again");
+        w.call(&bot, "send_message", json!({ "to": leaf, "text": "Blue" })).expect("answer");
+        w.settle(&leaf);
+        w.turns.stop(&mid).expect("stop");
+        w.turns.stop(&me).expect("stop");
+        w.settle(&mid);
+        w.settle(&me);
+    }
+
+    /// A chat the user drives that waits for its plan's limit keeps what its
+    /// subagent asks in its box, and the subagent waits with it: the user
+    /// comes to that chat, and is told nothing for the subagent.
+    #[test]
+    fn what_waits_on_a_held_chat_waits_in_its_box() {
+        let w = world();
+        let heard = user_asks(&w);
+        let bot = w.session("bot", "Lead", "full");
+        let me = bot.session_id().unwrap().to_string();
         w.hold(&me);
+        let (id, _) = w.codex(&bot, "ASK", Some("ask"));
         until_asking(&w, &id);
-        {
-            let heard = asked.lock().unwrap();
-            assert_eq!(heard.len(), 1, "{heard:?}");
-            assert_eq!((heard[0].0.as_str(), heard[0].1.as_str()), (me.as_str(), id.as_str()));
-            assert!(heard[0].2.contains("wants to run"), "{heard:?}");
-        }
-        let request = session_events::latest(w.turns.store(), &id).unwrap().unwrap().request.unwrap();
-        w.turns.respond(&id, request["request_id"].as_u64().unwrap(), ApprovalDecision::Deny).expect("deny");
+        assert!(heard.lock().unwrap().is_empty(), "the user was asked for a subagent");
+        let waiting = mailbox::waiting(w.turns.store(), &me).unwrap();
+        assert_eq!(waiting.iter().filter(|letter| letter.kind == mailbox::APPROVAL).count(), 1, "{waiting:?}");
+        assert_eq!(w.peer(&bot, &id)["status"], "approval");
+        // Its own chat still takes an answer.
+        let ask = w.turns.ask_of(&id, false).expect("the approval");
+        w.turns.respond(&id, ask.request_id, ApprovalDecision::Deny).expect("deny");
+        assert_eq!(mailbox::waiting_count(w.turns.store(), &me).unwrap(), 0, "answered, and still in the box");
         w.settle(&id);
+        w.settle(&me);
     }
 
     /// A session of the user's that started a subagent decides for it what
-    /// its autonomy covers. This one is held, so the approval went to the
-    /// user and wakes nobody; the parent may still decide it.
+    /// its autonomy covers. This one is held, so the approval waits in its
+    /// box and wakes nobody; the parent may still decide it.
     #[test]
     fn a_terminal_parent_decides_what_its_autonomy_covers() {
         let w = world();
@@ -8940,7 +9233,7 @@ time.sleep(600)
         let (id, _) = w.codex(&shell, "ASK", Some("ask"));
         until_asking(&w, &id);
         assert_eq!(w.peer(&shell, &id)["status"], "approval");
-        assert_eq!(letters_from(&w, &id, "approval"), 0, "a held parent was woken");
+        assert_eq!(mailbox::waiting_count(w.turns.store(), shell.session_id().unwrap()).unwrap(), 1, "a held parent was woken");
         let out = w.call(&shell, "send_message", json!({ "to": id, "decision": "allow" })).expect("allow");
         assert_eq!(out["delivery"], "answered", "{out}");
         w.settle(&id);
@@ -13203,6 +13496,23 @@ time.sleep(600)
         assert!(last.contains("done") && last.contains("from a peer"), "{last}");
         assert_eq!(session::auto_turns(store, &mine.id), 0);
         assert!(!w.row(&mine.id).paused);
+    }
+
+    /// What goes up to a paused session from below its own subagent wakes it
+    /// too, or whoever asked would wait on it until the user came.
+    #[test]
+    fn what_comes_up_from_below_wakes_a_paused_session() {
+        let w = world();
+        let mine = w.user_session("opencode", "opencode/nemotron-3.5-lightning-free", "full");
+        let leaf = w.kid_of(&w.kid_of(&mine.id, "kid").id, "leaf");
+        let store = w.turns.store();
+        session::set_auto_turns(store, &mine.id, session::PAUSE_AFTER);
+        mailbox::enqueue(store, &mine.id, &Caller::from_session(leaf.clone()).sender(), "from further down").unwrap();
+        w.turns.wake(&mine.id);
+        until("it is read", || mailbox::waiting_count(store, &mine.id).unwrap() == 0);
+        w.settle(&mine.id);
+        assert!(!w.row(&mine.id).paused);
+        assert!(session::counts_toward_pause(store, &leaf.id, &Caller::from_session(w.row(&mine.id)).sender()));
     }
 
     /// Any tool that does not write to a session is work, and starts the count

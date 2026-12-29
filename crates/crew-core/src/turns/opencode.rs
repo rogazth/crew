@@ -1206,7 +1206,7 @@ impl TurnHost {
                 subagent: None,
             },
         );
-        self.child_asks(session_id, asked);
+        let _asking = self.child_asks(session_id, asked);
         let decision = rx.recv().unwrap_or(ApprovalResolution::Cancelled);
         self.transcripts.apply(session_id, HarnessEvent::ApprovalResolved { request_id: ui_id, decision: decision.clone() });
         let reply = match decision {
@@ -1261,7 +1261,7 @@ impl TurnHost {
         self.transcripts.set_status(session_id, "needs-input", None);
         let asked = json!({ "request_id": ui_id, "kind": "question", "questions": shown });
         self.transcripts.apply(session_id, HarnessEvent::QuestionRequested { request_id: ui_id, questions: shown });
-        self.child_asks(session_id, asked);
+        let _asking = self.child_asks(session_id, asked);
         let reply = rx.recv().unwrap_or(QuestionReply::Cancelled);
         let answers = match reply {
             QuestionReply::Cancelled | QuestionReply::Dropped => {

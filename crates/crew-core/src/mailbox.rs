@@ -12,7 +12,8 @@
 //! A child session's report reaches the bot that started it the same way, as
 //! a `report` letter, its question as a `question` letter, and an approval it
 //! waits on as an `approval` letter: that is what wakes the bot, so it never
-//! has to wait.
+//! has to wait. What nobody there answers goes to whoever is above it
+//! (`turns::asks`).
 //!
 //! A letter goes pending → claimed → delivered, or is disposed. Claimed means
 //! a turn is carrying it; delivered, that the turn ended. A daemon stopped
@@ -34,9 +35,9 @@ pub const REPORT: &str = "report";
 /// A child stopped on a question (its question tool) for the bot that
 /// started it, which answers with `send_message`.
 pub const QUESTION: &str = "question";
-/// A child under ask autonomy waits on an approval (a command, an edit) that
-/// its bot parent may decide, with `send_message` and a `decision`; a parent
-/// that could not do the same itself denies it or asks the user.
+/// A child waits on an approval (a command, an edit) that whoever started it
+/// decides, with `send_message` and a `decision`; one that could not do the
+/// same itself denies it, or its yes asks whoever is above it.
 pub const APPROVAL: &str = "approval";
 /// What Crew tells a parent of a subagent still at work: it keeps compacting
 /// (see [`compacting_text`]). It reads as a message, and unlike one it goes
@@ -333,7 +334,7 @@ pub fn question_envelope(from: &BotRef, body: &str) -> String {
     } else {
         format!(
             "\n\nAnswer with send_message to {}: text answers a single question, answers gives one per question in \
-             order. If you do not know, ask the user with your own question tool first, then answer it.",
+             order. If you do not know, ask with your own question tool first, then answer it.",
             from.id
         )
     };
@@ -348,8 +349,9 @@ pub fn approval_envelope(from: &BotRef, body: &str) -> String {
         String::new()
     } else {
         format!(
-            "\n\nDecide it with send_message to {id}: {{\"to\": \"{id}\", \"decision\": \"allow\"}} or \"deny\". The \
-             user can answer it too; the first answer counts.",
+            "\n\nDecide it with send_message to {id}: {{\"to\": \"{id}\", \"decision\": \"allow\"}} or \"deny\". If your \
+             autonomy does not cover it, allow asks whoever is above you: the user, on a card in your chat, or the \
+             session that started you.",
             id = from.id
         )
     };
@@ -1082,16 +1084,14 @@ pub fn take_back(store: &Store, to_session: &str, from_session: &str, seen: i64)
         .inspect(|&count| changed(store, to_session, count))
 }
 
-/// A child's question was answered, by its parent or by the user: a question
-/// letter still waiting to wake the parent has nothing left to ask.
-pub fn dispose_questions(store: &Store, to_session: &str, from_session: &str) -> Result<usize, String> {
-    dispose_kind(store, to_session, from_session, QUESTION)
-}
-
-/// A child's approval was decided, by its parent or by the user: an
-/// approval letter still waiting to wake the parent has nothing left to ask.
-pub fn dispose_approvals(store: &Store, to_session: &str, from_session: &str) -> Result<usize, String> {
-    dispose_kind(store, to_session, from_session, APPROVAL)
+/// Sets one letter aside if it still waits: what it asks was answered, or went to somebody else.
+pub fn dispose_letter(store: &Store, to_session: &str, letter_id: &str) -> Result<usize, String> {
+    store
+        .with(|conn| {
+            conn.prepare_cached(&format!("UPDATE mailbox SET disposed_at = ?2 WHERE id = ?1 AND {PENDING}"))?
+                .execute(params![letter_id, now_millis()])
+        })
+        .inspect(|&count| changed(store, to_session, count))
 }
 
 /// A child's job ended, or its parent heard it is compacting some other way:
@@ -1601,7 +1601,7 @@ mod tests {
         ] });
         let out = render(&Letter::new("p1", &from, &questions_text(&request), QUESTION, Some(3)), None, None);
         assert!(out.starts_with("<question from=\"codex: fix\" id=\"c1\">\n1. Which color?\n   Options: Red (warm); Blue\n2. Ship it?\n   Options (several allowed"), "{out}");
-        assert!(out.ends_with("ask the user with your own question tool first, then answer it.\n</question>"), "{out}");
+        assert!(out.ends_with("ask with your own question tool first, then answer it.\n</question>"), "{out}");
         assert!(out.contains("send_message to c1"), "{out}");
     }
 
@@ -1899,7 +1899,8 @@ mod tests {
         let asked = Letter::new(&parent, &child, "1. Which color?", QUESTION, Some(4));
         store.with(|conn| insert(conn, &asked)).expect("question");
         let later = report(&store, &parent, &child, "done", 7);
-        assert_eq!(dispose_questions(&store, &parent, &child.id).expect("dispose"), 1);
+        assert_eq!(dispose_letter(&store, &parent, &asked.id).expect("dispose"), 1);
+        assert_eq!(dispose_letter(&store, &parent, &asked.id).expect("dispose"), 0);
         let left: Vec<String> = waiting(&store, &parent).expect("waiting").into_iter().map(|letter| letter.id).collect();
         assert_eq!(left, [later.id]);
     }

@@ -2522,7 +2522,8 @@ lastEvent?: SessionLastEvent,
  */
 paused: boolean, 
 /**
- * Changes it asked for that wait on the user's confirmation in its chat.
+ * What waits on the user on a card in its chat: changes it asked for, and
+ * what its subagents asked to do and it could not allow by itself.
  * While there are any, the sidebar reads it as needing the user.
  */
 pendingConfirms: number, 
@@ -2595,7 +2596,7 @@ export type SessionId = { sessionId: string, };
 export type SessionLastEvent = { 
 /**
  * `report` (a turn ended), `stopped` (a turn was stopped), `question`,
- * `approval` (waiting for the user), `failed` or `exited`.
+ * `approval` (waiting for its parent), `failed` or `exited`.
  */
 kind: "report" | "stopped" | "question" | "approval" | "failed" | "exited", at: number, 
 /**
@@ -2603,9 +2604,9 @@ kind: "report" | "stopped" | "question" | "approval" | "failed" | "exited", at: 
  */
 cursor: number, 
 /**
- * For a question or an approval, whoever was asked: the user, or the
- * parent (one with full autonomy, for an approval). Absent from a daemon
- * that predates it, which asked the parent.
+ * For a question or an approval, whoever was asked: the parent, always.
+ * `user` comes only from an older daemon, which asked the user in the
+ * subagent's own chat.
  */
 asksOf?: "user" | "parent", 
 /**

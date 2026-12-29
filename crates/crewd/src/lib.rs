@@ -1133,6 +1133,7 @@ pub fn serve_on(mut config: Config, listen: Listen) -> Result<Handle, String> {
     if let Err(error) = crew_core::mailbox::dispose_asks(&config.store) {
         tracing::warn!(error = %crew_core::trace::error_text(&error), "mailbox.asks_dispose_failed");
     }
+    turns.sweep_cards();
     // Before any turn starts, so none starts on an autonomy Crew no longer has.
     if let Err(error) = session::retire_ask_and_edits(&config.store) {
         tracing::warn!(error = %crew_core::trace::error_text(&error), "settings.autonomy_migration_failed");
@@ -2041,7 +2042,12 @@ async fn delete_session(hosts: &Hosts, id: String) -> Result<(), String> {
     })
     .await?;
     let gone = id.clone();
-    block(move || session::delete(&store, id)).await?;
+    let turns = hosts.turns.clone();
+    block(move || {
+        turns.holder_gone(&id);
+        session::delete(&store, id)
+    })
+    .await?;
     // Its background entries went with its row; the board in memory goes too.
     hosts.turns.transcripts().forget(&gone);
     hosts.turns.background().forget(&gone);
@@ -3405,10 +3411,18 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
                     if ask.before_pos.is_none() {
                         let held: Vec<&str> =
                             page.blocks.iter().filter_map(|block| block.confirm.as_ref().map(|card| card.id.as_str())).collect();
-                        let outside: Vec<_> = crew_core::confirmations::pending_cards(&store, &ask.session_id)?
+                        let mut outside: Vec<_> = crew_core::confirmations::pending_cards(&store, &ask.session_id)?
                             .into_iter()
                             .filter(|card| card.confirm.as_ref().is_some_and(|card| !held.contains(&card.id.as_str())))
                             .collect();
+                        let asked = |block: &crew_protocol::Block| block.approval.as_ref().map(|card| card.request_id);
+                        let shown: Vec<_> = page.blocks.iter().filter_map(asked).collect();
+                        outside.extend(
+                            turns
+                                .open_cards(&ask.session_id)
+                                .into_iter()
+                                .filter(|card| asked(card).is_some_and(|id| !shown.contains(&id))),
+                        );
                         page.waiting = (!outside.is_empty()).then_some(outside);
                     }
                     Ok(page)

@@ -1088,7 +1088,7 @@ impl TurnHost {
                 subagent: None,
             },
         );
-        self.child_asks(session_id, asked);
+        let _asking = self.child_asks(session_id, asked);
         let decision = rx.recv().unwrap_or(ApprovalResolution::Cancelled);
         self.transcripts.apply(session_id, HarnessEvent::ApprovalResolved { request_id: ui_id, decision: decision.clone() });
         let decided = match decision {
@@ -1134,7 +1134,7 @@ impl TurnHost {
         self.transcripts.set_status(session_id, "needs-input", None);
         let asked = json!({ "request_id": ui_id, "kind": "question", "questions": shown });
         self.transcripts.apply(session_id, HarnessEvent::QuestionRequested { request_id: ui_id, questions: shown });
-        self.child_asks(session_id, asked);
+        let _asking = self.child_asks(session_id, asked);
         let reply = rx.recv().unwrap_or(QuestionReply::Cancelled);
         let answers = match reply {
             QuestionReply::Cancelled | QuestionReply::Dropped => {
@@ -1780,7 +1780,7 @@ pub(super) fn subagent_updated(
 /// launch.
 ///
 /// What a turn does is spelled in its text: `SLEEP <s>` runs a command that
-/// long (steers land after it), `ASK` asks to run one, `QUESTION` asks which
+/// long (steers land after it), `ASK` asks to run one, `BOTH` asks for two at once, `QUESTION` asks which
 /// color, `MCP` calls Crew's `list_peers`, `FAIL` fails the turn,
 /// `STUBBORN` ignores an interrupt, `TOKENS` reports the thread's token usage
 /// twice, the second time with no window, `STALE` has the turn begin with a delta
@@ -1884,6 +1884,18 @@ def run(turn, text):
         decision = (got or {}).get("decision")
         item("completed", dict(cmd, status="completed" if decision in ("accept", "acceptForSession") else "declined", exitCode=0 if decision else None))
         heard.append("decision: %s" % decision)
+    if "BOTH" in text:
+        said = {}
+        def one(name):
+            cid = "exec-" + name
+            command = "/bin/zsh -lc 'touch %s.txt'" % name
+            item("started", {"type": "commandExecution", "id": cid, "command": command, "cwd": os.getcwd(), "status": "inProgress", "aggregatedOutput": None, "exitCode": None})
+            got = ask("item/commandExecution/requestApproval", {"threadId": state["thread"], "turnId": tid, "itemId": cid, "startedAtMs": 0, "command": command, "cwd": os.getcwd()})
+            said[name] = (got or {}).get("decision")
+        both = [threading.Thread(target=one, args=(name,), daemon=True) for name in ("first", "second")]
+        for thread in both: thread.start(); time.sleep(0.2)
+        for thread in both: thread.join()
+        heard.append("decisions: %s, %s" % (said["first"], said["second"]))
     if "QUESTION" in text:
         got = ask("item/tool/requestUserInput", {"threadId": state["thread"], "turnId": tid, "itemId": "call_q", "isBlocking": False, "questions": [{"id": "color", "header": "Color", "question": "Which color?", "isOther": True, "isSecret": False, "options": [{"label": "Red", "description": "Choose red."}, {"label": "Blue", "description": "Choose blue."}]}]})
         heard.append("answers: %s" % json.dumps((got or {}).get("answers"), sort_keys=True))
