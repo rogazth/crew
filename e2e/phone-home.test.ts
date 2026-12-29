@@ -37,7 +37,7 @@ test("the list is of a phone's size, at 390 and at 320", async () => {
     assert.equal(search.x, 16);
     assert.equal((await box(button("Settings"))).x + 44, width - 16);
     assert.equal((await box(page.locator(".win-first [aria-hidden]").first())).x, 16, "the workspace's picture");
-    assert.equal((await box(page.locator('[data-bot][aria-label="Ada"] [data-bot-face]'))).x, 16, "a bot's face");
+    assert.equal((await box(page.locator('[data-bot][aria-label="Ada"] [data-bot-face]').first())).x, 16, "a bot's face");
     const list = await page.locator(".win-list").evaluate((one) => one.scrollWidth - one.clientWidth);
     assert.equal(list, 0, "it goes to no side");
     const name = await page.locator(`[data-bot][aria-label="${LONG}"] [data-bot-name]`).evaluate((one) => one.scrollWidth > one.clientWidth && getComputedStyle(one).textOverflow);
