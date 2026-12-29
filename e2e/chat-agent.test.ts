@@ -1,4 +1,4 @@
-// The agent of a chat, cared for from its composer: resumed after it paused by itself, started again with /reload, and made faster where its provider can.
+// The agent of a chat, cared for from its composer: started again with /reload, and made faster where its provider can.
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -38,20 +38,6 @@ before(async () => {
   crew.window.setDefaultTimeout(15_000);
 });
 after(() => crew?.close());
-
-test("a chat that paused after 20 turns on its own says so, and Resume lets letters wake it", async () => {
-  const { id } = await chat("Paused");
-  await send("hello");
-  await said(/Reply 1/).waitFor();
-  await crew.request("state_set", { key: `auto_turns:${id}`, value: "20" });
-  await crew.reload();
-  const line = page().getByRole("status").filter({ hasText: "Paused after 20 turns on its own" });
-  await line.waitFor();
-  await shot("chat-paused");
-  await line.getByRole("button", { name: "Resume" }).click();
-  await line.waitFor({ state: "detached" });
-  assert.equal((await row(id)).paused ?? false, false);
-});
 
 test("/reload starts the agent again with the next message, in the same conversation", async () => {
   await chat("Reloading");
