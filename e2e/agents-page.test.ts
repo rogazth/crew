@@ -148,10 +148,12 @@ test("they take control at once, hand it back, and stop it", async () => {
   assert.equal(await bar(crew, "Reload").isDisabled(), false);
   const refused = await agent.crew("tabs", "click", "--tab", tab, uid);
   assert.match(refused.text, /has control of this tab/);
-  assert.match(await does("snapshot", "--tab", tab), /button "Big"/, "it may still read");
+  // Nor does it see what they do there.
+  for (const reading of [["snapshot"], ["screenshot"], ["console"], ["wait", "Big", "--timeout-s", "5"]]) assert.match((await agent.crew("tabs", ...reading, "--tab", tab)).text, /has control of this tab/, reading[0]);
 
   await button("Hand back").click();
   await button("Take control").waitFor();
+  assert.match(await does("snapshot", "--tab", tab), /button "Big"/, "it reads again");
   await does("click", "--tab", tab, uid);
   await button("Stop").click();
   await holdBar(crew).waitFor({ state: "detached" });

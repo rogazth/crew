@@ -81,6 +81,7 @@ describe("cdp page", () => {
   const rules = (over: Partial<Record<keyof TabRules, boolean>>): TabRules => ({
     isLocked: () => over.isLocked ?? true,
     agentsOwn: () => over.agentsOwn ?? false,
+    isTaken: () => over.isTaken ?? false,
   });
 
   it("stays on the person's page when it has unsaved changes, and says so", async () => {
@@ -173,6 +174,24 @@ describe("cdp page", () => {
     const only = (origin: string) => ({ url }: { url: string }) => url.startsWith(origin);
     expect(page.consoleLog(only("https://one.example"))).toEqual(["[log] one"]);
     expect(page.networkLog(only("https://two.example"))).toEqual(["GET pending https://two.example/?token=2"]);
+  });
+
+  it("writes down nothing of what happens while the person has it, for the agent to read after", () => {
+    const { guest } = fakeGuest();
+    let taken = false;
+    const page = cdpPage(guest as unknown as WebContents, { ...rules({}), isTaken: () => taken });
+    const happens = (what: string) => {
+      guest.emit("console-message", { level: "info", message: what, sourceId: "", lineNumber: 0, frame: null });
+      guest.debugger.emit("message", {}, "Network.requestWillBeSent", { requestId: what, documentURL: "https://one.example/", request: { method: "GET", url: `https://one.example/${what}` } });
+      guest.debugger.emit("message", {}, "Network.responseReceived", { requestId: what, response: { status: 200 } });
+    };
+    happens("before");
+    taken = true;
+    happens("theirs");
+    taken = false;
+    happens("after");
+    expect(page.consoleLog(() => true)).toEqual(["[log] before", "[log] after"]);
+    expect(page.networkLog(() => true)).toEqual(["GET 200 https://one.example/before", "GET 200 https://one.example/after"]);
   });
 
   it("stops waiting for a page that waits for the person to let it go on", async () => {

@@ -11,8 +11,8 @@ import { kinOf, type Who } from "./leaves";
 
 export type Lease = Pick<BrowserLease, "tab" | "holder" | "sessionId">;
 
-/** As crewd says it (`IN_CONTROL`, browser_access.rs). */
-export const IN_CONTROL = "The user has control of this tab. Wait until they hand it back; reading it (browser_snapshot, browser_screenshot, browser_activity) still works.";
+/** What an agent hears of a tab the person took. */
+export const IN_CONTROL = "The user has control of this tab. You can neither use nor read it until they hand it back.";
 
 /** What reads a page and changes nothing in it. Whatever is not here acts on it. */
 const READS = new Set(["browser_snapshot", "browser_screenshot", "browser_wait_for", "browser_console", "browser_network"]);
@@ -99,20 +99,20 @@ export function createHolds({ onChange, end, usedAt, now = Date.now }: Options) 
     },
 
     /** Why a call may not run in a tab now, whatever leave its session has. */
-    refuses: (machine: string, who: Who, tab: string, acting: boolean): string | null => {
+    refuses: (machine: string, who: Who, tab: string): string | null => {
       const drive = drives.get(tab);
       if (drive && (drive.machine !== machine || drive.who.sessionId !== who.sessionId))
         return `Tab ${tab} is in use by ${drive.who.name}${drive.machine === machine ? "" : ", on another machine"}; use another tab or wait`;
-      return acting && drive && taken.has(tab) ? IN_CONTROL : null;
+      return drive && taken.has(tab) ? IN_CONTROL : null;
     },
-    /** Whether acting in a tab needs the person's yes for that tab: they took it back, or are in it now. */
-    needsYes: (machine: string, who: Who, tab: string): boolean => {
+    /** Whether a call needs the person's yes for that tab: they took it back, or it would act where they are now. */
+    needsYes: (machine: string, who: Who, tab: string, acting: boolean): boolean => {
       const yes = yeses.get(yesKey(machine, tab, who.sessionId)) ?? -Infinity;
       if ((taken.get(tab) ?? -Infinity) > yes) return true;
       const used = usedAt(tab);
-      return used > yes && now() - used < IN_USE_MS;
+      return acting && used > yes && now() - used < IN_USE_MS;
     },
-    /** The person said it may act there. */
+    /** The person said it may use it. */
     letAct: (machine: string, sessionId: string, tab: string) => {
       yeses.set(yesKey(machine, tab, sessionId), now());
       if (!drives.has(tab)) taken.delete(tab);

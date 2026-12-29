@@ -185,9 +185,9 @@ export function createGuard({ now = Date.now, whereIs, usedAt, aliasOf, isNear, 
     if (!who) return expected(machine, call) ? asPlaced(machine, call) : NOBODY;
     const acting = acts(call.tool);
     /** What the person, or another agent, has to say against it now. */
-    const against = () => (isStopped(machine, who) ? BARRED : holds.refuses(machine, who, call.tab, acting));
+    const against = () => (isStopped(machine, who) ? BARRED : holds.refuses(machine, who, call.tab));
     if (call.tool === "close_tab") {
-      const stands = () => (!isStopped(machine, who) && (!isOwn(who) || holds.needsYes(machine, who, call.tab)) ? NOT_YOURS(call.tab) : against());
+      const stands = () => (!isStopped(machine, who) && (!isOwn(who) || holds.needsYes(machine, who, call.tab, true)) ? NOT_YOURS(call.tab) : against());
       return stands() ?? { ...call, stands };
     }
     if (isStopped(machine, who)) return BARRED;
@@ -276,7 +276,7 @@ export function createGuard({ now = Date.now, whereIs, usedAt, aliasOf, isNear, 
       if (!may || (wish.signsIn && !brings.has(`${machine}\n${who.sessionId}\n${wish.site}`))) return { ...wish, near, why: "site" as const };
     }
     const page = wishes.find((wish) => wish.tab !== null);
-    if (acting && page && holds.needsYes(machine, who, tab)) return { ...page, near: false, why: "used" as const };
+    if (page && holds.needsYes(machine, who, tab, acting)) return { ...page, near: false, why: "used" as const };
     return null;
   };
 

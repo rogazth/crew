@@ -30,9 +30,11 @@ export type TabRules = {
   isLocked: () => boolean;
   /** An agent opened it and only agents have used it: nothing typed there is the person's. */
   agentsOwn: () => boolean;
+  /** The person took it from the agent that has it: what happens meanwhile is not written down for the agent. */
+  isTaken: () => boolean;
 };
 
-const PERSONS: TabRules = { isLocked: () => true, agentsOwn: () => false };
+const PERSONS: TabRules = { isLocked: () => true, agentsOwn: () => false, isTaken: () => false };
 
 /** `of`: the document it is for, or for a line of the console the frame that said it. */
 type Request = { method: string; url: string; type: string; of: Place; status?: number; failed?: string };
@@ -309,6 +311,7 @@ export function cdpPage(guest: WebContents, rules: TabRules = PERSONS): Page {
       return;
     }
     if (method === "Page.fileChooserOpened") return void session.notes.push(ASKS_FILE);
+    if (method === "Network.requestWillBeSent" && rules.isTaken()) return;
     onMessage(session, method, params as Record<string, unknown>);
   };
   const gone = () => {
@@ -320,7 +323,7 @@ export function cdpPage(guest: WebContents, rules: TabRules = PERSONS): Page {
     session.unhook();
   };
   const logged = (details: Logged) => {
-    if (sessions.get(guest) === session) onConsole(session, details);
+    if (sessions.get(guest) === session && !rules.isTaken()) onConsole(session, details);
   };
   session.unhook = () => {
     guest.debugger.off("message", message);

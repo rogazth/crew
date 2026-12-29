@@ -196,11 +196,14 @@ describe("a page the person is in", () => {
     vi.advanceTimersByTime(1000);
     expect(guard.act(TAB, "take")).toBe(true);
     expect(await send("browser_click")).toBe(IN_CONTROL);
-    expect(await send("browser_snapshot")).toBe("runs");
+    for (const reading of ["browser_snapshot", "browser_screenshot", "browser_wait_for", "browser_console", "browser_network"]) expect(await send(reading)).toBe(IN_CONTROL);
     // Its crewd lets go of the tab and takes it again.
     guard.leases("local", [{ tab: TAB, holder: "S1", sessionId: "s1" }]);
     guard.leases("local", []);
-    expect((await asked("deny", "browser_click")).ask.why).toBe("used");
+    expect((await asked("deny", "browser_snapshot")).ask.why).toBe("used");
+    vi.advanceTimersByTime(1000);
+    expect((await asked("allow", "browser_snapshot")).ask.why).toBe("used");
+    expect(await send("browser_click")).toBe("runs");
     expect(told).toContain("local browser_tab_take_control");
   });
 });

@@ -131,11 +131,13 @@ let held: ReadonlySet<string> = new Set();
 
 /** Those the person is kept out of: a session has them, and control. */
 let locked: ReadonlySet<string> = new Set();
+/** Those the person took from the session that has them. */
+let taken: ReadonlySet<string> = new Set();
 /** Tabs an agent opened and only agents have used. The person's once they take control, or no agent holds it. */
 const agentsOwn = new Set<string>();
 
 function rulesOf(tab: string): TabRules {
-  return { isLocked: () => locked.has(tab), agentsOwn: () => agentsOwn.has(tab) && usedAt(tab) === 0 };
+  return { isLocked: () => locked.has(tab), agentsOwn: () => agentsOwn.has(tab) && usedAt(tab) === 0, isTaken: () => taken.has(tab) };
 }
 
 /** The tab's page as it is, by main's own sight. Null while it is not loaded. */
@@ -180,6 +182,7 @@ export function releaseUnleased(leased: ReadonlySet<string>, inControl: Readonly
   held = leased;
   for (const [tab, guest] of tabGuests) if (locked.has(tab) !== kept.has(tab)) holdFiles(guest, kept.has(tab));
   locked = kept;
+  taken = inControl;
   const released: string[] = [];
   for (const [tab, guest] of tabGuests) {
     if (leased.has(tab)) continue;
