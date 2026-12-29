@@ -82,7 +82,7 @@ test("a tap on the row at the top goes to the start of the page", async () => {
 
 test("it opens on the list as it was left, until the real one is there", async () => {
   await phone.addInitScript(() => {
-    addEventListener("DOMContentLoaded", () => ((window as unknown as { last?: string | null }).last = document.getElementById("last-list")?.textContent));
+    addEventListener("DOMContentLoaded", () => ((window as unknown as { last?: string | null }).last = document.getElementById("last-list")?.textContent ?? null));
   });
   // An app of a phone is out of sight before it is closed. The browser of a test no longer has a finger as it loads again.
   await phone.evaluate(() => {
@@ -97,5 +97,5 @@ test("it opens on the list as it was left, until the real one is there", async (
   // Loaded again inside of a chat, it is not over it.
   await phone.reload();
   await phone.locator(".win-main").getByRole("button", { name: "Back", exact: true }).waitFor();
-  assert.equal(await phone.evaluate(() => (window as unknown as { last?: string | null }).last), undefined);
+  assert.equal(await phone.evaluate(() => (window as unknown as { last?: string | null }).last), null);
 });
