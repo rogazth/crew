@@ -1103,6 +1103,9 @@ describe("remote machines", () => {
     // One that is on another site has nothing to do with it.
     Object.assign(taken, { mainFrame: { framesInSubtree: [{ origin: "https://b.com" }] } });
     expect(await worker()).toEqual({});
+    // With none left there, a worker still at work gets nothing.
+    own.url = "https://b.com/";
+    expect(await worker()).toEqual({ cancel: true });
     expect(prompts()).toHaveLength(2);
     guests.setAgentRules({ goes: () => true, mayUse: () => true, hasScript: () => false, strangerTo: () => null, strays: () => false });
     guests.setSitePermissions({});

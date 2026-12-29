@@ -354,6 +354,8 @@ function forgetReach(id: number, partition: string) {
 
 async function allowsReach({ webContentsId }: Going, { origin, kind, machine }: Reach, partition: string): Promise<{ allow: boolean; kept: boolean } | null> {
   const decided = verdict(decisionsFor(partition), origin, [kind]);
+  // A service worker whose pages have all gone has nobody to show it to, and an agent may have left it at work.
+  if (webContentsId === undefined && pagesAt(origin, partition).length === 0) return { allow: false, kept: true };
   // What they let the site reach is not for an agent of another machine, which has no other way there.
   const loans = decided.answer === "allow" ? strangersAt(webContentsId, origin, partition, machine).map(([id, stranger]) => [id, `${stranger} ${origin} ${kind} ${machine ?? ""}`] as const) : [];
   const owed = loans.find(([id, loan]) => !lent.get(id)?.has(loan));
