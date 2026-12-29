@@ -41,6 +41,7 @@ import {
   alwaysAllowed,
   decide,
   externalScheme,
+  isNearPermission,
   originOf,
   parseSitePermissions,
   permissionKinds,
@@ -48,6 +49,7 @@ import {
   type SiteDecision,
   type SitePermission,
   type SitePermissions,
+  type Verdict,
 } from "../../src/lib/browser/permissions";
 import { openExternal } from "../external";
 import { forgetHost, trackDownload } from "./downloads";
@@ -386,8 +388,8 @@ export function pageSession(partition: string): Session {
   ses.setPermissionRequestHandler((contents, permission, callback, details) => {
     void requestPermission(contents, permission, details, partition).then(callback, () => callback(false));
   });
-  ses.setPermissionCheckHandler((_contents, permission, requestingOrigin, details) =>
-    checkPermission(permission, originOf(details.requestingUrl) ?? originOf(requestingOrigin), details.mediaType, partition),
+  ses.setPermissionCheckHandler((contents, permission, requestingOrigin, details) =>
+    checkPermission(contents, permission, originOf(details.requestingUrl) ?? originOf(requestingOrigin), details.mediaType, partition),
   );
   // Screen sharing goes through macOS's own picker, which is the consent. Where there is none, it is refused.
   ses.setDisplayMediaRequestHandler((_request, callback) => callback({}), { useSystemPicker: true });
@@ -445,6 +447,19 @@ function promptTarget(contents: WebContents): PromptTarget | null {
   return popups.get(contents.id) ?? null;
 }
 
+/** Whether an agent has a page, or left a script in it: also in the windows it opened. */
+function servesAgent(contents: WebContents): boolean {
+  const opener = popups.get(contents.id);
+  const page = opener ? guests.get(opener.pageId)?.guest : contents;
+  return agentPopups.has(contents.id) || (page !== undefined && (isLocked(page) || agentRules.hasScript(page)));
+}
+
+/** What the person decided of a site. An agent has none of what they let it use themself: that is asked again each time. */
+function decidedFor(contents: WebContents | null, partition: string, origin: string, kinds: SitePermission[]): Verdict {
+  const decided = verdict(decisionsFor(partition), origin, kinds);
+  return decided.answer === "allow" && !kinds.every(isNearPermission) && contents && servesAgent(contents) ? { answer: "ask", kinds } : decided;
+}
+
 /** Chromium's question, answered from what the person decided, or put to them over the page. */
 async function requestPermission(
   contents: WebContents,
@@ -460,7 +475,7 @@ async function requestPermission(
   const origin = originOf(details.requestingUrl) ?? originOf(contents.getURL());
   const target = promptTarget(contents);
   if (!kinds || !origin || !target) return false;
-  const decided = verdict(decisionsFor(partition), origin, kinds);
+  const decided = decidedFor(contents, partition, origin, kinds);
   if (decided.answer === "block") return false;
   if (decided.answer === "ask") {
     const reply = await ask(target, { kind: "permission", origin, permissions: decided.kinds });
@@ -472,11 +487,11 @@ async function requestPermission(
 }
 
 /** What a page may read without asking: only what the person already allowed. */
-function checkPermission(permission: string, origin: string | null, mediaType: string | undefined, partition: string): boolean {
+function checkPermission(contents: WebContents | null, permission: string, origin: string | null, mediaType: string | undefined, partition: string): boolean {
   if (alwaysAllowed(permission)) return true;
   const kinds = permissionKinds(permission, mediaType === "unknown" ? undefined : mediaType);
   if (!kinds || !origin) return false;
-  return verdict(decisionsFor(partition), origin, kinds).answer === "allow";
+  return decidedFor(contents, partition, origin, kinds).answer === "allow";
 }
 
 const PRIVACY_PANES: Partial<Record<SitePermission, string>> = {

@@ -749,6 +749,43 @@ describe("permissions", () => {
     expect(prompts()).toEqual([]);
   });
 
+  it("asks again for what the site was let use while the page is an agent's, or has a script of one", async () => {
+    const kept = { geolocation: "allow", "clipboard-read": "allow", camera: "allow", microphone: "block" };
+    guests.setSitePermissions({ "https://meet.example.com": kept });
+    willAttach({ ...PAGE, src: "https://a.com" });
+    const guest = didAttach();
+    const { bindTab, releaseUnleased } = await import("./tab-guests");
+    const tab = "browser:a";
+    bindTab(tab, guest as never);
+    const may = () => electron.permissionCheck?.(guest, "clipboard-read", "https://meet.example.com", { isMainFrame: true });
+    const asksFor = async (permission: string, details: Record<string, unknown> = {}) => {
+      const before = prompts().length;
+      const asked = request(guest, permission, details);
+      await vi.waitFor(() => expect(prompts()).toHaveLength(before + 1));
+      await answer(prompts().at(-1)?.id, { allow: false, remember: false });
+      expect(await asked).toBe(false);
+    };
+    let scripted = false;
+    guests.setAgentRules({ goes: () => true, mayUse: () => true, hasScript: () => scripted, strays: () => false });
+    expect(await request(guest, "geolocation")).toBe(true);
+    for (const has of ["it", "a script in it"]) {
+      if (has === "it") releaseUnleased(new Set([tab]), new Set(), new Set([tab]));
+      else {
+        releaseUnleased(new Set([tab]), new Set([tab]));
+        scripted = true;
+      }
+      expect(may()).toBe(false);
+      await asksFor("geolocation");
+      await asksFor("clipboard-read");
+      await asksFor("media", { mediaTypes: ["video"] });
+      const count = prompts().length;
+      expect(await request(guest, "media", { mediaTypes: ["audio"] })).toBe(false);
+      expect(prompts()).toHaveLength(count);
+    }
+    scripted = false;
+    expect([may(), await request(guest, "geolocation")]).toEqual([true, true]);
+  });
+
   it("drops a question when its page navigates away, answering no", async () => {
     willAttach({ ...PAGE, src: "https://a.com" });
     const guest = didAttach();

@@ -138,6 +138,8 @@ test("a window says whose it is and takes its question with it, and a boxed fram
 test("an agent that uses the page can't answer for the person", async () => {
   await allowAll(crew);
   const agent = await agentAtWork(crew, { name: "Personal" });
+  // The site may, with the person in it. That is no yes for an agent.
+  await crew.request("settings_set", { key: "browser:site-permissions", value: JSON.stringify({ [web.origin]: { geolocation: "allow" } }), scope: "device" });
   await agent.open(at("/asks-it"));
   await crew.window.getByRole("tab", { name: "/asks-it" }).click();
   void agent.crew("tabs", "eval", `navigator.geolocation.getCurrentPosition(() => (document.title = "it got it"), () => {}); 1`);
@@ -150,7 +152,7 @@ test("an agent that uses the page can't answer for the person", async () => {
   for (const key of ["Tab", "Enter", "Space"]) await agent.crew("tabs", "press", key);
   await crew.window.waitForTimeout(500);
   assert.equal(await card().count(), 1);
-  assert.equal((await decided())[web.origin]?.geolocation, undefined);
+  assert.equal((await decided())[web.origin]?.geolocation, "allow");
   await card().getByRole("button", { name: "Block" }).click();
   await agent.end();
 });
