@@ -45,6 +45,14 @@ class Plan(unittest.TestCase):
         self.assertEqual(self.starts([job(1, kind="e2e", turn=True)], 12), [1])
         self.assertEqual(self.starts([job(1, kind="e2e", started=1), job(2, kind="e2e", turn=True), job(3)], 12), [3])
 
+    def test_an_e2e_is_what_runs_them_not_what_names_one(self):
+        runs = ["npm run e2e", "npm run e2e -- notices.test", "npm run -s e2e", "node scripts/e2e.mjs smoke", "/usr/bin/node /a/scripts/e2e.mjs",
+                "node --test e2e/notices.test.ts", "node --test --test-concurrency=1 /a/e2e/x.test.ts", "bash -c npx tsc && npm run e2e; echo done"]
+        names = ["npx eslint src/features/notices e2e/notices.test.ts", "npx tsc -p e2e/tsconfig.json", "npx eslint scripts/e2e.mjs", "npm run e2e-leaks",
+                 "node --test /a/crew-e2e-b/x.test.mjs", "node --test src/a.test.ts; npx eslint e2e/a.test.ts", "npx vitest run scripts/e2e-leaks.test.mjs", "cargo test e2e"]
+        self.assertEqual([line for line in runs if not heavy.E2E.search(line)], [])
+        self.assertEqual([line for line in names if heavy.E2E.search(line)], [])
+
     def test_alone_waits_for_all_and_nobody_joins_it(self):
         self.assertEqual(self.starts([job(1, started=1), job(2, kind="alone", turn=True), job(3)], 12), [])
         self.assertEqual(self.starts([job(2, kind="alone", turn=True), job(3)], 12), [2])

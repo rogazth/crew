@@ -36,8 +36,8 @@ GRACE = 5
 #: For a cargo test: those of crew-core mostly wait, and twelve at once end about as soon as twenty.
 TEST_THREADS = "12"
 
-#: Not the word alone: a folder is called that too.
-E2E = re.compile(r"\brun e2e\b|\be2e\.mjs\b|\be2e/\S*\.test\.ts\b")
+#: Only what runs them: `npm run e2e`, `node scripts/e2e.mjs`, `node --test e2e/…`. To lint one of their files is work as any other.
+E2E = re.compile(r"\bnpm\b[^;&|\n]*\brun(-script)?( -\S+)* e2e(?![\w:-])|\bnode\b[^;&|\n]*(\be2e\.mjs(?!\S)|\s--test(?!\S)[^;&|\n]*[\s/\"']e2e/)")
 
 STATE = os.environ.get("CREW_HEAVY_DIR") or f"{os.environ.get('XDG_RUNTIME_DIR') or '/tmp'}/crew-heavy"
 OLD_LOCK = os.environ.get("CREW_HEAVY_OLD_LOCK", "/tmp/crew-pesado.lock")
