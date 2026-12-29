@@ -6,7 +6,8 @@
   scripts/heavy stop <id>
 
 It starts once the memory it asks for fits beside what the others were promised and 3 GB stay free for the person. First come,
-first served, but what fits goes past what does not, until that one has waited five minutes. At most 16 of the 20 threads are
+first served, but what fits goes past what does not. Once that one has waited five minutes, only what ends by its --max before it
+could start, so an honest --max gets in sooner; after fifteen, nothing does. At most 16 of the 20 threads are
 given out, and one e2e runs at a time: they fail by the clock. --e2e says so of a script that runs them (`npm run e2e` is known
 by itself). --alone runs with nothing beside it: for what measures.
 
@@ -27,7 +28,8 @@ CPUS = 16
 E2E_CPUS = 6
 #: tsc, eslint and vitest use two; a build of ours was never seen to use more than three.
 CARGO_CPUS = 4
-#: How long the small go past the one that does not fit.
+#: How long the small go past the one that does not fit. From then on only those that end, by their --max, before it could start;
+#: and after three times as long, none.
 PATIENCE = 5 * 60
 LOOK = 0.5
 GRACE = 5
@@ -71,6 +73,16 @@ def lasted(seconds):
 
 # ---- who may start ----
 
+def until(job, running, room, cpus):
+    """When this one could start at the latest: with as many gone as it needs, each at the end of its time."""
+    for other in sorted(running, key=lambda other: other["started"] + other["max"]):
+        room += other["mem"]
+        cpus += other["cpu"]
+        if job["kind"] != "alone" and room >= job["mem"] and cpus >= job["cpu"]:
+            return other["started"] + other["max"]
+    return max((other["started"] + other["max"] for other in running), default=0)
+
+
 def plan(jobs, free, older, now):
     """Who starts now, and what each of the others waits for. `free`: what the machine has. `older`: the older queue runs something."""
     running = [job for job in jobs if job["started"]]
@@ -82,12 +94,12 @@ def plan(jobs, free, older, now):
     cpus = CPUS - sum(job["cpu"] for job in running) - (E2E_CPUS if older else 0)
     beside = list(running)
     starts, waits = [], {}
-    held = None
+    held, before = None, 0
     for job in waiting:
         helped = True
         if any(other["kind"] == "alone" for other in beside):
             why = "one that runs alone"
-        elif held:
+        elif held and now + job["max"] > before:
             why = f"#{held}, which has waited longer"
         elif job["kind"] != "work" and not job["turn"]:
             why, helped = "its turn in the older queue", False
@@ -109,6 +121,7 @@ def plan(jobs, free, older, now):
         # One with its turn in the older queue holds that queue up too.
         if held is None and helped and (job["turn"] or now - job["asked"] > PATIENCE):
             held = job["id"]
+            before = 0 if now - job["asked"] > 3 * PATIENCE else until(job, running, room, cpus)
     return starts, waits
 
 
