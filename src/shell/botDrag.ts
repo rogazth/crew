@@ -44,14 +44,14 @@ let settle: (() => void) | undefined;
 
 /**
  * A press on a bot, on the `onPointerDown` of the section they are in: pulled, it goes with the pointer to a place of the list or of the
- * grid over it, and the others make room. Nothing draws until it is dropped: then `onDrop`, and what moved goes on from where it was.
+ * grid over it, and the others make room. On a phone a finger that stays on it lifts it. Nothing draws until it is dropped: then `onDrop`, and what moved goes on from where it was.
  */
 export function dragBot(press: Press<HTMLElement>, workspaceId: string, onDrop: (id: string, place: Place) => void) {
   const bot = (press.target as Element).closest<HTMLElement>("[data-bot]");
   if (!bot) return;
   const from = { x: press.clientX, y: press.clientY };
   const section = press.currentTarget;
-  pull(press, bot, (lost) => lift(bot, section, from, workspaceId, onDrop, lost));
+  pull(press, bot, (lost) => lift(bot, section, from, workspaceId, onDrop, lost), true);
 }
 
 /** Where it would land: its place among those that stay there. */
@@ -81,7 +81,7 @@ function lift(bot: HTMLElement, section: HTMLElement, from: { x: number; y: numb
   const root = createRoot(box);
   flushSync(() => root.render(createElement(BotHeld, { id, workspaceId })));
   const put = (x: number, y: number) => {
-    box.style.transform = `translate(${x}px, ${y}px)`;
+    box.style.translate = `calc(${x}px - ${grab.x * 100}%) calc(${y}px - ${grab.y * 100}%)`;
   };
   const homePinned = bot.parentElement === cells;
   box.dataset.as = homePinned ? "cell" : "row";
@@ -89,6 +89,15 @@ function lift(bot: HTMLElement, section: HTMLElement, from: { x: number; y: numb
   scroller.closest(".win")!.append(box);
   bot.dataset.lifted = "";
   scroller.dataset.arranging = "";
+
+  const phone = document.documentElement.hasAttribute("data-phone");
+  /** Under a finger, where it would land. */
+  const mark = document.createElement("div");
+  mark.className = "bot-mark";
+  mark.style.setProperty("--cell-width", `${grid.width}px`);
+  if (phone) section.append(mark);
+  /** The end of the list is under the line of the system, where no finger holds. */
+  const foot = phone ? parseFloat(getComputedStyle(scroller).paddingBottom) : 0;
 
   const staying = (within: HTMLElement) => botsOf(within).filter((other) => other !== bot);
   /** The grid's room. It grows for one more row and does not shrink until the drop: the list stays still under the pointer. */
@@ -128,6 +137,11 @@ function lift(bot: HTMLElement, section: HTMLElement, from: { x: number; y: numb
     slot?.style.setProperty("--grown", `${room}px`);
     slot?.toggleAttribute("data-over", spot.pinned);
     box.dataset.as = spot.pinned ? "cell" : "row";
+    if (!phone) return;
+    const to = spot.pinned ? cellAt(spot.at, grid) : { x: 0, y: room + spot.at * ROW };
+    mark.dataset.as = box.dataset.as;
+    mark.style.transform = `translate(${cells.offsetLeft + to.x}px, ${cells.offsetTop + to.y}px)`;
+    mark.animate({ opacity: [0, 1] }, LAND_MS);
   };
 
   // On each frame, not on each move: the list may be scrolling under a pointer that is still.
@@ -136,7 +150,7 @@ function lift(bot: HTMLElement, section: HTMLElement, from: { x: number; y: numb
   const step = (now: number) => {
     if (!bot.isConnected) return lost();
     next = requestAnimationFrame(step);
-    scrollAtEdge(scroller, "y", pointer.y, now - then);
+    scrollAtEdge(scroller, "y", pointer.y, now - then, foot);
     then = now;
     arrange(aim());
     put(pointer.x, pointer.y);
@@ -154,6 +168,7 @@ function lift(bot: HTMLElement, section: HTMLElement, from: { x: number; y: numb
       },
       id,
     );
+    mark.remove();
     slot?.style.removeProperty("--grown");
     delete bot.dataset.lifted;
     const real = findBot(section, id);

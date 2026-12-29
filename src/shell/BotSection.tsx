@@ -2,6 +2,7 @@ import { ContextMenu } from "@base-ui/react/context-menu";
 import { useState, type KeyboardEvent } from "react";
 import { Heading } from "../kit/Heading";
 import { MenuItem, MenuPopup } from "../kit/Menu";
+import { liftable } from "../kit/pull";
 import { placeBot, type Place } from "../state/pinned";
 import { openProfile } from "../state/profiles";
 import { useSessions } from "../state/sessions";
@@ -15,8 +16,8 @@ import "./bots.css";
 const STEP: Record<string, 1 | -1> = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 };
 
 /**
- * A workspace's bots: the featured ones in a grid, and the rest under it. A bot is moved by dragging it (botDrag.ts), with Alt and
- * the arrows, or pinned from its menu. It reads only what changes which bots there are and where; each one reads what is its own.
+ * A workspace's bots: the featured ones in a grid, and the rest under it. A bot is moved by dragging it (botDrag.ts), on a phone
+ * once a finger has stayed on it, with Alt and the arrows, or pinned from its menu. It reads only what changes which bots there are and where; each one reads what is its own.
  */
 export function BotSection({ workspaceId, pinned, rest, hold }: { workspaceId: string; pinned: string[]; rest: string[]; hold: boolean }) {
   const [on, setOn] = useState<string | null>(null);
@@ -48,6 +49,7 @@ export function BotSection({ workspaceId, pinned, rest, hold }: { workspaceId: s
   return (
     <ContextMenu.Root onOpenChange={setOpen}>
       <ContextMenu.Trigger
+        ref={liftable}
         render={<section />}
         aria-label="Bots"
         className="relative"

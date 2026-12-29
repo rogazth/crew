@@ -1,9 +1,10 @@
 import { matches, PHONE } from "../../lib/media";
+import { LONG_PRESS } from "../../kit/pull";
 import { startPress } from "./press";
 
 /** A finger that moved more than this scrolls. */
 const STILL = 8;
-/** A finger that stays this long asks for the menu of what is under it. Base UI waits for 500 ms, and does not say what for. */
+/** A finger that stays this long lifts what is under it (kit/pull.ts), or asks for its menu. Base UI waits for 500 ms, and does not say what for. */
 const LONG_MS = 450;
 const SAID = ".talk-text, .talk-bubble";
 
@@ -15,12 +16,14 @@ function startLongPress() {
   const stop = () => clearTimeout(timer);
   addEventListener("touchstart", ({ target, touches }) => {
     stop();
+    if (touches.length > 1) return;
     asked = false;
-    if (!matches(PHONE) || touches.length > 1 || !(target instanceof Element) || target.closest("input, textarea, [contenteditable]")) return;
+    if (!matches(PHONE) || !(target instanceof Element) || target.closest("input, textarea, [contenteditable]")) return;
     const { clientX, clientY } = touches[0]!;
     from = { x: clientX, y: clientY };
     timer = window.setTimeout(() => {
-      asked = !target.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX, clientY }));
+      const ask = () => !target.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX, clientY }));
+      asked = !target.dispatchEvent(new CustomEvent(LONG_PRESS, { bubbles: true, cancelable: true, detail: ask })) || ask();
       if (asked) target.dispatchEvent(new Event("touchcancel", { bubbles: true }));
     }, LONG_MS);
     // Before what is under it, which keeps it for itself.
