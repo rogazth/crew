@@ -1289,8 +1289,10 @@ mod tests {
     #[test]
     fn a_screenshot_and_an_image_looked_at_show_on_their_rows() {
         let png = crate::media::TEST_PNG;
+        // Of today: an image shown longer ago than files are kept is named and not written.
+        let now = crate::titles::rfc3339(std::time::SystemTime::now());
         let lines = [
-            json!({ "timestamp": "2026-09-28T20:00:00Z", "type": "event_msg", "payload": { "type": "item_completed", "item": {
+            json!({ "timestamp": now, "type": "event_msg", "payload": { "type": "item_completed", "item": {
                 "type": "McpToolCall", "id": "m1", "server": "chrome_devtools", "tool": "take_screenshot", "arguments": {},
                 "status": "completed",
                 "result": { "content": [
@@ -1298,13 +1300,13 @@ mod tests {
                     { "type": "image", "mimeType": "image/png", "data": png },
                 ] },
             } } }),
-            json!({ "timestamp": "2026-09-28T20:00:01Z", "type": "event_msg", "payload": { "type": "item_completed", "item": {
+            json!({ "timestamp": now, "type": "event_msg", "payload": { "type": "item_completed", "item": {
                 "type": "ImageView", "id": "v1", "path": "file:///tmp/My%20Logo.png",
             } } }),
-            json!({ "timestamp": "2026-09-28T20:00:02Z", "type": "response_item", "payload": {
+            json!({ "timestamp": now, "type": "response_item", "payload": {
                 "type": "function_call", "name": "mcp__crew__browser_screenshot", "call_id": "c1", "arguments": "{}",
             } }),
-            json!({ "timestamp": "2026-09-28T20:00:03Z", "type": "response_item", "payload": {
+            json!({ "timestamp": now, "type": "response_item", "payload": {
                 "type": "function_call_output", "call_id": "c1",
                 "output": [{ "type": "input_image", "image_url": format!("data:image/png;base64,{png}") }],
             } }),
