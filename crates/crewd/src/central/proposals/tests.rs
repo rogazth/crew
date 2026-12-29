@@ -98,13 +98,13 @@ async fn shop(t: &Three, autonomy: &str) -> (String, String, String) {
     for on in [&t.a, &t.b] {
         until!("in the list", named(on, &id).await, |name: &Option<String>| name.is_some());
     }
-    let (a, b) = (agent(&t.a, &id, autonomy).await, agent(&t.b, &id, autonomy).await);
     until!("its folders", status_of(&t.central).await, |status: &proto::CentralStatus| status
         .placements
         .iter()
         .filter(|placed| placed.workspace_id == id)
         .count()
         == 3);
+    let (a, b) = (agent(&t.a, &id, autonomy).await, agent(&t.b, &id, autonomy).await);
     (id, a, b)
 }
 

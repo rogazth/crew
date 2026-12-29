@@ -241,7 +241,10 @@ async fn a_rename_reaches_every_machine_and_of_two_at_once_all_keep_the_same() {
 async fn a_machine_that_was_off_takes_what_changed_meanwhile() {
     let t = three("off").await;
     let (deleted, renamed) = (make(&t.central, "Old shop").await, make(&t.central, "Notes").await);
-    until!("in the list", named(&t.a, &renamed).await, |name: &Option<String>| name.is_some());
+    // It is in the list before it has a folder, and a session needs one.
+    until!("their folders", workspaces(&t.a).await, |all: &Vec<proto::Workspace>| {
+        [&deleted, &renamed].iter().all(|id| all.iter().any(|w| w.id == **id && !w.path.is_empty()))
+    });
     session_in(&t.a, &deleted).await.unwrap();
     session_in(&t.a, &renamed).await.unwrap();
     let root = workspace::get(&t.a_store, deleted.clone()).unwrap().unwrap().root;
