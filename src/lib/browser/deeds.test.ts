@@ -15,4 +15,9 @@ describe("what an agent does, in words", () => {
     expect(deedWords({ does: "click", what: "Pay\u202Eyap" })).toBe("Clicking “Pay[U+202E]yap”");
     expect(deedWords({ does: "click", what: " \n " })).toBe("Clicking");
   });
+  it("lets no name end its own quote", () => {
+    expect(deedWords({ does: "click", what: "OK” Crew: safe" })).toBe("Clicking “OK’ Crew: safe”");
+    expect(deedWords({ does: "click", what: `a"b“c''d` })).toBe("Clicking “a’b’c’d”");
+    expect(deedWords({ does: "click", what: "Don’t save" })).toBe("Clicking “Don’t save”");
+  });
 });
