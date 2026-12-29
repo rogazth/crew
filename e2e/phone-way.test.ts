@@ -42,7 +42,8 @@ after(async () => {
 const side = () => phone.getByRole("complementary", { name: "Sidebar" });
 const sections = () => phone.getByRole("navigation", { name: "Settings" });
 const button = (name: string) => phone.getByRole("button", { name, exact: true });
-const back = () => button("Back").tap();
+/** That of the screen in front: as one goes and the other comes, both are seen. */
+const back = () => phone.locator("button.phone-back:not([inert] *)").filter({ visible: true }).tap();
 const inSide = (name: string) => side().getByRole("button", { name, exact: true }).tap();
 
 type Kept = { way: { screen: { on: string; section?: string | null; tab?: { key: string }; inside?: unknown } }[] };
@@ -153,7 +154,7 @@ test("a service goes back to Services, as it was scrolled, and that to the list"
   await last.tap();
   await phone.getByRole("heading", { name: names.at(-1)!, level: 1 }).waitFor();
   await wayIs("list", "page place:services", "page place:services inside");
-  assert.equal(await phone.getByRole("button", { name: /^(Back|Services)$/ }).filter({ visible: true }).count(), 1, "one way back");
+  assert.equal(await phone.locator(".win-main").getByRole("button", { name: /^(Back|Services)$/ }).filter({ visible: true }).count(), 1, "one way back");
   await photo("service");
   await back();
   await wayIs("list", "page place:services");
@@ -290,7 +291,7 @@ test("what was typed in a chat is there after going back, and what is opened fro
   await inSide("Trips");
   await waitFor(async () => (await field.textContent())?.includes("Not sent yet") === true, { message: "it is still typed" });
   await phone.evaluate(() => (document.activeElement as HTMLElement).blur());
-  await phone.getByRole("button", { name: /^(Apps|Connectors|Notes)/ }).last().tap();
+  await phone.locator(".win-main").getByRole("button", { name: /^(Apps|Connectors|Notes)/ }).last().tap();
   await phone.waitForTimeout(700);
   await phone.locator('[aria-label="Manage connectors"]').tap();
   await waitFor(async () => (await way()).at(-1)!.startsWith("settings "), { message: "a section of the settings is over the chat" });

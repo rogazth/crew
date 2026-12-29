@@ -77,8 +77,10 @@ function settingsNow(list: boolean): Screen | null {
   if (!open) return null;
   const { screen } = at.way.at(-1)!;
   // They are of the one they were opened for: deleted from there, another is on screen before they close.
-  const workspace = of === "app" ? null : ((screen.on === "settings" && screen.workspace) || useWorkspaces.getState().activeId);
-  if (of === "workspace" && !workspace) return null;
+  const { activeId } = useWorkspaces.getState();
+  const workspace = of === "app" ? null : ((screen.on === "settings" && screen.workspace) || activeId);
+  // As a page is loaded again they are open before there is any workspace on screen for them to be of.
+  if (of === "workspace" && !activeId) return null;
   if (list) return { on: "settings", workspace, section: null, inside: null, path: [], errand };
   const id = workspace ? sectionIn(spaceOf(workspace)?.home ?? false, section) : sectionOf(section).id;
   return { on: "settings", workspace, section: id, inside, path: workspace && id === "context" && inside === "repository" ? useInside.getState().path : [], errand };
