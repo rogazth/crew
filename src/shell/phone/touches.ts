@@ -45,6 +45,21 @@ export function startTouches() {
   startNoZoom();
   startLongPress();
   startSaid();
+  startLettingGo();
+}
+
+/** The keyboard goes as a finger that takes the talk down gets to the composer, as in the phone's own messages. */
+function startLettingGo() {
+  let foot: Element | null = null;
+  addEventListener("touchstart", ({ target, touches }) => {
+    const talk = touches.length === 1 && document.documentElement.dataset.keyboard === "win" && target instanceof Element && target.closest(".talk-view");
+    foot = talk ? talk.closest(".chat")!.querySelector(".chat-foot") : null;
+  }, { capture: true, passive: true });
+  addEventListener("touchmove", ({ touches }) => {
+    if (!foot || touches[0]!.clientY < foot.getBoundingClientRect().top) return;
+    foot = null;
+    (document.activeElement as HTMLElement | null)?.blur();
+  }, { capture: true, passive: true });
 }
 
 /** What was said says when, and has its Copy, as it is tapped: there is no pointer to go over it. Another tap anywhere puts them away. */

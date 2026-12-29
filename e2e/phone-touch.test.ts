@@ -185,6 +185,31 @@ test("the composer goes with the keyboard, and with it the end of the talk, or n
   assert.deepEqual(opened.errors, []);
 });
 
+test("a finger that takes the talk down to the composer puts the keyboard away, and not before it is there", async () => {
+  await openChat();
+  const field = phone.locator(".win-main .chat-foot :is(textarea, [contenteditable=true])").first();
+  const keyboard = (on: boolean) => phone.evaluate((up) => (window as unknown as { keyboard: (on: boolean) => void }).keyboard(up), on);
+  const foot = () => phone.locator(".win-main .chat-foot").evaluate((one) => one.getBoundingClientRect().top);
+  const written = () => field.evaluate((one) => one.contains(document.activeElement));
+  const low = await foot();
+  await field.focus();
+  await keyboard(true);
+  await phone.waitForTimeout(900);
+  const high = await foot();
+  assert.ok(high < low - 200, "the composer is over the keyboard");
+  const hand = await phone.context().newCDPSession(phone);
+  const touch = (type: "touchStart" | "touchMove" | "touchEnd", y?: number) => hand.send("Input.dispatchTouchEvent", { type, touchPoints: y === undefined ? [] : [{ x: 195, y }] });
+  await touch("touchStart", 200);
+  await touch("touchMove", high - 20);
+  assert.equal(await written(), true, "it stays until the finger is there");
+  await touch("touchMove", high + 10);
+  await waitFor(async () => !(await written()), { message: "nothing is written in" });
+  await keyboard(false);
+  await touch("touchEnd");
+  await waitFor(async () => Math.abs((await foot()) - low) < 2, { message: "the composer is down again" });
+  assert.deepEqual(opened.errors, []);
+});
+
 test("in Providers an account's name is read whole beside what can be done with it", async () => {
   const back = phone.getByRole("button", { name: "Back", exact: true });
   if (await back.isVisible()) await back.tap();
