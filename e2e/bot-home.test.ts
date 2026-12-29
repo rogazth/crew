@@ -206,7 +206,7 @@ function works(there: () => There) {
 
   test("its permissions are changed from here, and the chat has them", async () => {
     await open();
-    await button("Permissions: Full access").click();
+    await button("Permissions: Full").click();
     await crew.window.getByRole("menuitemradio", { name: "Auto" }).click();
     await button("Permissions: Auto").waitFor();
     await waitFor(async () => (await row())?.autonomy === "auto", { message: "its machine has them" });

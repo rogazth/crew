@@ -129,8 +129,8 @@ function works(there: () => There) {
     await press("Enter");
     await button(/^Model: Claude Sonnet/).waitFor();
     await button("Permissions: Auto").click();
-    await option("Full access").click();
-    await button("Permissions: Full access").waitFor();
+    await option("Full").click();
+    await button("Permissions: Full").waitFor();
 
     // Everything it goes through: the row never has another face, and its chat is whole when it shows.
     await crew.window.evaluate(() => {
@@ -299,7 +299,7 @@ describe("here", () => {
     await open();
     await name().fill("Regret");
     await button(/^Model: OpenCode/).waitFor();
-    await button("Permissions: Full access").waitFor();
+    await button("Permissions: Full").waitFor();
   });
 
   test("let go of as it is being made, it is not left behind", async () => {

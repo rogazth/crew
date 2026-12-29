@@ -182,7 +182,7 @@ function works(there: () => There) {
     await crew.window.getByRole("combobox", { name: "Search models" }).fill("sonnet");
     await press("Enter");
     await form().getByRole("button", { name: /^Permissions/ }).click();
-    await option("Full access").click();
+    await option("Full").click();
     // Picked before there is a session: it is made with it.
     await waits();
     await field().fill("one");
@@ -232,7 +232,7 @@ describe("here", () => {
     await crew.request("settings_set", { key: "sessions:access", value: "full", scope: "global" });
     await last("opencode", "");
     await press(`${MOD}+n`);
-    await form().getByRole("button", { name: "Permissions: Full access" }).waitFor();
+    await form().getByRole("button", { name: "Permissions: Full" }).waitFor();
     await field().fill("x");
     await waitFor(async () => (await crew.request<Session | null>("session_get", { id: await shownId() }))?.provider === "opencode", { message: "the one picked last" });
     await field().fill("");

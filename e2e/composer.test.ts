@@ -299,7 +299,7 @@ test("what a chat runs with is changed from its foot, and another provider only 
   await crew.window.keyboard.press("Escape");
 
   await form().getByRole("button", { name: "Permissions: Auto" }).click();
-  await crew.window.getByRole("menuitemradio", { name: "Full access" }).click();
+  await crew.window.getByRole("menuitemradio", { name: "Full" }).click();
   await waitFor(async () => (await row(session.id)).autonomy === "full", { message: "at once" });
   assert.equal((await row(session.id)).effort, "xhigh");
 
@@ -350,7 +350,7 @@ test("typing with the keys nowhere writes in the chat that is in sight, from the
   await reads("");
   // A menu has its own keys.
   await form().getByRole("button", { name: /^Permissions/ }).click();
-  await crew.window.getByRole("menuitemradio", { name: "Full access" }).waitFor();
+  await crew.window.getByRole("menuitemradio", { name: "Full" }).waitFor();
   await keyboard.type("f");
   assert.equal(await isIn(), false);
   await keyboard.press("Escape");
