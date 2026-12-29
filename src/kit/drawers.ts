@@ -269,6 +269,17 @@ function followFinger(card: HTMLElement): () => void {
 const AFTER = 90;
 
 /**
+ * A popup is put down with `transition: none`, and that comes off as it is let up, both before a frame of it down: it is up at once, after the one
+ * it takes the place of has gone. It is sent up from there itself, so the two moves are asked for together, before whatever this card still draws.
+ */
+function comeUp(card: HTMLElement) {
+  if (!card.hasAttribute("data-starting-style") || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const spring = getComputedStyle(document.documentElement).getPropertyValue("--spring").trim() || "ease-out";
+  moves(SPRING + AFTER);
+  card.animate([{ translate: "0 100%" }, { translate: "0 0" }], { duration: SPRING, easing: spring, delay: AFTER, fill: "backwards" });
+}
+
+/**
  * What is in a card is about to give its place to something else, which on a phone is another card. Called before any of it changes, its title too
  * (Turns.tsx): the answer, called once that is there, sends the old one down, a copy, as the new one comes up. `back`: it is come back to, so it was under this one.
  */
@@ -309,6 +320,10 @@ export function hold(drawer: Drawer): () => void {
   dim();
   (closing ??= new MutationObserver(turned)).observe(root, { attributeFilter: ["data-open"], attributeOldValue: true });
   settle();
+  // The one under it was just sent down. Its move starts now, with this one, and not after what this card still has to draw.
+  const before = live().at(-2);
+  if (before) void before.card.offsetHeight;
+  if (popup) comeUp(card);
   enter(drawer);
   const stop = followFinger(card);
   // Around it there is only what is dimmed. The finger that held a row for its menu lets go over it: that is no press on it.

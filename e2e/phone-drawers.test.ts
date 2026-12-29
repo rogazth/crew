@@ -25,20 +25,37 @@ after(async () => {
 });
 
 type Frame = { at: number; veil: number; /** What is seen of each card, by its name. */ cards: Record<string, number>; aside: string[] };
+/** One card's translate: from when it was asked to move until that is over. */
+type Shift = { name: string; from: number; until: number };
 
-/** Every frame of what a press does, until the drawers are still. */
-async function watch(press: () => Promise<unknown>): Promise<Frame[]> {
+/** Every frame of what a press does, until the drawers are still, and every translate of a card. A long task on the page can eat the frames in
+ *  between; the translates still say whether the one that leaves and the one that comes share the time. */
+async function watch(press: () => Promise<unknown>): Promise<{ frames: Frame[]; shifts: Shift[] }> {
   await phone.evaluate(() => {
     const frames: Frame[] = [];
+    const shifts: Shift[] = [];
     const was = new Map<Element, number>();
     const start = performance.now();
     let on = true;
+    const hear = (event: Event) => {
+      const card = event.target;
+      if (!(card instanceof HTMLElement) || !card.matches("[data-drawer] > .floats, [data-drawer] > [role=dialog]")) return;
+      // A popup is sent up on its own (drawers.ts): that is an animation with no name. A named one is not the card.
+      if (event instanceof AnimationEvent) {
+        if (event.animationName) return;
+      } else if (!(event instanceof TransitionEvent) || (event.propertyName !== "translate" && event.propertyName !== "transform")) return;
+      const at = performance.now() - start;
+      // Long enough to share the time with the other card. The delay is inside it.
+      shifts.push({ name: card.ariaLabel || card.getAttribute("role") || "?", from: at, until: at + 480 });
+    };
+    document.addEventListener("transitionrun", hear, true);
+    document.addEventListener("animationstart", hear, true);
     const look = () => {
       const aside: string[] = [];
       const cards: Record<string, number> = {};
-      document.querySelectorAll<HTMLElement>("[data-drawer] > .floats, [data-drawer] > [role=dialog]").forEach((card, nth) => {
+      document.querySelectorAll<HTMLElement>("[data-drawer] > .floats, [data-drawer] > [role=dialog]").forEach((card) => {
         const top = card.getBoundingClientRect().top;
-        if (card.checkVisibility()) cards[`${nth} ${card.ariaLabel ?? ""}${card.dataset.copy ? " (gone)" : ""}`] = Math.round(Math.max(0, innerHeight - top));
+        if (card.checkVisibility()) cards[`${card.ariaLabel || card.getAttribute("role") || "?"}${card.dataset.copy ? " (gone)" : ""}`] = Math.round(Math.max(0, innerHeight - top));
         for (const one of [card, ...card.querySelectorAll("*")]) {
           if (!one.checkVisibility()) continue;
           const { left, width } = one.getBoundingClientRect();
@@ -54,25 +71,32 @@ async function watch(press: () => Promise<unknown>): Promise<Frame[]> {
       if (on) requestAnimationFrame(look);
     };
     look();
-    (window as unknown as { stopLooking: () => Frame[] }).stopLooking = () => {
+    (window as unknown as { stopLooking: () => { frames: Frame[]; shifts: Shift[] } }).stopLooking = () => {
       on = false;
-      return frames;
+      document.removeEventListener("transitionrun", hear, true);
+      document.removeEventListener("animationstart", hear, true);
+      return { frames, shifts };
     };
   });
   await press();
   await phone.waitForTimeout(900);
-  const frames = await phone.evaluate(() => (window as unknown as { stopLooking: () => Frame[] }).stopLooking());
-  if (process.env.E2E_SHOW_FRAMES) console.log(frames.filter((_, at) => at % 3 === 0).map((frame) => JSON.stringify(frame)).join("\n"));
-  return frames;
+  const watched = await phone.evaluate(() => (window as unknown as { stopLooking: () => { frames: Frame[]; shifts: Shift[] } }).stopLooking());
+  if (process.env.E2E_SHOW_FRAMES) console.log(watched.frames.filter((_, at) => at % 3 === 0).map((frame) => JSON.stringify(frame)).join("\n"));
+  return watched;
 }
+
+/** The two that were on screen at once, or whose translates share the time when a frame of that was missed. */
+const together = (shifts: Shift[]) => shifts.some((one, at) => shifts.slice(at + 1).some((other) => other.name !== one.name && one.from < other.until && other.from < one.until));
 
 /** One card took the place of another: two were seen at once, neither went to a side, and what is behind was as dim all along. */
 async function turns(what: string, press: () => Promise<unknown>) {
-  const frames = await watch(press);
+  const { frames, shifts } = await watch(press);
+  const seen = (cards: Record<string, number>) => Object.values(cards).filter((high) => high > 0).length;
+  const onScreen = new Set(frames.flatMap(({ cards }) => Object.entries(cards).filter(([, high]) => high > 0).map(([name]) => name)));
+  const both = frames.some(({ cards }) => seen(cards) === 2) || together(shifts.filter(({ name }) => [...onScreen].some((one) => one === name || one.startsWith(`${name} `))));
   assert.deepEqual(frames.flatMap(({ aside }) => aside).slice(0, 5), [], `${what}: nothing goes to a side`);
   assert.ok(frames.every(({ veil }) => veil === 1), `${what}: what is behind stays as dim`);
-  const seen = (cards: Record<string, number>) => Object.values(cards).filter((high) => high > 0).length;
-  assert.ok(frames.some(({ cards }) => seen(cards) === 2), `${what}: one goes as the other comes`);
+  assert.ok(both, `${what}: one goes as the other comes (${shifts.map(({ name, from }) => `${name}@${Math.round(from)}`).join(", ") || "no shift"})`);
   assert.equal(seen(frames.at(-1)!.cards), 1, `${what}: one is left`);
 }
 
@@ -160,6 +184,8 @@ test("it follows the finger, and goes as it is thrown", async () => {
   await drag(70);
   await touch("touchEnd");
   await none();
+  // The drawer is gone before the window has come all the way back.
+  await waitFor(async () => !(await behind()).marked, { message: "nothing of it is left" });
 });
 
 /** Where the window is behind them, and whether anything of its going back is left on it. */

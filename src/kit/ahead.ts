@@ -1,4 +1,5 @@
 import { createElement, lazy, useEffect, useState, type ComponentType, type LazyExoticComponent } from "react";
+import { isMoving } from "../lib/windowMoves";
 
 type Module<Props> = { default: ComponentType<Props> };
 type Ahead<Props> = { Part: LazyExoticComponent<ComponentType<Props>>; get: () => Promise<unknown> };
@@ -41,17 +42,38 @@ if (typeof window !== "undefined") setTimeout(() => wordsShown(), FIRST_MS);
 /** What the person came to read is there: what is only for later may come. */
 export const sayWordsShown = () => wordsShown();
 
-/** Loads it once the window has nothing else to do, and never before its first words: it rests too while it waits for crewd. Away from what serves it, it is asked for again when it is drawn. */
+/** How long it will wait to be asked while the window is never idle. */
+const BY_MS = 1500;
+/** While a drawer is moving it looks again this soon, for the gap when that one has stopped. */
+const AGAIN_MS = 200;
+
+/** Loads it once the window has nothing else to do, and never before its first words: it rests too while it waits for crewd. A busy window does not put it off forever, and it waits out a drawer that is moving so the two are not drawn at once. Away from what serves it, it is asked for again when it is drawn. */
 export function useAhead({ get }: Pick<Ahead<never>, "get">) {
   useEffect(() => {
     let idle = 0;
+    let later = 0;
     let gone = false;
+    let deadline = 0;
+    const load = () => {
+      idle = 0;
+      later = 0;
+      if (gone) return;
+      // A moving drawer keeps its frames. Past the wait, it is drawn anyway: leaving it out is the next card coming up after the other has gone.
+      if (isMoving() && performance.now() < deadline) {
+        later = window.setTimeout(load, AGAIN_MS);
+        return;
+      }
+      void get().catch(() => {});
+    };
     void firstWords.then(() => {
-      if (!gone) idle = requestIdleCallback(() => void get().catch(() => {}));
+      if (gone) return;
+      deadline = performance.now() + BY_MS;
+      idle = requestIdleCallback(load, { timeout: BY_MS });
     });
     return () => {
       gone = true;
       cancelIdleCallback(idle);
+      window.clearTimeout(later);
     };
   }, [get]);
 }
