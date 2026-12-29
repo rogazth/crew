@@ -38,12 +38,14 @@ export function clearLine(stack: Stack, cards: readonly Card[]): number {
 export const mayPart = (stack: Stack, at: number, count: number, cards: readonly Card[]) =>
   !under(stack, at, (stack.height - PEEKS) * count + BETWEEN * (count - 1), cards);
 
-function seen(card: HTMLElement): Card[] {
+/** `over`: the right side, where it lies over the middle. What it covers of a card is not seen. */
+function seen(card: HTMLElement, over: Element | null | undefined): Card[] {
   const view = card.closest(".talk-view")?.getBoundingClientRect();
   if (!view || !card.checkVisibility({ visibilityProperty: true })) return [];
   const { left, right, top, bottom } = card.getBoundingClientRect();
-  const box = { left, right, top: Math.max(top, view.top), bottom: Math.min(bottom, view.bottom), view };
-  return box.top < box.bottom ? [box] : [];
+  const end = over && !over.contains(card) ? over.getBoundingClientRect().left : right;
+  const box = { left, right: Math.min(right, end), top: Math.max(top, view.top), bottom: Math.min(bottom, view.bottom), view };
+  return box.top < box.bottom && box.left < box.right ? [box] : [];
 }
 
 /**
@@ -59,11 +61,13 @@ export function keepClear(layer: HTMLElement, onParts: (may: boolean) => void): 
     const [first, ...rest] = notices();
     if (!first) return;
     const phone = matches(PHONE);
-    const listed = phone && layer.closest<HTMLElement>(".win")?.dataset.peek === "yes";
+    const win = layer.closest<HTMLElement>(".win");
+    const listed = phone && win?.dataset.peek === "yes";
+    const over = win?.dataset.panel === "over" ? win.querySelector(".win-panel") : null;
     const { left, right } = stack.getBoundingClientRect();
     const own: Stack = { left, right, at: layer.getBoundingClientRect().bottom, down: phone, height: first.offsetHeight + PEEKS };
     // The list of a phone lies over the chat.
-    const cards = listed ? [] : [...askCards].flatMap(seen);
+    const cards = listed ? [] : [...askCards].flatMap((card) => seen(card, over));
     const at = clearLine(own, cards);
     // What is up already glides there, and the first to come starts there.
     if (!shown) stack.style.transition = "none";
@@ -104,7 +108,7 @@ export function keepClear(layer: HTMLElement, onParts: (may: boolean) => void): 
   const leaveCards = onAskCards(watch);
   // A side that opens or closes moves them all without a change of size as it ends.
   const leaveFrame = useFrame.subscribe((now, before) => {
-    if (askCards.size > 0 && (now.moving !== before.moving || now.peek !== before.peek)) requestAnimationFrame(place);
+    if (askCards.size > 0 && (now.moving !== before.moving || now.peek !== before.peek || now.panelOver !== before.panelOver)) requestAnimationFrame(place);
   });
   watch();
   return () => {

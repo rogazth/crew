@@ -156,9 +156,10 @@ test("a bot's word on the way is news, and a subagent only when it asks: under t
   const helper = await waitFor(async () => (await ask<Session[]>("session_list", { workspaceId: app().id })).find(({ name, status }) => name === "Helper" && status === "idle"), { message: "it ended" });
   await toastsAre(crew, []);
   await write(ask, helper, app().path, "ask");
+  // It asks Planner and nobody else, who in Auto may not allow it: Planner asks the person, in its own chat.
+  await waitFor(async () => /on a card in your chat/.test((await boss.tool("send_message", { to: helper.id, decision: "allow" })).text), { message: "Planner asks for it" });
   await waitFor(async () => (await toasts(crew))[0] === "Planner: Helper wants to run: touch asked", { message: "the subagent's question is said" });
   await toast(crew, "Planner").first().click();
-  // Planner, in Auto, may not allow it. The person does, in Planner's chat.
   await chatOpen("Planner");
   await middle().getByRole("group", { name: "Run a command, for Helper" }).getByRole("button", { name: "Allow", exact: true }).and(crew.window.locator(":enabled")).click();
   await waitFor(async () => (await ask<Session[]>("session_list", { workspaceId: app().id })).find(({ id }) => id === helper.id)!.status !== "needs-input", { message: "the subagent goes on" });
@@ -362,10 +363,16 @@ test("a card that waits for an answer is never under them: they go over it, or t
   };
   // So narrow that the card and the notices share their side.
   await size(900, 800);
+  // It is left over the window by who had it there.
+  const hide = window.getByRole("button", { name: "Hide the right side" });
+  if (await hide.isVisible()) await hide.click();
+  await waitFor(async () => (await window.locator(".win").getAttribute("data-panel")) === "off", { message: "the right side is not over the middle" });
   const chat = await ask<Session>("session_create", { workspaceId: app().id, kind: "terminal", name: "Asker", provider: "claude", model: "", description: "", autonomy: "auto", worktree: null });
   await sidebar("Asker").click();
-  await write(ask, chat, app().path, "hello");
-  await window.locator(".win-main .chat:not([data-fresh])").waitFor();
+  // Longer than the view, so what comes last stands at the foot, where they are.
+  await writeFile(path.join(crew.home, "fake-claude-reply.txt"), Array.from({ length: 30 }, (_, n) => `Line ${n + 1}.`).join("\n\n"));
+  await write(ask, chat, app().path, "replyfile");
+  await window.locator(".win-main .chat").getByText("Line 30.", { exact: true }).waitFor();
   await status(chat, "idle");
 
   // One is up as the card comes, and glides there.
@@ -383,7 +390,10 @@ test("a card that waits for an answer is never under them: they go over it, or t
     look();
   });
   const from = Math.round((await rect(".notice")).bottom);
-  await write(ask, chat, app().path, "ask");
+  // So tall that a low window has no room for both.
+  const command = Array.from({ length: 6 }, (_, n) => `echo ${n + 1}`).join("\n");
+  await writeFile(path.join(crew.home, "fake-claude-asks.json"), JSON.stringify([{ tool: "Bash", input: { command, description: "Count to six" } }]));
+  await write(ask, chat, app().path, "asks");
   await window.locator(card).waitFor();
   await isAt(overCard, "it goes over the card");
   const to = Math.round((await rect(".notice")).bottom);
@@ -401,6 +411,13 @@ test("a card that waits for an answer is never under them: they go over it, or t
   assert.ok((await rect(card)).bottom <= (await rect(".notice")).top);
   await size(900, 800);
   await isAt(overCard, "it is over the card again");
+  await clear();
+  // Under the right side the card is not seen, and in nobody's way.
+  await window.getByRole("button", { name: "Show the right side" }).click();
+  await fail("Beside");
+  await isAt(overFoot, "it stands where it does");
+  await hide.click();
+  await isAt(overCard, "it is over the card once that is seen");
   await window.locator(card).getByRole("button", { name: "Deny", exact: true }).click();
   await window.locator(card).waitFor({ state: "detached" });
   await isAt(overFoot, "it is over the composer again");
