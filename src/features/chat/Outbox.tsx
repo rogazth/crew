@@ -38,7 +38,7 @@ export function Outbox({ sessionId, children }: { sessionId: string; children: R
   const steering = held.filter(({ queue }) => queue === "steering");
   const waiting = held.filter(({ queue }) => queue !== "steering");
   const going = out.filter(({ nonce, letterId }) => !landed.includes(nonce) && !letters.some(({ id }) => id === letterId));
-  const willWait = ({ during, waits }: Outgoing) => during === true && (waits === true || WAITS.has(provider));
+  const willWait = ({ during }: Outgoing) => during === true && WAITS.has(provider);
   const lettersOf = (some: ThreadLetter[]): One[] =>
     some.map((letter) => ({
       key: letter.id,

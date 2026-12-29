@@ -91,8 +91,8 @@ export function Writer({ sessionId, fresh }: { sessionId: string; fresh: boolean
     setAdding(false);
     field.current?.leave();
   };
-  const sendIt = (waits = false) => {
-    if (!off) sendWritten(sessionId, waits);
+  const sendIt = () => {
+    if (!off) sendWritten(sessionId);
   };
   const pick = (pick: Pick) => {
     if (pick.kind === "add" && pick.what === "routine") return newRoutineIn(sessionId);
@@ -140,7 +140,7 @@ export function Writer({ sessionId, fresh }: { sessionId: string; fresh: boolean
       // A phone's keyboard has no other way to go to the next line: there it is sent with its button.
       if ((altKey && !metaKey && !ctrlKey) || matches(PHONE)) return;
       event.preventDefault();
-      sendIt(metaKey || ctrlKey);
+      sendIt();
     } else if (key === "ArrowUp" && !shiftKey && !field.current!.words()) {
       const last = lastSent(sessionId);
       if (!last) return;

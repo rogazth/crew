@@ -6,7 +6,6 @@ import { canSend, draftOf, useDrafts } from "../../../state/drafts";
 import { useChat } from "../../../state/transcripts";
 import { useMedia } from "../../../kit/useMedia";
 import { PHONE } from "../../../lib/media";
-import { IS_MAC } from "../../../lib/platform";
 import { AccessChip } from "./AccessChip";
 import { AddMenu } from "./AddMenu";
 import type { Added } from "./adds";
@@ -43,7 +42,7 @@ function SendButton({ sessionId, off }: { sessionId: string; off: boolean }) {
   if (stopping && !working) setStopping(false);
   if (!working || !blank)
     return (
-      <button key="send" type="submit" aria-label="Send" data-tip={working ? `Send now, or ${IS_MAC ? "⌘↵" : "Ctrl+Enter"} to queue it` : "Send"} disabled={blank || off} className="write-send">
+      <button key="send" type="submit" aria-label="Send" data-tip="Send" disabled={blank || off} className="write-send">
         <Icon name="send" size={17} />
       </button>
     );

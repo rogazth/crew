@@ -41,8 +41,6 @@ export type Outgoing = {
   after: string | null;
   /** It was sent while the agent worked. */
   during?: boolean;
-  /** It is for once the answer ends, and does not go into it. */
-  waits?: boolean;
   /** What was in the field, when that is not `text` letter by letter: it is what comes back to it. */
   wrote?: Wrote;
 };
@@ -68,7 +66,7 @@ export const canSend = (draft: Pick<Draft, "text" | "files" | "extras">): boolea
 /** A file with no path was still going when the window went, and its bytes went with it. */
 type KeptFile = Omit<AttachedFile, "path"> & { path?: string };
 type KeptWords = { text: string; files: KeptFile[]; named: Mention[]; extras?: Extra[]; at: number };
-type KeptOut = KeptWords & Pick<Outgoing, "nonce" | "after" | "wrote" | "waits">;
+type KeptOut = KeptWords & Pick<Outgoing, "nonce" | "after" | "wrote">;
 /** What is kept of a chat: what is in its field, and `out`, the messages crewd has not said it has. */
 type Kept = KeptWords & { out: KeptOut[] };
 
@@ -96,7 +94,7 @@ export function keptOf({ text, files, named, extras = [], out }: Draft, at: numb
     // Blank words are none.
     ...words({ text: text.trim() ? text : "", files, named: text.trim() ? named : [], extras }),
     at,
-    out: out.filter((message) => !message.taken).map((message) => ({ ...words(message), at: message.at, nonce: message.nonce, after: message.after, ...(message.waits && { waits: true }), ...(message.wrote && { wrote: message.wrote }) })),
+    out: out.filter((message) => !message.taken).map((message) => ({ ...words(message), at: message.at, nonce: message.nonce, after: message.after, ...(message.wrote && { wrote: message.wrote }) })),
   };
 }
 
@@ -118,7 +116,7 @@ export function parseKept(raw: string | null | undefined): Kept | null {
     const kept = JSON.parse(raw ?? "null") as Kept | null;
     if (!kept || !holds(kept)) return null;
     // One from before messages were kept apart has none.
-    return { ...words(kept), out: list<KeptOut>(kept.out, (one) => holds(one) && typeof one.nonce === "string").map((one) => ({ ...words(one), nonce: one.nonce, after: one.after ?? null, ...(one.waits === true && { waits: true }), ...(typeof one.wrote?.text === "string" && { wrote: { text: one.wrote.text, named: list<Mention>(one.wrote.named, (who) => typeof who.at === "number"), ...extrasOf(one.wrote.extras) } }) })) };
+    return { ...words(kept), out: list<KeptOut>(kept.out, (one) => holds(one) && typeof one.nonce === "string").map((one) => ({ ...words(one), nonce: one.nonce, after: one.after ?? null, ...(typeof one.wrote?.text === "string" && { wrote: { text: one.wrote.text, named: list<Mention>(one.wrote.named, (who) => typeof who.at === "number"), ...extrasOf(one.wrote.extras) } }) })) };
   } catch {
     return null;
   }
@@ -229,7 +227,7 @@ async function readKept(sessionId: string): Promise<Outgoing[]> {
   if (!kept || gone.has(sessionId)) return [];
   localStorage.removeItem(hereOf(sessionId));
   putBack(sessionId, writtenOf(kept));
-  const back = kept.out.map((one): Outgoing => ({ ...writtenOf(one), nonce: one.nonce, after: one.after, at: one.at, problem: null, taken: false, ...(one.waits && { waits: true }), ...(one.wrote && { wrote: one.wrote }) }));
+  const back = kept.out.map((one): Outgoing => ({ ...writtenOf(one), nonce: one.nonce, after: one.after, at: one.at, problem: null, taken: false, ...(one.wrote && { wrote: one.wrote }) }));
   changeDraft(sessionId, ({ out }) => ({ out: [...back, ...out] }));
   return back;
 }
