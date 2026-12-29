@@ -685,7 +685,11 @@
     padding-inline: 16px;
   }
   /* The same over the talk, in the sheet's colour: twelve pixels, and the padding there is more, so the first line and the
-     last are whole. It stays under the head and clear of the composer. */
+     last are whole. It stays under the head, and under all of the composer: what is in the talk is over nothing outside it, so the line
+     the composer draws above its edge is not painted out. */
+  .talk {
+    isolation: isolate;
+  }
   .talk::before,
   .talk::after {
     position: absolute;
