@@ -3025,6 +3025,16 @@ def stopped():
     return True
 while True:
     kind, first = take()
+    # A file `orphan-notice` is work a process that died left running: the CLI
+    # first runs a turn of its own that says it never finished, as 2.1.357 does
+    # on `--resume`, and only then reads what it was sent.
+    orphan = os.path.join(HERE, "orphan-notice")
+    if os.path.exists(orphan):
+        os.remove(orphan)
+        out({"type": "system", "subtype": "task_notification", "task_id": "gone", "tool_use_id": "toolu_gone", "status": "stopped", "reason": "unfinished_at_resume", "summary": "Background shell command didn't finish before the previous session ended", "session_id": sid})
+        out({"type": "system", "subtype": "init", "session_id": sid, "model": "fake", "tools": []})
+        out({"type": "result", "subtype": "success", "is_error": False, "num_turns": 0, "result": "", "origin": {"kind": "task-notification"}, "session_id": sid, "total_cost_usd": 0, "usage": {}})
+        time.sleep(0.3)
     running[0] = True
     interrupted.clear()
     out({"type": "system", "subtype": "init", "session_id": sid, "model": "fake", "tools": [], "skills": ["prototype"], "mcp_servers": [{"name": "docs", "status": "connected", "source": "user"}, {"name": "sentry", "status": "needs-auth", "source": "project"}, {"name": "broken", "status": "failed", "source": "project"}, {"name": "late", "status": "connected", "source": "user"}]})
@@ -7765,6 +7775,7 @@ time.sleep(600)
         w.settle(&mid);
         w.heard(&lead, &mid);
         w.settle(&lead);
+        until("the first result", || letters_from(&w, &mid, "report") == 1);
         assert_eq!(letters_from(&w, &mid, "report"), 1, "the first turn had nothing running");
         let mid_caller = Caller::from_session(w.row(&mid));
         // It delegates, and carries on with a turn of its own while that runs.
@@ -10528,6 +10539,99 @@ time.sleep(600)
         w.turns.release(&mine.id);
     }
 
+    /// Resumed with work the last process left running, the CLI runs a turn of
+    /// its own before it reads Crew's message. Its `result` is not the end of
+    /// the turn: a subagent's would report nothing while it works. The same
+    /// if that turn began before the message was written, and Crew's took it.
+    #[test]
+    fn the_result_of_a_turn_the_cli_runs_before_reading_the_message_does_not_end_the_turn() {
+        for joined in [false, true] {
+            let w = world();
+            let parent = w.session("terminal", "shell", "full");
+            let (id, _) = w.claude(&parent, "one");
+            w.settle(&id);
+            assert_eq!(letters_from(&w, &id, "report"), 1);
+            std::fs::write(w.dir.join("orphan-notice"), "").unwrap();
+            if joined {
+                let bound = w.row(&id).provider_session_id.expect("bound");
+                let (host, id) = (w.turns.clone(), id.clone());
+                w.turns.test_before_message(move || {
+                    let init = json!({ "type": "system", "subtype": "init", "session_id": bound, "model": "fake", "tools": [] });
+                    host.on_agent_lines("agent-stdout", &id, vec![init.to_string()]);
+                });
+            }
+            w.call(&parent, "send_message", json!({ "to": id, "text": "two" })).expect("send");
+            until("the message was answered", || {
+                says(&w, &id, "report: two") && !w.turns.is_running(&id) && !w.turns.is_closing(&id)
+            });
+            w.settle(&id);
+            let ended = w.blocks(&id).iter().filter(|block| block.text == "Turn ended").count();
+            assert_eq!((letters_from(&w, &id, "report"), ended), (2, 2), "joined: {joined}");
+        }
+    }
+
+    /// Several works that end together each get a turn of the CLI's own, and it
+    /// closes all but the last without a word: those report nothing, not the
+    /// last result again, and what the last one says goes up once.
+    #[test]
+    fn turns_the_cli_closes_without_a_word_do_not_report_the_last_result_again() {
+        let w = world();
+        let parent = w.session("terminal", "shell", "full");
+        let (id, _) = w.claude(&parent, "one");
+        w.settle(&id);
+        until("the first report", || letters_from(&w, &id, "report") == 1);
+        let rest = || until("it rests", || !w.turns.is_running(&id) && !w.turns.is_closing(&id));
+        let say = |said: Option<&str>| {
+            let mut lines =
+                vec![json!({ "type": "system", "subtype": "init", "session_id": "s", "model": "fake", "tools": [] }).to_string()];
+            if let Some(text) = said {
+                lines.push(json!({ "type": "assistant", "message": { "id": "mine", "role": "assistant", "content": [{ "type": "text", "text": text }] }, "session_id": "s" }).to_string());
+            }
+            lines.push(json!({ "type": "result", "subtype": "success", "is_error": false, "num_turns": 0, "result": said.unwrap_or_default(), "origin": { "kind": "task-notification" }, "session_id": "s", "usage": {} }).to_string());
+            w.turns.on_agent_lines("agent-stdout", &id, lines);
+        };
+        rest();
+        for _ in 0..3 {
+            say(None);
+            rest();
+            assert_eq!(w.row(&id).status, "idle");
+        }
+        assert_eq!(letters_from(&w, &id, "report"), 1, "a turn with nothing in it reported");
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "report: one");
+        say(Some("the work ended"));
+        until("its words went up", || letters_from(&w, &id, "report") == 2);
+        rest();
+        assert_eq!(w.wait(&parent, &id, json!({}))["sessions"][0]["result"], "the work ended");
+    }
+
+    /// The CLI starts a turn by itself once the last one has left `running`
+    /// and before its end is told: the end does not leave the session idle
+    /// over a turn that works.
+    #[test]
+    fn a_turn_the_cli_starts_while_the_last_one_settles_leaves_the_session_working() {
+        let w = world();
+        let mine = users_claude(&w);
+        let began = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (host, id, hooked) = (w.turns.clone(), mine.id.clone(), began.clone());
+        w.turns.test_before_settle(move || {
+            let init = json!({ "type": "system", "subtype": "init", "session_id": "s", "model": "fake", "tools": [] });
+            host.on_agent_lines("agent-stdout", &id, vec![init.to_string()]);
+            hooked.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        w.type_to(&mine, "one", None, None);
+        until("the CLI's own turn shows as working", || {
+            began.load(std::sync::atomic::Ordering::SeqCst)
+                && !w.turns.is_closing(&mine.id)
+                && w.row(&mine.id).status == "working"
+        });
+        assert!(w.turns.is_running(&mine.id));
+        let result = json!({ "type": "result", "subtype": "success", "is_error": false, "result": "", "origin": { "kind": "task-notification" }, "session_id": "s", "usage": {} });
+        w.turns.on_agent_lines("agent-stdout", &mine.id, vec![result.to_string()]);
+        until("it ended", || !w.turns.is_running(&mine.id) && !w.turns.is_closing(&mine.id));
+        assert_eq!(w.settle(&mine.id).status, "done");
+        w.turns.release(&mine.id);
+    }
+
     /// Work that reports the moment the turn answers: the CLI's own turn starts
     /// while Crew is still ending the one before, and is taken all the same.
     #[test]
@@ -12140,6 +12244,7 @@ time.sleep(600)
         // With nothing running there is nothing to interrupt, and the text still goes.
         let idle = w.call(&other, "interrupt_session", json!({ "session": id })).expect("idle");
         assert_eq!(idle["interrupted"], false, "{idle}");
+        until("the turn is written", || !w.turns.is_settling(&id));
         let idle = w.call(&other, "interrupt_session", json!({ "session": id, "text": "and then this" })).expect("idle text");
         assert_eq!((idle["interrupted"].clone(), idle["delivery"].clone()), (json!(false), json!("started")), "{idle}");
         w.settle(&id);

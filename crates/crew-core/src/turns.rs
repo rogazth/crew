@@ -710,6 +710,14 @@ fn woken(live: &mut ClaudeLive, events: &mut Vec<HarnessEvent>) {
         .push(HarnessEvent::SessionNote { message: std::mem::take(&mut live.woken_by).join(", "), kind: Some(NoteKind::Quiet) });
 }
 
+/// Whether a `result` closes a turn the CLI started by itself on what its
+/// background work reported. Resumed after a process that died with work
+/// running, it opens with one that says the work never finished, before it
+/// reads what Crew wrote.
+fn of_the_clis_own_turn(rec: &Map<String, Value>) -> bool {
+    rec.get("origin").and_then(|origin| origin.get("kind")).and_then(Value::as_str) == Some("task-notification")
+}
+
 /// One Claude Code process and the conversation it carries. What lives as long
 /// as the process is the conversation's id, the request counters, the control
 /// calls in flight, the stderr tail, the launch settings, and what it runs in
@@ -747,6 +755,11 @@ struct ClaudeLive {
     /// its outcome (`turn_tx` empty) it is waiting for the turn of Crew's that
     /// was being started when it began: that turn takes it over.
     self_started: bool,
+    /// Whether the message the running turn was started with was read, as its
+    /// echo says. Until then a `result` may be of a turn the CLI started by
+    /// itself ahead of it (see [`of_the_clis_own_turn`]). A turn the CLI
+    /// started has no message to wait for.
+    read: bool,
     /// Control requests Crew sent and waits on, by request id.
     calls: HashMap<String, Sender<Result<Value, String>>>,
     next_ui: u64,
@@ -831,6 +844,7 @@ impl ClaudeLive {
             held: false,
             wakes: false,
             self_started: false,
+            read: false,
             calls: HashMap::new(),
             next_ui: 1,
             next_control: 1,
@@ -879,6 +893,7 @@ impl ClaudeLive {
         self.muted_init = false;
         self.held = false;
         self.self_started = self_started;
+        self.read = self_started;
         self.active = true;
         self.saw_output = false;
         self.turn_tx = turn_tx;
@@ -1023,6 +1038,10 @@ pub struct TurnHost {
     /// Child turns out of `running` that have not yet written how they ended:
     /// a waiter must not take that gap for a session with nothing to report.
     settling: Arc<Mutex<HashSet<String>>>,
+    /// The turns out of `running` whose end is still being told, by session:
+    /// one the CLI starts by itself meanwhile is watched only after it, so that
+    /// the status it sets is the last.
+    closing: Arc<Mutex<HashMap<String, Closing>>>,
     /// The names asked for and looked for (see [`naming`]).
     naming: Arc<naming::Naming>,
     /// The overnight tidy-up of the bots' memory (see [`dreaming`]).
@@ -1034,6 +1053,18 @@ pub struct TurnHost {
     /// matter of milliseconds.
     #[cfg(test)]
     before_message: Arc<Mutex<Option<Hook>>>,
+    /// Runs once, as a turn that has left `running` is about to be settled.
+    #[cfg(test)]
+    before_settle: Arc<Mutex<Option<Hook>>>,
+}
+
+/// The end of a session's turn while it is told. More than one is told at once
+/// when the queue's turn ends before the one that started it has closed.
+#[derive(Default)]
+struct Closing {
+    ends: u32,
+    /// The outcome of the turn the CLI started by itself meanwhile.
+    adopted: Option<oneshot::Receiver<TurnOutcome>>,
 }
 
 /// What a test runs at a point of a turn's own choosing.
@@ -1100,11 +1131,14 @@ impl TurnHost {
             resuming: Arc::new(Mutex::new(HashSet::new())),
             usage_levels: Arc::new(Mutex::new(HashMap::new())),
             settling: Arc::new(Mutex::new(HashSet::new())),
+            closing: Arc::new(Mutex::new(HashMap::new())),
             naming: Arc::default(),
             dreaming: Arc::default(),
             browser_access: Arc::default(),
             #[cfg(test)]
             before_message: Arc::new(Mutex::new(None)),
+            #[cfg(test)]
+            before_settle: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -3572,6 +3606,7 @@ impl TurnHost {
             if driven(&row) == Some(Driven::Child) {
                 self.settling.lock().unwrap_or_else(|e| e.into_inner()).insert(session_id.clone());
             }
+            self.closing.lock().unwrap_or_else(|e| e.into_inner()).entry(session_id.clone()).or_default().ends += 1;
             running.remove(&session_id);
             self.user_turns.lock().unwrap_or_else(|e| e.into_inner()).remove(&session_id);
             self.claim_unclaimed(&mut running, &session_id)
@@ -3579,9 +3614,14 @@ impl TurnHost {
         // Taken after the turn is out of `running`, so a Send now that comes
         // either side of it finds it ended or finds the flag.
         let sent_now = self.sending_now.lock().unwrap_or_else(|e| e.into_inner()).remove(&session_id);
+        #[cfg(test)]
+        if let Some(hook) = self.before_settle.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            hook();
+        }
         // This turn settles first, so the status the adopted one sets is the
         // last; the queue waits for that one's end.
         self.settle_turn(&row, outcome, sent_now);
+        let adopted = adopted.or(self.closed(&session_id));
         if self.settling.lock().unwrap_or_else(|e| e.into_inner()).remove(&session_id) {
             self.signal.notify();
         }
@@ -3589,6 +3629,31 @@ impl TurnHost {
             self.watch_adopted(&row, rx);
         }
         self.watch_title(&row);
+    }
+
+    /// The end of a turn has been told. A turn the CLI started by itself
+    /// meanwhile, for the last end being told to watch.
+    fn closed(&self, session_id: &str) -> Option<oneshot::Receiver<TurnOutcome>> {
+        let mut closing = self.closing.lock().unwrap_or_else(|e| e.into_inner());
+        let state = closing.get_mut(session_id)?;
+        state.ends -= 1;
+        if state.ends > 0 {
+            return None;
+        }
+        closing.remove(session_id)?.adopted
+    }
+
+    /// Whether to watch now a turn the CLI started by itself, which is in
+    /// `running` already: while the end of the one before is being told, that
+    /// end watches it once it is done.
+    fn watch_now(&self, session_id: &str, rx: oneshot::Receiver<TurnOutcome>) -> Option<oneshot::Receiver<TurnOutcome>> {
+        match self.closing.lock().unwrap_or_else(|e| e.into_inner()).get_mut(session_id) {
+            Some(state) => {
+                state.adopted = Some(rx);
+                None
+            }
+            None => Some(rx),
+        }
     }
 
     /// A provider that died mid-turn with nobody asking (`on_agent_exit`).
@@ -4178,8 +4243,17 @@ impl TurnHost {
                 self.transcripts.append_system(id, &format!("Stopped by {by}"), NoteKind::Note);
                 ("exited", format!("stopped by {by}"), "exited")
             }
+            // One the CLI started by itself and closed without a word, as it does
+            // with all but the last of several works that end together: nothing
+            // happened for anyone to hear, and the last result stands.
+            (TurnOutcome::Completed, None) if self.transcripts.read(id, crate::session_events::said_nothing) => {
+                self.transcripts.set_status(id, "idle", None);
+                self.transcripts.flush(id);
+                self.drain_mailbox(id);
+                return;
+            }
             (TurnOutcome::Completed, None) => {
-                self.transcripts.append_system(id, "Turn ended", NoteKind::Quiet);
+                self.transcripts.append_system(id, crate::session_events::TURN_ENDED, NoteKind::Quiet);
                 ("turn", "completed".to_string(), "idle")
             }
             // Not a subagent's (`limited`): its parent starts its next turn.
@@ -4301,8 +4375,13 @@ impl TurnHost {
     ) {
         let id = session.id.as_str();
         let cursor = self.transcripts.len(id) as i64;
-        let (_, report) = self.transcripts.since(id, cursor as usize);
-        let report = if kind == "needs-input" { String::new() } else { report };
+        let report = match kind {
+            "needs-input" => String::new(),
+            // Its own words alone: one the CLI started by itself has no
+            // message before it to tell them from the last turn's.
+            "turn" => self.transcripts.read(id, |blocks| crate::session_events::report(crate::session_events::last_turn(blocks))),
+            _ => self.transcripts.read(id, crate::session_events::report),
+        };
         // Its turn is over: that it was compacting is old news.
         if let (Some(parent), true) = (session.parent_id.as_deref(), kind != "needs-input") {
             let _ = mailbox::dispose_notices(&self.store, parent, id);
@@ -4576,6 +4655,12 @@ impl TurnHost {
         self.running.lock().unwrap_or_else(|e| e.into_inner()).contains(session_id)
     }
 
+    /// Whether the end of a turn of the session's is still being told.
+    #[cfg(test)]
+    pub(crate) fn is_closing(&self, session_id: &str) -> bool {
+        self.closing.lock().unwrap_or_else(|e| e.into_inner()).contains_key(session_id)
+    }
+
     /// Whether a child's turn has ended but its event is not written yet.
     pub fn is_settling(&self, session_id: &str) -> bool {
         self.settling.lock().unwrap_or_else(|e| e.into_inner()).contains(session_id)
@@ -4792,7 +4877,7 @@ impl TurnHost {
                 let (tx, rx) = oneshot::channel();
                 live.begin_turn(Some(tx), true);
                 running.insert(session_id.to_string());
-                Some(rx)
+                self.watch_now(session_id, rx)
             }
         };
         self.idle.lock().unwrap_or_else(|e| e.into_inner()).remove(session_id);
@@ -4905,6 +4990,7 @@ impl TurnHost {
             // CLI starts on it next, and that turn's end is this one's.
             if live.unclaimed() {
                 live.turn_tx = Some(tx);
+                live.read = false;
             } else {
                 live.begin_turn(Some(tx), false);
             }
@@ -5922,8 +6008,14 @@ impl TurnHost {
                 // A steer Claude has just taken in: it goes in the transcript
                 // here, where the model read it, whether in the turn it was
                 // written into or in the one the CLI starts by itself on a
-                // steer a turn left unread.
+                // steer a turn left unread. Whichever it is, the turn's own
+                // message was written before it. One of images alone has no
+                // text to tell it by.
+                if live.active && rec.get("isReplay").and_then(Value::as_bool) == Some(true) {
+                    live.read = true;
+                }
                 if live.active && crate::providers::claude::replayed_text(&rec).is_some() {
+                    live.read = true;
                     let matched = echoed_steers(&live.steers, &rec);
                     if !matched.is_empty() {
                         // Taken in the order they were replayed in; the rest stay, in theirs.
@@ -5962,7 +6054,17 @@ impl TurnHost {
                         events.push(HarnessEvent::ToolFiles { call_id: result.tool_use_id, files });
                     }
                 }
+            } else if type_name.as_deref() == Some("result")
+                && live.active
+                && !live.read
+                && !live.cancelled
+                && of_the_clis_own_turn(&rec)
+            {
+                // The CLI went first with a turn of its own: Crew's message is
+                // still to be read, and the turn goes on until its answer.
+                tracing::info!(session_id, "claude.result.not_the_turns");
             } else if type_name.as_deref() == Some("result") && live.active {
+                live.read = true;
                 // Only a turn that is running has a result: one that comes
                 // with none (a late answer from a turn already settled, on a
                 // process kept between turns) is nobody's to end.
@@ -6553,6 +6655,11 @@ impl TurnHost {
         let applied = Arc::new(Applied::default());
         self.transcripts.set_events(applied.clone());
         applied
+    }
+
+    /// Runs `hook` once, as the next turn to end is about to be settled.
+    pub(crate) fn test_before_settle(&self, hook: impl FnOnce() + Send + 'static) {
+        *self.before_settle.lock().unwrap() = Some(Box::new(hook));
     }
 
     /// Runs `hook` once, as the next Claude turn is about to write its message.

@@ -1124,7 +1124,7 @@ impl TurnHost {
                 let (tx, rx) = oneshot::channel();
                 live.begin_turn(Some(tx), true);
                 running.insert(session_id.to_string());
-                Some(rx)
+                self.watch_now(session_id, rx)
             }
         };
         self.idle.lock().unwrap_or_else(|e| e.into_inner()).remove(session_id);

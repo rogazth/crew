@@ -191,6 +191,33 @@ pub fn mark_seen(store: &Store, session_id: &str, cursor: i64) -> Result<(), Str
     Ok(())
 }
 
+/// The quiet line that closes a subagent's turn.
+pub const TURN_ENDED: &str = "Turn ended";
+
+/// Whether a block is the line that closes a subagent's turn.
+fn closes(block: &Block) -> bool {
+    block.role == BlockRole::System
+        && block.kind == Some(crew_protocol::NoteKind::Quiet)
+        && matches!(block.text.as_str(), TURN_ENDED | "Stopped")
+}
+
+/// What comes after the last line that closed a turn: the turn still open.
+fn open_turn(blocks: &[Block]) -> &[Block] {
+    &blocks[blocks.iter().rposition(closes).map_or(0, |at| at + 1)..]
+}
+
+/// The blocks of the turn that ends the transcript, whose closing line is
+/// written already.
+pub fn last_turn(blocks: &[Block]) -> &[Block] {
+    open_turn(blocks.split_last().filter(|(last, _)| closes(last)).map_or(blocks, |(_, rest)| rest))
+}
+
+/// Whether the turn that ends the transcript, whose closing line is not
+/// written yet, has nothing in it: no message to it, none of its own, no work.
+pub fn said_nothing(blocks: &[Block]) -> bool {
+    open_turn(blocks).iter().all(|block| block.role == BlockRole::System && block.letter_id.is_none())
+}
+
 /// The final message of the turn that ends the transcript: the last assistant
 /// text after the last thing somebody said to it. Empty when the turn said
 /// nothing.
