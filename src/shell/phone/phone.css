@@ -274,6 +274,10 @@
       flex: none;
     }
   }
+  /* What is past its edge is said over the line of the system, which has the finger there. */
+  .win-list ~ div > button {
+    margin-bottom: var(--safe-foot);
+  }
 }
 
 /* The list as it was left, over the window while that gets ready (lastList.ts). */
@@ -470,6 +474,9 @@
   }
   .chat-under {
     padding: 8px 8px calc(8px + var(--safe-foot));
+  }
+  .chat:not([data-fresh]) > .chat-foot:not(:empty) {
+    padding-bottom: max(12px, var(--safe-foot));
   }
   /* The line of what was done stays as it is, and takes a finger past its edges, over the room of the row that is next. Open, its lines are one
      under the other: each is as high itself. */
