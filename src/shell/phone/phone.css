@@ -24,6 +24,10 @@
     line-height: 22px;
     -webkit-touch-callout: none;
   }
+  /* A link or a picture held does not come off the page after the finger. */
+  :is(a, img) {
+    -webkit-user-drag: none;
+  }
   /* A press is said more than what is only pointed at, and at once: what goes slowly is the way back (press.ts). */
   [data-held] {
     --hover: var(--press);
