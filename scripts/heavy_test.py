@@ -40,10 +40,23 @@ class Plan(unittest.TestCase):
     def test_one_that_waits_for_others_memory_holds_nobody_back(self):
         self.assertEqual(self.starts([job(1, 9), job(2, 1)], 5, now=9999), [2])
 
-    def test_one_e2e_and_only_in_its_turn(self):
-        self.assertEqual(self.starts([job(1, kind="e2e")], 12), [])
-        self.assertEqual(self.starts([job(1, kind="e2e", turn=True)], 12), [1])
-        self.assertEqual(self.starts([job(1, kind="e2e", started=1), job(2, kind="e2e", turn=True), job(3)], 12), [3])
+    def test_two_e2e_and_one_at_most_without_its_turn(self):
+        e2e = lambda id, **has: job(id, kind="e2e", **has)
+        self.assertEqual(self.starts([e2e(1), e2e(2)], 12), [1])
+        self.assertEqual(self.starts([e2e(1), e2e(2, turn=True), e2e(3)], 12), [2, 1])
+        self.assertEqual(self.starts([e2e(1, started=1), e2e(2, turn=True), e2e(3)], 12), [2])
+        self.assertEqual(self.starts([e2e(1, started=1), e2e(2), job(3)], 12), [3])
+        self.assertEqual(self.starts([e2e(1, started=1, turn=True), e2e(2)], 12), [2])
+
+    def test_what_the_older_queue_runs_is_one_of_the_two(self):
+        e2e = lambda id, **has: job(id, kind="e2e", **has)
+        self.assertEqual(self.starts([e2e(1), e2e(2)], 12, older=True), [1])
+        self.assertEqual(self.starts([e2e(1, started=1), e2e(2)], 12, older=True), [])
+
+    def test_alone_waits_for_its_turn_and_for_every_e2e(self):
+        self.assertEqual(self.starts([job(1, kind="alone")], 12), [])
+        self.assertEqual(self.starts([job(1, kind="alone", turn=True), job(2, kind="e2e", started=1)], 12), [])
+        self.assertEqual(self.starts([job(1, kind="alone", started=1, turn=True), job(2, kind="e2e")], 12), [])
 
     def test_an_e2e_is_what_runs_them_not_what_names_one(self):
         runs = ["npm run e2e", "npm run e2e -- notices.test", "npm run -s e2e", "node scripts/e2e.mjs smoke", "/usr/bin/node /a/scripts/e2e.mjs",
@@ -133,16 +146,42 @@ class Live(unittest.TestCase):
         one.kill()
         self.assertEqual(two.wait(15), 0)
 
-    def test_an_e2e_takes_its_turn_in_the_older_queue(self):
-        older = subprocess.Popen(["flock", "-o", f"{self.at}/old", "sleep", "74.1"])
+    def test_with_the_older_queue_there_are_never_three_e2e(self):
+        def e2e(word):
+            return self.start("--mem", "1G", "--e2e", "--", "sleep", word)
+
+        def older(word):
+            self.began.append(subprocess.Popen(["flock", "-o", f"{self.at}/old", "sleep", word], stdout=subprocess.PIPE))
+            return self.began[-1]
+
+        def end(word):
+            subprocess.run(["pkill", "-f", f"^sleep {word}$"])
+
+        self.addCleanup(subprocess.run, ["pkill", "-f", r"^sleep 74\.[1-5]$"])
+        older("74.1")
         self.eventually(lambda: self.lives("74.1"))
-        e2e = self.start("--mem", "1G", "--", "echo", "npm run e2e")
-        self.assertEqual(self.run_("--mem", "1G", "--", "true")[1], 0)
-        self.assertIsNone(e2e.poll())
-        older.kill()
-        older.wait()
-        subprocess.run(["pkill", "-f", "^sleep 74.1$"])
-        self.assertEqual(e2e.wait(15), 0)
+        e2e("74.2")
+        self.eventually(lambda: self.lives("74.2"))
+        older("74.3")
+        time.sleep(0.2)
+        e2e("74.4")
+        time.sleep(1.5)
+        self.assertFalse(self.lives("74.4"))
+        # 74.2 started without its turn. When that comes it leaves it to the next, and there are two again.
+        end("74.1")
+        self.eventually(lambda: self.lives("74.3"))
+        time.sleep(1.5)
+        self.assertFalse(self.lives("74.4"))
+        end("74.3")
+        self.eventually(lambda: self.lives("74.4"))
+        self.assertTrue(self.lives("74.2"))
+        older("74.5")
+        time.sleep(1)
+        self.assertFalse(self.lives("74.5"))
+        end("74.2")
+        end("74.4")
+        self.eventually(lambda: self.lives("74.5"))
+        end("74.5")
 
     def test_only_its_own_is_stopped(self):
         one = self.start("--mem", "100M", "--", "sleep", "75.1", CREW_TOKEN="a")

@@ -8,15 +8,15 @@
 It starts once the memory it asks for fits beside what the others were promised and 3 GB stay free for the person. First come,
 first served, but what fits goes past what does not. Once that one has waited five minutes, only what ends by its --max before it
 could start, so an honest --max gets in sooner; after fifteen, nothing does. At most 16 of the 20 threads are
-given out, and one e2e runs at a time: they fail by the clock. --e2e says so of a script that runs them (`npm run e2e` is known
+given out, and two e2e run at a time: they fail by the clock. --e2e says so of a script that runs them (`npm run e2e` is known
 by itself). --alone runs with nothing beside it: for what measures.
 
 It runs in a systemd scope of its own, with that memory as its cap and no swap. When it ends, runs out of time, goes over its
 cap or whoever asked for it dies, everything it started is ended with it: never leave anything in the background in there.
 Exit: its own, 124 out of time, 137 over its memory, 143 stopped.
 
-The older queue, `flock /tmp/crew-pesado.lock`, still runs beside this one. An e2e and --alone stand in it too, so none of them
-ever meets one of it; its other work counts for what it uses.
+The older queue, `flock /tmp/crew-pesado.lock`, still runs beside this one, and what it runs counts as an e2e. --alone waits for its turn in
+it. Of two e2e one at most is there without that turn, so what comes next in the older queue is never the third.
 """
 import argparse, fcntl, hashlib, json, os, re, select, shutil, signal, subprocess, sys, threading, time
 
@@ -26,6 +26,7 @@ FLOOR = 3 * GB
 #: Of 20: the window and the agents have the rest.
 CPUS = 16
 E2E_CPUS = 6
+E2E_AT_ONCE = 2
 #: tsc, eslint and vitest use two; a build of ours was never seen to use more than three.
 CARGO_CPUS = 4
 #: How long the small go past the one that does not fit. From then on only those that end, by their --max, before it could start;
@@ -101,10 +102,12 @@ def plan(jobs, free, older, now):
             why = "one that runs alone"
         elif held and now + job["max"] > before:
             why = f"#{held}, which has waited longer"
-        elif job["kind"] != "work" and not job["turn"]:
+        elif job["kind"] == "alone" and not job["turn"]:
             why, helped = "its turn in the older queue", False
-        elif job["kind"] == "e2e" and any(other["kind"] == "e2e" for other in beside):
-            why, helped = "the e2e that runs", False
+        elif job["kind"] == "e2e" and sum(other["kind"] == "e2e" for other in beside) + older >= E2E_AT_ONCE:
+            why, helped = "one of the e2e that run", False
+        elif job["kind"] == "e2e" and not job["turn"] and any(other["kind"] == "e2e" and not other["turn"] for other in beside):
+            why, helped = "its turn in the older queue, or the e2e that runs without it", False
         elif job["kind"] == "alone" and beside:
             why = "the others to end"
         elif job["mem"] > room:
@@ -231,13 +234,16 @@ class Stopped(Exception):
     pass
 
 
-def stand_in_older(got):
-    """Takes the older lock after those in line for it, in a thread of its own since that may be long. It is let go with this process."""
+def stand_in_older(got, left):
+    """Takes the older lock after those in line for it, in a thread of its own since that may be long. It is let go with this process,
+    or as soon as it comes to one that has left the line."""
     lock = open(OLD_LOCK, "a")
 
     def wait():
         fcntl.flock(lock, fcntl.LOCK_EX)
         got.set()
+        if left.is_set():
+            fcntl.flock(lock, fcntl.LOCK_UN)
 
     threading.Thread(target=wait, daemon=True).start()
     return lock
@@ -272,9 +278,9 @@ def run(args):
         job["id"] = state.next_id()
         state.write(job)
     try:
-        turn = threading.Event()
+        turn, left = threading.Event(), threading.Event()
         if kind != "work":
-            standing = stand_in_older(turn)  # noqa: F841 Held while this process lives.
+            standing = stand_in_older(turn, left)
         told = 0
         while True:
             with State() as state:
@@ -289,6 +295,10 @@ def run(args):
                 told = time.time()
                 say(f"#{job['id']} waits for {waits[job['id']]} ({lasted(told - asked)})")
             time.sleep(LOOK)
+        if kind != "work" and not job["turn"]:
+            left.set()
+            if turn.is_set():
+                fcntl.flock(standing, fcntl.LOCK_UN)
         return carry_out(job, args, command)
     except Stopped:
         say(f"#{job['id']} stopped")

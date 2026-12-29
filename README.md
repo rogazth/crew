@@ -102,7 +102,7 @@ npm run web:design                  # the same profile in a browser, no Electron
 node scripts/shot.mjs               # a screenshot of the chat; SHOT=routines|history for the others
 ```
 
-When several agents build and test on one computer, each heavy command goes through `scripts/heavy --mem 3G --max 10m -- cargo build -p crewd` (Linux): it starts when that memory is free beside what the others were promised, one e2e at a time, under a cap of its own, and nothing it started outlives it. `scripts/heavy status` says who runs and who waits, `scripts/heavy stop <id>` ends yours.
+When several agents build and test on one computer, each heavy command goes through `scripts/heavy --mem 3G --max 10m -- cargo build -p crewd` (Linux): it starts when that memory is free beside what the others were promised, two e2e at a time, under a cap of its own, and nothing it started outlives it. `scripts/heavy status` says who runs and who waits, `scripts/heavy stop <id>` ends yours.
 
 `npm run app` runs everything on one computer. To keep the code and the runtime on another machine and only open the native window on a Mac, run `npm run app:host` in that machine's checkout, and on the Mac:
 
