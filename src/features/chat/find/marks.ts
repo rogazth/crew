@@ -29,7 +29,7 @@ const sameRange = (a: AbstractRange, b: AbstractRange) =>
   a.startContainer === b.startContainer && a.startOffset === b.startOffset && a.endContainer === b.endContainer && a.endOffset === b.endOffset;
 
 /** Where a message has its own words: not the hour, a file's name or what a call printed. */
-const WORDS = ".talk-fill, .talk-text > .md, .talk-thought, .talk-note, :is(.chat-line, .talk-work) > .truncate";
+const WORDS = ".talk-fill, .talk-text > .md, .talk-thought, .talk-note, .chat-line > .truncate, .step-title, .step-detail";
 const isShut = (node: Node) => node instanceof Element && node.matches("button, svg, input, [aria-hidden=true], [data-unsaid]");
 
 /** The words found in what a message shows. `folded`: only those in the line it is folded into, where they may be cut. */

@@ -394,7 +394,7 @@ button.talk-work {
 button.talk-work:hover {
   background: var(--on);
 }
-.talk-work:has(> .step-tile, > span > .step-tile) {
+.talk-work:has(> .step-tile) {
   max-width: calc(100% + 13px); /* 3 out on the left and 10 on the right: more, and the chat goes sideways on a phone */
   padding-left: 3px;
   margin-left: -3px;
@@ -411,6 +411,60 @@ button.talk-work:hover {
   background: var(--raised);
   box-shadow: var(--lift);
   color: var(--t2);
+
+  .swap > span {
+    display: grid;
+    place-items: center;
+  }
+}
+/* A step in its words: what it was, and what there was to it. In the line of its work that goes after, and is the first to give way. */
+.step-words {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 8px;
+  white-space: nowrap;
+}
+.step-head {
+  display: flex;
+  min-width: 0;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 8px;
+}
+.step-title {
+  min-width: 0;
+  color: var(--t1);
+}
+.step-detail {
+  min-width: 0;
+  flex: 0 9999 auto;
+  color: var(--t3);
+}
+/* How it ended, when it was not well. */
+.step-ended {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--t2);
+
+  &::before {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--bad);
+    content: "";
+  }
+  &[data-state="stopped"]::before {
+    background: var(--warn);
+  }
+}
+.work-end {
+  flex: none;
+  color: var(--t3);
+  font-variant-numeric: tabular-nums;
 }
 /* One thing takes the place of another: this one comes from under as that one goes. */
 .swap {
@@ -452,7 +506,6 @@ button.talk-work:hover {
 .talk-steps {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 4px;
 }
 
 .chat-line {
@@ -488,15 +541,86 @@ button.chat-line {
 .chat-line + .chat-opened {
   padding-left: 24px;
 }
-/* All it did of one kind, in a line with its tile. What it opens is under its words. */
-.chat-chapter {
-  min-height: 28px;
+/* All it did, one under the other on a rail, with the part each took of the time of all. */
+.talk-steps {
+  --rail: color-mix(in srgb, var(--faint) 60%, transparent);
 }
-.chat-chapter + .chat-opened {
-  padding: 2px 0 8px 31px;
+.step-line {
+  position: relative;
+  width: 100%;
+  padding-block: 6px;
+
+  .step-words {
+    flex: 1;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+  }
+  .step-detail {
+    font-size: 12.5px;
+    line-height: 17px;
+  }
+  /* The rail, from a tile to the next. */
+  &::before {
+    position: absolute;
+    inset: 0 auto 0 10.5px;
+    width: 1px;
+    background:
+      linear-gradient(var(--rail-over, var(--rail)), var(--rail-over, var(--rail))) top / 1px calc(50% - 13px) no-repeat,
+      linear-gradient(var(--rail-under, var(--rail)), var(--rail-under, var(--rail))) bottom / 1px calc(50% - 13px) no-repeat;
+    content: "";
+  }
 }
-.talk-work + .chat-opened:has(> .talk-steps) {
+.talk-steps > li:first-child > .step-line {
+  --rail-over: transparent;
+}
+.talk-steps > li:last-child > .step-line {
+  --rail-under: transparent;
+}
+.talk-steps > li:not(:last-child) > .step-line + .chat-opened {
+  background: linear-gradient(var(--rail), var(--rail)) 10.5px 0 / 1px 100% no-repeat;
+}
+.step-line + .chat-opened {
+  padding: 2px 0 10px 31px;
+}
+.step-bar {
+  display: flex;
+  width: 112px;
+  height: 3px;
+  flex: none;
+  border-radius: 2px;
+  background: var(--on);
+
+  /* Nobody knows how long, or it is not over. */
+  &:empty {
+    background: none;
+  }
+  > i {
+    width: max(3px, calc(var(--part) * 100%));
+    margin-left: min(calc(var(--from) * 100%), calc(100% - 3px));
+    border-radius: inherit;
+    background: var(--t3);
+  }
+}
+.step-time {
+  width: 58px;
+  flex: none;
+  font-size: 12.5px;
+  text-align: right;
+  color: var(--t3);
+  font-variant-numeric: tabular-nums;
+}
+.step-earlier {
   padding-left: 31px;
+  color: var(--t3);
+}
+@container chat (max-width: 520px) {
+  .step-bar {
+    width: 44px;
+  }
+  .step-time {
+    width: 50px;
+  }
 }
 .talk-output + .talk-output {
   margin-top: 6px;

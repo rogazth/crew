@@ -244,12 +244,11 @@ test("what was sent, and what a tool made without opening its line, opens in the
   await comes("wide.png");
   await talk().getByText("gone.png").waitFor();
   assert.equal(await picture("gone.png").count(), 0);
-  const line = talk().getByRole("button", { name: "Ran a command and used 4 tools" });
+  const line = talk().locator("button.talk-work").first();
   assert.equal(await line.getAttribute("aria-expanded"), "false");
   // The last four its steps made.
   for (const name of ["small.png", "tall.png", "one two.png"]) await comes(name);
   await line.click();
-  await talk().getByRole("button", { name: "Used 4 tools", exact: true }).click();
   await talk().getByRole("button", { name: "Take a screenshot" }).first().click();
   await comes("small.png");
   await line.click();

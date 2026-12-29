@@ -71,6 +71,9 @@ export function shortTime(ms: number): string {
   return rest ? `${Math.floor(minutes / 60)} h ${rest} min` : `${Math.floor(minutes / 60)} h`;
 }
 
+/** "0.8 s", "4.2 s", and from ten on as `shortTime`: how long a step took, where most are over at once. */
+export const stepTime = (ms: number): string => (ms < 9950 ? `${(Math.max(ms, 100) / 1000).toFixed(1)} s` : shortTime(ms));
+
 /** "2 minutes", "1 hour 30 seconds", "0.5 seconds": a length of time in full, with nothing rounded away. */
 export function timeInWords(ms: number): string {
   const units = [["hour", Math.floor(ms / 3_600_000)], ["minute", Math.floor(ms / 60_000) % 60], ["second", (ms % 60_000) / 1000]] as const; // prettier-ignore

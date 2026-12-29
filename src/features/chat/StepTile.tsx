@@ -6,19 +6,22 @@ import { envOfSession } from "../../lib/client/registry";
 import { isRun, type Mark } from "../../lib/work";
 import { keeperOf, useConnectors } from "../../state/connectors";
 import { logoOf } from "./composer/apps";
+import { Swap } from "./Swap";
 
 const ICONS: Partial<Record<Mark["of"], IconName>> = { search: "search", plan: "tasks", thought: "thought", note: "message" };
 
-/** What a step went to or used, in a small tile. */
+/** What a step went to or used, in a small tile. The next one takes its place in it. */
 export function StepTile({ sessionId, mark }: { sessionId: string; mark: Mark }) {
   return (
     <span aria-hidden className="step-tile">
-      <Picture sessionId={sessionId} mark={mark} />
+      <Swap id={JSON.stringify(mark)}>
+        <Picture sessionId={sessionId} mark={mark} />
+      </Swap>
     </span>
   );
 }
 
-export function Picture({ sessionId, mark }: { sessionId: string; mark: Mark }) {
+function Picture({ sessionId, mark }: { sessionId: string; mark: Mark }) {
   if (mark.of === "file") return <FileIcon name={"name" in mark ? mark.name : ""} size={14} />;
   if (mark.of === "app") return <AppLogo sessionId={sessionId} name={"name" in mark ? mark.name : ""} />;
   if (isRun(mark.of)) return <Thing name="terminal" size={16} />;

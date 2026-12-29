@@ -1,3 +1,5 @@
+import { firstLine } from "./plainText";
+
 /** What a command does, of the few that anyone would call by a name. */
 export type Known = "tests" | "install" | "build" | "commit" | "push";
 
@@ -29,3 +31,6 @@ export function knownFor(command: string): Known | null {
   const known = new Set(partsOf(command).flatMap((part) => KNOWN.find(([, looks]) => looks.test(part))?.[0] ?? []));
   return known.size === 1 ? [...known][0]! : null;
 }
+
+/** The first line of a command that says something: where it runs goes without saying. */
+export const gistOf = (command: string): string => firstLine(command.trim().replace(/^cd (?:"[^"]*"|'[^']*'|[^\s;&|]+)\s*(?:&&|;|\n)\s*(?=\S)/, ""));

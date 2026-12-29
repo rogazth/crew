@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Block, ToolDetail, ToolStatus } from "./protocol";
-import { callTitle, happened, howLong, printed, stepFailed, stepOpens, stepAmong, stepText } from "./steps";
+import { callTitle, happened, printed, stepDetail, stepFailed, stepOpens, stepText } from "./steps";
 
 const call = (detail?: ToolDetail, name = "Tool", status: ToolStatus = "completed", title = name): Block => ({
   id: "1",
@@ -26,14 +26,20 @@ describe("a step's line", () => {
   it("uses what its author says a command is for, when they do", () => {
     const told = { kind: "command", command: "wc -l a", description: "Count the lines" } as ToolDetail;
     expect(stepText(call(told))).toBe("Count the lines");
-    expect(stepAmong(call(told))).toBe("Count the lines");
+    expect(stepDetail(call(told))).toBe("wc -l a");
   });
 
-  it("is what makes it another one, among those like it", () => {
-    expect(stepAmong(call({ kind: "command", command: "ls src\nwc" }))).toBe("ls src");
-    expect(stepAmong(call({ kind: "mcp", server: "claude_ai_Atlassian_MCP", tool: "getJiraIssue" }))).toBe("Get jira issue");
-    expect(stepAmong(call({ kind: "search", query: "useMemo" }))).toBe("useMemo");
-  });
+  it.each<[ToolDetail, string]>([
+    [{ kind: "command", command: "cd /home/me/app && ls src\nwc" }, "ls src"],
+    [{ kind: "command", command: "cd app" }, "cd app"],
+    [{ kind: "file", path: "/home/me/app/src/App.tsx" }, "src"],
+    [{ kind: "file", path: "/home/me/other/App.tsx" }, "~/other"],
+    [{ kind: "edit", path: "/home/me/app/src/App.tsx", added: 3, removed: 1 }, "+3 −1 · src"],
+    [{ kind: "edit", path: "/home/me/app/App.tsx" }, ""],
+    [{ kind: "mcp", server: "claude_ai_Atlassian_MCP", tool: "getJiraIssue" }, "Get jira issue"],
+    [{ kind: "search", query: "useMemo" }, "useMemo"],
+    [{ kind: "fetch", url: "https://example.com/a/" }, "example.com/a"],
+  ])("goes with what there was to it: %j", (detail, says) => expect(stepDetail(call(detail), "/home/me/app")).toBe(says));
 
   it("tells a file that was written from one that was changed", () => {
     expect(stepText(call({ kind: "edit", path: "/a/b.md" }, "Write"))).toBe("Wrote b.md");
@@ -111,5 +117,3 @@ describe("what happened, in a line", () => {
     expect(happened(call({ kind: "crew", verb: "update_session", targets: targets.slice(1), note: "rename", text: "refunds" }))).toMatchObject({ what: "Renamed 1 session", text: "", whole: "refunds" });
   });
 });
-
-it.each([[400, "1 second"], [8_200, "8 seconds"], [125_000, "2 minutes"], [3_840_000, "1 hour 4 minutes"], [7_200_000, "2 hours"]])("%i ms is %s", (ms, words) => expect(howLong(ms)).toBe(words));

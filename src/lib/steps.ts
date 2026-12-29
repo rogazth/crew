@@ -1,11 +1,11 @@
 import type { Block, SubagentState } from "./blocks";
-import { knownFor, type Known } from "./commands";
+import { gistOf, knownFor, type Known } from "./commands";
 import { plainName } from "./connectors";
-import { fileOf, hostOf } from "./paths";
+import { fileOf, folderOf, hostOf } from "./paths";
 import { capitalized, firstLine, plainLine } from "./plainText";
 import type { ToolDetail } from "./protocol";
 
-/** What a step was. Steps that are the same thing are told together (work.ts). */
+/** What a step was. */
 export type StepKind = Known | "command" | "edit" | "read" | "search" | "web" | "page" | "app" | "browser" | "plan" | "ready" | "thought" | "note" | "tool";
 
 const KINDS: Partial<Record<ToolDetail["kind"], StepKind>> = { file: "read", edit: "edit", fetch: "page", mcp: "app", todo: "plan", plan: "plan" };
@@ -139,17 +139,41 @@ export function stepText(block: Block, now = false): string {
   }
 }
 
-/** A step among others like it, which are already told together: what makes it another one. */
-export function stepAmong(block: Block): string {
+/** A folder as short as it is still told: from where the agent works, or from home. */
+const placeOf = (path: string, cwd: string) => {
+  const folder = folderOf(path);
+  if (cwd && (folder === cwd || folder.startsWith(`${cwd}/`))) return folder.slice(cwd.length + 1);
+  return folder.replace(/^\/(?:home|Users)\/[^/]+(?=\/|$)/, "~");
+};
+
+/** What there was to a step, after what it was: the command, where the file is, what was looked for. Nothing when its line says it all. */
+export function stepDetail(block: Block, cwd = ""): string {
   const detail = block.tool?.detail;
   const kind = stepKind(block);
-  if (detail?.kind === "command") return describedAs(block) || firstLine(detail.command);
-  if (detail?.kind === "search") return firstLine(detail.query);
-  if (detail?.kind === "fetch") return detail.title?.trim() || nameOf(block);
-  if (detail?.kind === "mcp") return capitalized(spaced(detail.tool.replace(/(?<=[a-z])(?=[A-Z])/g, " ")).toLowerCase());
-  if (kind === "read" || kind === "edit") return nameOf(block);
   if (kind === "thought") return plainLine(block.text);
-  return kind === "browser" || kind === "web" || kind === "ready" ? callTitle(block.tool!.title, block.tool!.name) : stepText(block);
+  if (kind === "browser") return callTitle(block.tool!.title, block.tool!.name);
+  switch (detail?.kind) {
+    case "command":
+      return gistOf(detail.command);
+    case "file":
+      return placeOf(detail.path, cwd);
+    case "edit": {
+      const lines = detail.added !== undefined && detail.removed !== undefined && !stepFailed(block) ? `+${detail.added} \u2212${detail.removed}` : "";
+      return [lines, placeOf(detail.path, cwd)].filter(Boolean).join(" \u00b7 ");
+    }
+    case "search":
+      return kind === "web" ? "" : firstLine(detail.query);
+    case "fetch":
+      return detail.title?.trim() || detail.url.replace(/^https?:\/\/|\/$/g, "");
+    case "mcp":
+      return capitalized(spaced(detail.tool.replace(/(?<=[a-z])(?=[A-Z])/g, " ")).toLowerCase());
+    case "todo":
+      return `${detail.items.filter((item) => item.status === "completed").length} of ${detail.items.length} done`;
+    case "plan":
+      return plainLine(detail.text);
+    default:
+      return "";
+  }
 }
 
 /** Whether a step failed, by its own account or by its command's. */
@@ -241,14 +265,3 @@ export function happened(block: Block): Happened {
   return line("", block.text, block.kind === "error" ? { state: "failed" } : {});
 }
 const named = (name: string | undefined) => (name?.trim() ? [name.trim()] : []);
-
-/** "8 seconds", "2 minutes", "1 hour 4 minutes": how long, in words. */
-export function howLong(ms: number): string {
-  const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-  const seconds = Math.max(1, Math.round(ms / 1000));
-  if (seconds < 60) return count(seconds, "second");
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return count(minutes, "minute");
-  const rest = minutes % 60;
-  return `${count(Math.floor(minutes / 60), "hour")}${rest ? ` ${count(rest, "minute")}` : ""}`;
-}

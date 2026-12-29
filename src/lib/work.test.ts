@@ -1,102 +1,77 @@
 import { describe, expect, it } from "vitest";
 import type { Block, ToolDetail, ToolStatus } from "./protocol";
-import { chaptersOf, madeOf, nowDoing, summedUp } from "./work";
+import { madeOf, spansOf, stepNow, toldOf } from "./work";
 
 let count = 0;
-const call = (detail?: ToolDetail, status: ToolStatus = "completed", name = "Tool"): Block => {
+const call = (detail?: ToolDetail, status: ToolStatus = "completed", at?: number, durationMs?: number): Block => {
   const id = String((count += 1));
-  return { id, role: "tool", text: name, tool: { callId: id, name, title: name, status, ...(detail && { detail }) } };
+  return { id, role: "tool", text: "Tool", ...(at !== undefined && { at }), tool: { callId: id, name: "Tool", title: "Tool", status, ...(detail && { detail }), ...(durationMs !== undefined && { durationMs }) } };
 };
-const ran = (command: string, status?: ToolStatus) => call({ kind: "command", command }, status, "Bash");
-const edit = (path: string, status?: ToolStatus, lines = {}) => call({ kind: "edit", path, ...lines }, status, "Edit");
-const read = (path: string, status?: ToolStatus) => call({ kind: "file", path }, status, "Read");
-const app = (server: string, status?: ToolStatus) => call({ kind: "mcp", server, tool: "get_issue" }, status);
-const thought = (text: string): Block => ({ id: String((count += 1)), role: "reasoning", text });
-const says = (steps: Block[], ended = true) => {
-  const { text, bad } = summedUp(steps, null, ended);
-  return [text, bad].filter(Boolean).join(". ");
-};
+const ran = (command: string, status?: ToolStatus, at?: number, durationMs?: number) => call({ kind: "command", command }, status, at, durationMs);
+const thought = (text: string, at?: number): Block => ({ id: String((count += 1)), role: "reasoning", text, ...(at !== undefined && { at }) });
 
-describe("what it is on", () => {
+describe("the step that is told", () => {
   it("is the call that runs, not one written after it that waits", () => {
-    expect(nowDoing([ran("a"), ran("npm test", "pending"), read("/b.ts", "pending")]).text).toBe("Running the tests");
-    expect(nowDoing([ran("a"), read("/b.ts")]).text).toBe("Reading b.ts");
+    const [done, runs, waits] = [ran("a"), ran("npm test", "pending"), ran("b", "pending")];
+    expect(stepNow([done, runs, waits], true)).toBe(runs);
+    expect(stepNow([done], true)).toBe(done);
+  });
+
+  it("is the last thing it did when it is over, and a thought when there was nothing more", () => {
+    const [first, last, so] = [ran("a"), ran("b"), thought("So")];
+    expect(stepNow([first, last, so], false)).toBe(last);
+    expect(stepNow([so, thought(" ")], false)).toBe(so);
   });
 });
 
-describe("what it was", () => {
-  it("tells first what changed something, and what it only read when there was nothing else", () => {
-    const looked = [read("/a.ts"), read("/b.ts"), call({ kind: "search", query: "x" })];
-    expect(says(looked)).toBe("Read 2 files and searched the project");
-    expect(says([...looked, edit("/a.ts"), edit("/a.ts"), edit("/b.ts"), ran("npm test"), app("claude_ai_Linear")])).toBe("Edited 2 files, ran the tests and used Linear");
+describe("how a step is told", () => {
+  it("is what it was and what there was to it, the same wherever it is", () => {
+    expect(toldOf(ran("cd /home/me/app; git status"), false)).toEqual({ mark: { of: "command" }, title: "Ran a command", detail: "git status", state: "done" });
+    expect(toldOf(call({ kind: "file", path: "/home/me/app/src/a.ts" }, "pending"), true, "/home/me/app")).toEqual({ mark: { of: "file", name: "a.ts" }, title: "Reading a.ts", detail: "src", state: "now" });
   });
 
-  it("is as short with sixty steps", () => {
-    const many = Array.from({ length: 60 }, (_, at) => [ran(`ls ${at}`), edit(`/${at}.ts`), read(`/${at}.md`), ran("npm test"), ran("git commit -m x"), app("Linear")][at % 6]!);
-    expect(says(many)).toBe("Edited 10 files, ran the tests and committed the changes");
-    expect(summedUp(many, null, true).marks.length).toBeLessThanOrEqual(4);
+  it("goes on being done while nothing comes after it", () => {
+    expect(toldOf(ran("npm test"), true)).toMatchObject({ title: "Running the tests", state: "now" });
   });
 
-  it("invents nothing of commands it does not know", () => {
-    expect(says([ran("ls"), ran("wc a"), ran("date"), ran("id"), ran("env")])).toBe("Ran 5 commands");
-    expect(says([ran("ls")])).toBe("Ran a command");
+  it("says how it ended when it was not well", () => {
+    expect(toldOf(ran("npm test", "failed"), false)).toMatchObject({ title: "Ran the tests", state: "failed" });
+    expect(toldOf(ran("npm test", "interrupted"), false)).toMatchObject({ title: "Running the tests", state: "stopped" });
   });
 
-  it("tells a lone command in the agent's own words when they are short", () => {
-    const described = (description: string, status?: ToolStatus) => call({ kind: "command", command: "wc -l a", description }, status, "Bash");
-    const long = "Count the lines of every file that the ledger worker writes";
-    expect(nowDoing([described(long, "pending")]).text).toBe(long);
-    expect(says([described("Count the lines")])).toBe("Count the lines");
-    expect(says([described(long)])).toBe("Ran a command");
-    expect(says([described(long, "failed")])).toBe("The command failed");
-    expect(says([described("Count the lines"), edit("/a.ts")])).toBe("Edited a.ts and ran a command");
-    expect(chaptersOf([described(long)])[0]!.text).toBe(long);
-  });
-
-  it("is bad only when it ended so", () => {
-    expect(says([ran("npm test", "failed"), edit("/a.ts"), ran("npm test")])).toBe("Edited a.ts and ran the tests");
-    expect(says([edit("/a.ts"), edit("/b.ts"), ran("npm test", "failed")])).toBe("Edited 2 files. The tests failed");
-    expect(says([edit("/a.ts"), ran("npm test", "failed"), read("/a.ts")])).toBe("Edited a.ts. The tests failed");
-    expect(says([ran("ls"), ran("wc", "failed")])).toBe("Ran 2 commands. The last one failed");
-    expect(says([edit("/a.ts"), read("/b.ts", "failed")])).toBe("Edited a.ts");
-    expect(says([edit("/a.ts", "failed")])).toBe("Could not edit a.ts");
-  });
-
-  it("is not bad while the turn goes on", () => {
-    expect(summedUp([edit("/a.ts"), ran("npm test", "failed")], null, false)).toMatchObject({ text: "Edited a.ts and ran the tests", bad: "" });
-  });
-
-  it("says where it was stopped", () => {
-    expect(says([edit("/a.ts"), ran("npm test", "interrupted")])).toBe("Edited a.ts. Stopped while running the tests");
-    expect(says([ran("npm test", "interrupted")])).toBe("Stopped while running the tests");
-  });
-
-  it("tells of thoughts and words when there was nothing more", () => {
-    expect(summedUp([thought("Well"), thought("So")], 61_000, true).text).toBe("Thought for 1 minute");
-    expect(says([thought(" "), ran("npm ci")])).toBe("Installed packages");
+  it("does not follow a thought as it grows", () => {
+    expect(toldOf(thought("The heron waits"), true).detail).toBe("");
+    expect(toldOf(thought("The heron waits"), false).detail).toBe("The heron waits");
   });
 });
 
-describe("what it holds", () => {
-  it("is by kinds, with a file once and each app on its own", () => {
-    const chapters = chaptersOf([edit("/a.ts", "completed", { added: 3, removed: 1 }), ran("ls"), edit("/a.ts", "completed", { added: 2, removed: 0 }), edit("/b.ts"), app("Linear"), app("Sentry"), app("Linear")]);
-    expect(chapters.map(({ text }) => text)).toEqual(["Edited 2 files", "Ran a command", "Used Linear 2 times", "Used Sentry"]);
-    expect(chapters[0]!.items.map(({ text, lines }) => [text, lines])).toEqual([["a.ts", { added: 5, removed: 1 }], ["b.ts", null]]);
-    expect(chapters[0]!.items[0]!.steps).toHaveLength(2);
+describe("how long each was", () => {
+  it("is what was timed, or until the next one began", () => {
+    const steps = [ran("a", "completed", 1000, 300), ran("b", "completed", 2000), thought("So", 5000), ran("c", "completed", 9000)];
+    const spans = spansOf(steps, false, 10_000, new Map([[steps[2]!.id, 1500]]));
+    expect(spans.map(({ ms, from }) => [ms, from])).toEqual([[300, 0], [3000, 300], [1500, 3300], [2000, 4800]]);
   });
 
-  it("says what was written on the way, when it was one thing", () => {
-    expect(chaptersOf([ran("ls"), { id: "said", role: "assistant", text: "The heron waits" }, ran("ls")]).map(({ text }) => text)).toEqual(["Ran 2 commands", "The heron waits"]);
+  it("is not known of the one it is on, nor of the last when nobody knows when it was over", () => {
+    expect(spansOf([ran("a", "completed", 0), ran("b", "pending", 500)], true, null, new Map()).map(({ ms }) => ms)).toEqual([500, null]);
+    expect(spansOf([ran("a")], false, null, new Map())[0]!.ms).toBeNull();
+  });
+
+  it("leaves out a thought with no words, unless it is what it is on", () => {
+    const steps = [ran("a", "completed", 0), thought("", 100)];
+    expect(spansOf(steps, false, 200, new Map())).toHaveLength(1);
+    expect(spansOf(steps, true, null, new Map())).toHaveLength(2);
   });
 });
 
 it("is made again only when a block is another, and is the same while it says the same", () => {
   let made = 0;
   const [a, b] = [ran("a"), ran("b")];
+  const took = new Map<string, number>();
   const pick = madeOf([a.id, b.id], (blocks) => ((made += 1), { count: blocks.length }));
-  const first = pick({ blocks: new Map([[a.id, a], [b.id, b]]) });
-  expect(pick({ blocks: new Map([[a.id, a], [b.id, b], ["z", a]]) })).toBe(first);
+  const first = pick({ took, blocks: new Map([[a.id, a], [b.id, b]]) });
+  expect(pick({ took, blocks: new Map([[a.id, a], [b.id, b], ["z", a]]) })).toBe(first);
   expect(made).toBe(1);
-  expect(pick({ blocks: new Map([[a.id, { ...a }], [b.id, b]]) })).toBe(first);
+  expect(pick({ took, blocks: new Map([[a.id, { ...a }], [b.id, b]]) })).toBe(first);
   expect(made).toBe(2);
 });

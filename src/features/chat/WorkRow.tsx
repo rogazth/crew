@@ -1,43 +1,46 @@
 import { Icon } from "../../kit/Icon";
 import { stepOpens } from "../../lib/steps";
-import { madeOf, nowDoing, summedUp, type Phrase } from "../../lib/work";
+import { shortTime } from "../../lib/time";
+import { madeOf, spansOf, stepNow, toldOf } from "../../lib/work";
+import { folderOf } from "../../state/composerCommands";
 import type { WorkRow as Work } from "../../state/transcriptRows";
 import { useChat, wasFoundIn } from "../../state/transcripts";
-import { Chapters } from "./Chapters";
-import { StepTile } from "./StepTile";
-import { endsTurn } from "./turn";
+import { Step } from "./Step";
+import { StepBody } from "./StepBody";
+import { Timeline } from "./Timeline";
 import { useUnfolding } from "./unfolding";
-import { WorkNow } from "./WorkNow";
+import { useSteady } from "./useSteady";
+import { Since } from "./Working";
 import { WorkPictures } from "./WorkPictures";
 
-const CUT: Phrase = { text: "Worked", bad: "", marks: [] };
+/** Under this it was at once, which goes without saying. */
+const WORTH_MS = 1000;
 
-/** What the agent did between two things it said, in one line: what it is on while it works, then what it was. It opens onto what it did, by kinds. */
+/**
+ * What the agent did between two things it said, in one line: the step it is on, or the last one. It opens onto all of them, that one among them,
+ * and the line stays with how many they are and how long they took. A lone step stays, and opens onto what it holds.
+ */
 export function WorkRow({ sessionId, row }: { sessionId: string; row: Work }) {
   const { id, steps, live, ms, cut } = row;
+  const cwd = folderOf(sessionId)?.cwd ?? "";
   const [open, turn] = useUnfolding(sessionId, `row ${id}`, wasFoundIn(sessionId, id));
-  const ended = useChat(sessionId, (chat) => !live && endsTurn(chat, id));
-  const says = madeOf(steps, (blocks) => (live ? nowDoing(blocks) : cut ? CUT : summedUp(blocks, ms, ended)));
-  const phrase = useChat(sessionId, says);
-  const opens = useChat(sessionId, (chat) => live || cut || steps.length > 1 || stepOpens(chat.blocks.get(steps[0]!)!));
-  const line = live ? (
-    <WorkNow sessionId={sessionId} now={phrase} />
-  ) : (
+  const says = madeOf(steps, (blocks) => {
+    const step = stepNow(blocks, live);
+    return { id: step.id, told: toldOf(step, live, cwd) };
+  });
+  const { id: shown, told } = useChat(sessionId, says);
+  const steady = useSteady(told);
+  const spans = useChat(sessionId, madeOf(steps, (blocks, took) => spansOf(blocks, live, ms, took)));
+  const since = useChat(sessionId, ({ blocks }) => blocks.get(steps[0]!)?.at);
+  const lone = !live && !cut && spans.length < 2;
+  const opens = useChat(sessionId, ({ blocks }) => !lone || stepOpens(blocks.get(shown)!));
+  const many = cut ? "Steps" : `${spans.length} ${spans.length === 1 ? "step" : "steps"}`;
+  const time = !cut && ms !== null && ms >= WORTH_MS ? shortTime(ms) : "";
+  const line = (
     <>
-      {phrase.marks.length > 0 && (
-        <span className="flex flex-none gap-[3px]">
-          {phrase.marks.map((mark, at) => (
-            <StepTile key={at} sessionId={sessionId} mark={mark} />
-          ))}
-        </span>
-      )}
-      {phrase.text && (
-        <span className="min-w-0 truncate">
-          {phrase.text}
-          {phrase.bad && "."}
-        </span>
-      )}
-      {phrase.bad && <span className="-ml-1 max-w-full flex-none truncate text-bad"> {phrase.bad}</span>}
+      {(!open || lone) && <Step sessionId={sessionId} told={steady} />}
+      {!lone && (open || (spans.length > 1 && !cut)) && <span className="work-end">{many}</span>}
+      {live ? <Since at={since} /> : time && <span className="work-end">{time}</span>}
     </>
   );
   if (!opens) return <div className="talk-work">{line}</div>;
@@ -47,11 +50,7 @@ export function WorkRow({ sessionId, row }: { sessionId: string; row: Work }) {
         {line}
         <Icon name="chevron-right" size={13} className="chat-chevron" />
       </button>
-      {open && (
-        <div className="chat-opened">
-          <Chapters sessionId={sessionId} steps={steps} />
-        </div>
-      )}
+      {open && <div className="chat-opened">{lone ? <StepBody sessionId={sessionId} blockId={shown} /> : <Timeline sessionId={sessionId} spans={spans} now={live ? shown : null} cwd={cwd} />}</div>}
       {!open && <WorkPictures sessionId={sessionId} steps={steps} />}
     </>
   );
