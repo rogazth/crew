@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crew_protocol as proto;
 use futures_util::SinkExt;
@@ -18,6 +18,8 @@ use serde_json::{json, Value};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::sync::oneshot;
 use tokio_tungstenite::tungstenite::Message;
+
+use crate::crossed::Crossed;
 
 /// The event a question comes in.
 pub(crate) const ASK: &str = "central-ask";
@@ -188,13 +190,15 @@ pub(crate) enum Written<E> {
     Stuck,
 }
 
-/// Writes what comes to a connection's queue until it can't. `most` is what
-/// one message may take: once the socket's buffer is full, a dead network
-/// takes nothing and gives no error. `writing` is true while one goes out.
+/// Writes what comes to a connection's queue until it can't. `most` is how
+/// long the network may take nothing of a message: once the socket's buffer is
+/// full, a dead one gives no error, and something large goes out slowly.
+/// `writing` is true while one goes out.
 pub(crate) async fn write_all<S>(
     sink: &mut S,
     queue: &mut UnboundedReceiver<Message>,
     writing: &AtomicBool,
+    crossed: &Crossed,
     most: Duration,
 ) -> Written<S::Error>
 where
@@ -205,7 +209,14 @@ where
             return Written::Closed;
         }
         writing.store(true, Ordering::Relaxed);
-        let sent = tokio::time::timeout(most, sink.send(message)).await;
+        let mut since = Instant::now();
+        let mut sending = std::pin::pin!(sink.send(message));
+        let sent = loop {
+            match tokio::time::timeout_at((since + most).into(), &mut sending).await {
+                Err(_) if crossed.went() > since => since = crossed.went(),
+                sent => break sent,
+            }
+        };
         writing.store(false, Ordering::Relaxed);
         match sent {
             Ok(Ok(())) => {}

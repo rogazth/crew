@@ -55,6 +55,7 @@ use tracing::Instrument;
 
 mod app_watch;
 mod central;
+mod crossed;
 mod http;
 pub mod lock;
 pub mod machine;
@@ -1491,6 +1492,7 @@ async fn handle_socket(stream: TcpStream, hosts: Hosts, hub: Arc<Hub>, token: St
         tracing::debug!(%peer, "conn.not_a_window");
         return;
     };
+    let crossed = ws.get_ref().crossed();
     let (mut sink, mut source) = ws.split();
     let first = source.next().await;
     let Some(Ok(Message::Text(text))) = first else {
@@ -1506,7 +1508,7 @@ async fn handle_socket(stream: TcpStream, hosts: Hosts, hub: Arc<Hub>, token: St
     if auth != token {
         // Another machine using this vault.
         match hosts.vault.peer_of(&auth) {
-            Some(machine) => hosts.vault.clone().serve_peer(machine, sink, source).await,
+            Some(machine) => hosts.vault.clone().serve_peer(machine, sink, source, crossed).await,
             None => {
                 tracing::warn!(%peer, reason = "wrong_token", "conn.auth_failed");
                 let _ = sink.close().await;
@@ -5448,6 +5450,7 @@ mod tests {
         conns: Arc<std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>>,
         open: Arc<std::sync::atomic::AtomicBool>,
         muted: Arc<std::sync::atomic::AtomicBool>,
+        slow: Arc<std::sync::atomic::AtomicBool>,
     }
 
     impl Road {
@@ -5457,6 +5460,8 @@ mod tests {
             let addr = listener.local_addr().unwrap().to_string();
             let conns: Arc<std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>> = Default::default();
             let (open, muted) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(false)));
+            let slow = Arc::new(AtomicBool::new(false));
+            let s = slow.clone();
             let target = Arc::new(std::sync::Mutex::new(target));
             let (c, o, m, t) = (conns.clone(), open.clone(), muted.clone(), target.clone());
             tokio::spawn(async move {
@@ -5465,12 +5470,12 @@ mod tests {
                         drop(inbound);
                         continue;
                     }
-                    let (target, m) = (t.lock().unwrap().clone(), m.clone());
+                    let (target, m, s) = (t.lock().unwrap().clone(), m.clone(), s.clone());
                     c.lock().unwrap().push(tokio::spawn(async move {
                         let Ok(outbound) = tokio::net::TcpStream::connect(&target).await else { return };
                         let (ri, wi) = inbound.into_split();
                         let (ro, wo) = outbound.into_split();
-                        let pipe = |m: Arc<AtomicBool>| {
+                        let pipe = |m: Arc<AtomicBool>, s: Arc<AtomicBool>| {
                             move |mut r: tokio::net::tcp::OwnedReadHalf, mut w: tokio::net::tcp::OwnedWriteHalf| async move {
                                 use tokio::io::{AsyncReadExt, AsyncWriteExt};
                                 let mut buf = vec![0u8; 65536];
@@ -5482,13 +5487,18 @@ mod tests {
                                     if m.load(Ordering::SeqCst) {
                                         continue;
                                     }
-                                    if w.write_all(&buf[..n]).await.is_err() {
-                                        return;
+                                    for piece in buf[..n].chunks(4096) {
+                                        if s.load(Ordering::SeqCst) {
+                                            tokio::time::sleep(Duration::from_millis(40)).await;
+                                        }
+                                        if w.write_all(piece).await.is_err() {
+                                            return;
+                                        }
                                     }
                                 }
                             }
                         };
-                        let (up, down) = (pipe(m.clone()), pipe(m));
+                        let (up, down) = (pipe(m.clone(), Default::default()), pipe(m, s));
                         tokio::select! {
                             _ = up(ri, wo) => {}
                             _ = down(ro, wi) => {}
@@ -5496,7 +5506,7 @@ mod tests {
                     }));
                 }
             });
-            Road { addr, target, conns, open, muted }
+            Road { addr, target, conns, open, muted, slow }
         }
         pub(crate) fn retarget(&self, to: String) {
             *self.target.lock().unwrap() = to;
@@ -5511,6 +5521,10 @@ mod tests {
         }
         pub(crate) fn reopen(&self) {
             self.open.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        /// Some 100 KB a second from the target, for as long as it is so.
+        pub(crate) fn slow(&self, slow: bool) {
+            self.slow.store(slow, std::sync::atomic::Ordering::SeqCst);
         }
         pub(crate) fn mute(&self, muted: bool) {
             self.muted.store(muted, std::sync::atomic::Ordering::SeqCst);
@@ -5683,6 +5697,24 @@ mod tests {
             status = status_of(&mut wb).await;
         }
         assert!(status.online && status.ping_ms.is_some() && status.drops_today == 1, "{status:?}");
+        a.shutdown();
+        b.shutdown();
+    }
+
+    /// What takes longer to come in than a silent vault is allowed is not a
+    /// silent vault: the link stays up, and the answer gets there.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_answer_that_comes_in_slowly_keeps_its_link() {
+        let (a, b, road, _fake, call, mut wb, _) = vault_over_a_road("slow").await;
+        road.slow(true);
+        let text = "words".repeat(40 * 1024);
+        let sent = text.clone();
+        let began = Instant::now();
+        let answered = tokio::task::spawn_blocking(move || call("search", serde_json::json!({ "text": sent }))).await.unwrap();
+        assert!(answered["result"]["structuredContent"]["arguments"]["text"] == text, "all of it came");
+        assert!(began.elapsed() > Duration::from_millis(1_500), "past what a silence may last: {:?}", began.elapsed());
+        let status = status_of(&mut wb).await;
+        assert!(status.online && status.drops_today == 0, "{status:?}");
         a.shutdown();
         b.shutdown();
     }

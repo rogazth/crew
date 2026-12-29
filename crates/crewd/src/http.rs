@@ -13,6 +13,8 @@ use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::Role;
 use tokio_tungstenite::WebSocketStream;
 
+use crate::crossed::Counted;
+
 const HEAD_MAX: usize = 16 * 1024;
 const HEAD_WAIT: Duration = Duration::from_secs(10);
 
@@ -30,7 +32,7 @@ impl Head {
 
 /// The WebSocket a connection asked for, or None once a plain request was
 /// answered (or the connection was not worth one).
-pub async fn accept(mut stream: TcpStream, token: &str) -> Option<WebSocketStream<TcpStream>> {
+pub async fn accept(mut stream: TcpStream, token: &str) -> Option<WebSocketStream<Counted<TcpStream>>> {
     let (head, rest) = tokio::time::timeout(HEAD_WAIT, read_head(&mut stream)).await.ok()??;
     let upgrade = head.header("upgrade").is_some_and(|value| value.eq_ignore_ascii_case("websocket"));
     if upgrade {
@@ -43,7 +45,7 @@ pub async fn accept(mut stream: TcpStream, token: &str) -> Option<WebSocketStrea
             "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
         );
         stream.write_all(reply.as_bytes()).await.ok()?;
-        return Some(WebSocketStream::from_partially_read(stream, rest, Role::Server, None).await);
+        return Some(WebSocketStream::from_partially_read(Counted::new(stream), rest, Role::Server, None).await);
     }
     serve(&mut stream, &head, token).await;
     let _ = stream.shutdown().await;
@@ -51,7 +53,7 @@ pub async fn accept(mut stream: TcpStream, token: &str) -> Option<WebSocketStrea
 }
 
 /// A WebSocket and nothing else: the vault's tailnet listener serves no file.
-pub async fn accept_socket_only(mut stream: TcpStream) -> Option<WebSocketStream<TcpStream>> {
+pub async fn accept_socket_only(mut stream: TcpStream) -> Option<WebSocketStream<Counted<TcpStream>>> {
     let (head, rest) = tokio::time::timeout(HEAD_WAIT, read_head(&mut stream)).await.ok()??;
     let upgrade = head.header("upgrade").is_some_and(|value| value.eq_ignore_ascii_case("websocket"));
     let key = head.header("sec-websocket-key").filter(|_| upgrade);
@@ -64,7 +66,7 @@ pub async fn accept_socket_only(mut stream: TcpStream) -> Option<WebSocketStream
         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
     );
     stream.write_all(reply.as_bytes()).await.ok()?;
-    Some(WebSocketStream::from_partially_read(stream, rest, Role::Server, None).await)
+    Some(WebSocketStream::from_partially_read(Counted::new(stream), rest, Role::Server, None).await)
 }
 
 /// The request line and headers, and whatever arrived after them.

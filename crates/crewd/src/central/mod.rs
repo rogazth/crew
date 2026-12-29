@@ -225,7 +225,9 @@ impl Seat {
         self.heard = Instant::now();
         if self.wrote.elapsed() >= SEEN_EVERY {
             self.wrote = self.heard;
-            let _ = machines::seen(&self.central.store, &self.machine, now_millis());
+            // Whoever has the database doesn't keep the connection from being read.
+            let (store, machine, at) = (self.central.store.clone(), self.machine.clone(), now_millis());
+            tokio::task::spawn_blocking(move || machines::seen(&store, &machine, at));
         }
     }
 }

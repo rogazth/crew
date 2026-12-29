@@ -251,7 +251,8 @@ impl Letters {
     /// Asks a machine, this one with no connection.
     async fn ask(self: &Arc<Self>, node: &str, method: &'static str, question: Question, wait: Duration) -> Asked {
         let params = json!(question);
-        if self.own().is_ok_and(|own| own == node) {
+        // Off this task: it may be the one that keeps a connection going.
+        if self.off(Letters::own).await.is_ok_and(|own| own == node) {
             return match tokio::time::timeout(wait, self.off(move |this| this.answer(method, params))).await {
                 Ok(answer) => Asked::Answer(answer),
                 Err(_) => Asked::TimedOut,

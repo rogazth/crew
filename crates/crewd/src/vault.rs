@@ -32,6 +32,7 @@ use crew_core::connectors::machines::{self, InFlight, RateLimit, RelayError, Vau
 use crew_core::fault;
 use crew_core::store::{self as app_state, Store};
 use crew_protocol::{self as proto, Request, VaultMachine, VaultMinted, VaultStatus};
+use futures_util::future::BoxFuture;
 use futures_util::stream::FuturesUnordered;
 use futures_util::{FutureExt, SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
@@ -45,6 +46,7 @@ use crate::central::letters::{self, Letters};
 use crate::central::proposals;
 use crate::central::registry::{self, Registry};
 use crate::central::{self, Central};
+use crate::crossed::{Counted, Crossed};
 
 /// Calls one machine may make in a minute: there for runaway loops.
 const CALLS_PER_MINUTE: usize = 600;
@@ -115,6 +117,16 @@ pub struct VaultHost {
     /// Calls members sent, by their id: running, or their answer kept a while.
     calls: Arc<Mutex<Calls>>,
     central: Arc<Central>,
+}
+
+/// What came of the work beside a member's connection.
+enum Did {
+    /// The answer to a request, and whether the connection ends with it.
+    Answered(proto::Response, bool),
+    /// It is still one of the vault's machines, and may be told this.
+    Stays(Option<String>),
+    /// Its token is no longer good.
+    Revoked,
 }
 
 impl VaultHost {
@@ -413,6 +425,7 @@ impl VaultHost {
     /// The tailnet listener: a WebSocket with a machine's token, nothing else.
     async fn serve_listener(self: Arc<Self>, stream: TcpStream) {
         let Some(ws) = crate::http::accept_socket_only(stream).await else { return };
+        let crossed = ws.get_ref().crossed();
         let (mut sink, mut source) = ws.split();
         let Some(Ok(Message::Text(text))) = source.next().await else { return };
         let Ok(proto::Auth { auth }) = serde_json::from_str::<proto::Auth>(text.as_ref()) else { return };
@@ -421,11 +434,11 @@ impl VaultHost {
             let _ = sink.close().await;
             return;
         };
-        self.serve_peer(peer, sink, source).await;
+        self.serve_peer(peer, sink, source, crossed).await;
     }
 
     /// A peer's connection, once its token said who it is.
-    pub async fn serve_peer<S, R>(self: Arc<Self>, peer: VaultMachine, mut sink: S, mut source: R)
+    pub(crate) async fn serve_peer<S, R>(self: Arc<Self>, peer: VaultMachine, mut sink: S, mut source: R, crossed: Crossed)
     where
         S: futures_util::Sink<Message> + Unpin,
         R: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
@@ -452,16 +465,19 @@ impl VaultHost {
         let writing = AtomicBool::new(false);
         // Each request runs beside the others, so a slow call holds up neither
         // the next call nor the config. Its work is on the connectors' runtime:
-        // it finishes even when this connection doesn't.
+        // it finishes even when this connection doesn't. What reads the database
+        // is here too, never in the loop: while someone else has it, nothing
+        // would be read or written, nor a ping answered, and the member would
+        // take this for a dead vault.
         let this = &*self;
         let peer = &peer;
-        let mut running = FuturesUnordered::new();
+        let mut running = FuturesUnordered::<BoxFuture<Did>>::new();
         // A member that pings is held to it: silence past the limit is a
         // member gone without a word. One that never pinged (an older Crew)
         // is left to the socket's keepalive, as before.
         let mut pinging = false;
         let mut heard = Instant::now();
-        let mut writer = Box::pin(write_all(&mut sink, &mut queue, &writing, PEER_SILENCE_LIMIT));
+        let mut writer = Box::pin(write_all(&mut sink, &mut queue, &writing, &crossed, PEER_SILENCE_LIMIT));
         let say = |text: String| drop(out.send(Message::Text(text.into())));
         let reason = loop {
             let silence = tokio::time::sleep_until((heard + PEER_SILENCE_LIMIT).into());
@@ -472,18 +488,14 @@ impl VaultHost {
                     Written::Ended | Written::Failed(_) | Written::Stuck => break "write_failed",
                 },
                 changed = changes.changed() => {
-                    if changed.is_err() || !this.still_known(peer) {
+                    if changed.is_err() {
                         break "revoked";
                     }
                     let Ok(event) = proto::event("vault-config", Value::Null).and_then(|e| serde_json::to_string(&e)) else { break "unwritable" };
-                    say(event);
+                    running.push(this.if_known(peer, Some(event)).boxed());
                 }
                 // Now, not at its next request: it may make none for hours.
-                Ok(()) = revocations.changed() => {
-                    if !this.still_known(peer) {
-                        break "revoked";
-                    }
-                }
+                Ok(()) = revocations.changed() => running.push(this.if_known(peer, None).boxed()),
                 Ok(()) = list.changed() => {
                     let rev = *list.borrow_and_update();
                     let event = proto::event(central::registry::EVENT, proto::CentralRegistry { rev });
@@ -492,12 +504,16 @@ impl VaultHost {
                 }
                 // Of its own agents' requests only.
                 Ok(done) = decided.recv() => {
-                    if !this.central.registry.is_of(peer, &done) {
-                        continue;
-                    }
                     let event = proto::event(central::proposals::EVENT, &done);
                     let Ok(event) = event.and_then(|e| serde_json::to_string(&e)) else { break "unwritable" };
-                    say(event);
+                    let (registry, machine) = (this.central.registry.clone(), peer.clone());
+                    running.push(
+                        async move {
+                            let its = crate::block(move || Ok(registry.is_of(&machine, &done))).await.unwrap_or(false);
+                            Did::Stays(its.then_some(event))
+                        }
+                        .boxed(),
+                    );
                 }
                 msg = source.next() => {
                     let msg = match msg {
@@ -517,28 +533,46 @@ impl VaultHost {
                         _ => continue,
                     };
                     let Ok(request) = serde_json::from_str::<Request>(text.as_ref()) else { break "unreadable" };
-                    // A token is checked at each request, not only on connecting:
-                    // a revoked machine's open connection stops here.
-                    if !this.still_known(peer) {
-                        break "revoked";
-                    }
                     running.push(async move {
+                        // A token is checked at each request, not only on connecting:
+                        // a revoked machine's open connection stops here.
+                        if !this.still_known(peer).await {
+                            return Did::Revoked;
+                        }
                         let answer = fault::contained(this.peer_call(peer, line, &request.method, request.params)).await;
                         match answer.unwrap_or_else(|| Err(fault::FAILED.into())) {
                             // Another machine's token: told so, it is let go.
-                            Ok(value) => (request.method == "central_register" && value["copy"] == true, proto::ok(request.id, value)),
-                            Err(error) => (false, proto::err(request.id, error)),
+                            Ok(value) => {
+                                let copy = request.method == "central_register" && value["copy"] == true;
+                                Did::Answered(proto::ok(request.id, value), copy)
+                            }
+                            Err(error) => Did::Answered(proto::err(request.id, error), false),
                         }
-                    });
+                    }.boxed());
                 }
-                Some((copy, answer)) = running.next(), if !running.is_empty() => {
-                    let Ok(text) = serde_json::to_string(&answer) else { break "unwritable" };
-                    say(text);
-                    if copy {
-                        let _ = out.send(Message::Close(None));
+                Some(did) = running.next(), if !running.is_empty() => match did {
+                    Did::Answered(answer, copy) => {
+                        let Ok(text) = serde_json::to_string(&answer) else { break "unwritable" };
+                        say(text);
+                        if copy {
+                            let _ = out.send(Message::Close(None));
+                        }
                     }
+                    Did::Stays(event) => {
+                        if let Some(event) = event {
+                            say(event);
+                        }
+                    }
+                    Did::Revoked => break "revoked",
+                },
+                _ = silence, if pinging => {
+                    // Something large is on its way in: the rest of it is what it says.
+                    if crossed.came() > heard {
+                        heard = crossed.came();
+                        continue;
+                    }
+                    break "silent";
                 }
-                _ = silence, if pinging => break "silent",
             }
         };
         tracing::info!(machine = %peer.name, reason, up_ms = began.elapsed().as_millis() as u64, pending = running.len(), "vault.peer.closed");
@@ -551,9 +585,21 @@ impl VaultHost {
         let _ = tokio::time::timeout(CLOSE_TIMEOUT, sink.close()).await;
     }
 
-    fn still_known(&self, machine: &VaultMachine) -> bool {
-        self.link.lock().unwrap_or_else(|e| e.into_inner()).is_none()
-            && machines::is_known(&self.store, &machine.id).unwrap_or(false)
+    async fn still_known(&self, machine: &VaultMachine) -> bool {
+        if self.link.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+            return false;
+        }
+        let (store, id) = (self.store.clone(), machine.id.clone());
+        crate::block(move || machines::is_known(&store, &id)).await.unwrap_or(false)
+    }
+
+    /// Something to tell a machine that is still one of its own.
+    async fn if_known(&self, machine: &VaultMachine, event: Option<String>) -> Did {
+        if self.still_known(machine).await {
+            Did::Stays(event)
+        } else {
+            Did::Revoked
+        }
     }
 
     async fn peer_call(&self, machine: &VaultMachine, line: &Line, method: &str, params: Value) -> Result<Value, String> {
@@ -735,12 +781,13 @@ impl Calls {
 
 /* ── Calling the vault ────────────────────────────────────────────────── */
 
-type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;
+type Ws = tokio_tungstenite::WebSocketStream<Counted<TcpStream>>;
 
 /// An authenticated connection to the vault.
 struct Peer {
     sink: futures_util::stream::SplitSink<Ws, Message>,
     source: futures_util::stream::SplitStream<Ws>,
+    crossed: Crossed,
     /// The vault's run, when it says: an older vault keeps no answers to find again.
     boot: Option<String>,
     /// Whether it asks who this machine is (`central_register`); an older one doesn't.
@@ -783,13 +830,11 @@ impl Peer {
         // A dead route is found by the probes even with nothing to send.
         let _ = stream.set_nodelay(true);
         crate::notice_dead_peer(&stream);
-        let (ws, _) = tokio::time::timeout(
-            CALL_TIMEOUT,
-            tokio_tungstenite::client_async(url, tokio_tungstenite::MaybeTlsStream::Plain(stream)),
-        )
-        .await
-        .map_err(|_| Ended::new("unreachable", format!("{address} didn't open the connection")))?
-        .map_err(|e| Ended::new("unreachable", format!("Couldn't open the connection to {address}: {e}")))?;
+        let (ws, _) = tokio::time::timeout(CALL_TIMEOUT, tokio_tungstenite::client_async(url, Counted::new(stream)))
+            .await
+            .map_err(|_| Ended::new("unreachable", format!("{address} didn't open the connection")))?
+            .map_err(|e| Ended::new("unreachable", format!("Couldn't open the connection to {address}: {e}")))?;
+        let crossed = ws.get_ref().crossed();
         let (mut sink, mut source) = ws.split();
         let send = |e: tokio_tungstenite::tungstenite::Error| Ended::new("socket_error", e.to_string());
         sink.send(Message::Text(json!({ "auth": token }).to_string().into())).await.map_err(send)?;
@@ -826,7 +871,7 @@ impl Peer {
                 Err(_) => return Err(Ended::new("no_hello", format!("{address} didn't say which run it is"))),
             }
         };
-        Ok(Peer { sink, source, boot, central, registry, agents })
+        Ok(Peer { sink, source, crossed, boot, central, registry, agents })
     }
 }
 
@@ -1050,7 +1095,7 @@ impl Link {
             Ok(peer) => peer,
             Err(ended) => return (false, ended),
         };
-        let (mut sink, mut source) = (peer.sink, peer.source);
+        let (mut sink, mut source, crossed) = (peer.sink, peer.source, peer.crossed);
         let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
         *lock(&self.out) = Some(tx);
         tracing::info!(vault = %self.config.vault_name, connect_ms = began.elapsed().as_millis() as u64,
@@ -1064,14 +1109,15 @@ impl Link {
         let mut ping = tokio::time::interval(PING_EVERY);
         ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         ping.tick().await;
-        // The vault must say something, a pong at least, before this.
-        let mut deadline = Instant::now() + SILENCE_LIMIT;
+        // The vault must say something, a pong at least, before this. Counted from `heard`.
+        let mut heard = Instant::now();
+        let mut deadline = heard + SILENCE_LIMIT;
         let mut pinged: Option<Instant> = None;
         // The wall clock moves on while this Mac sleeps; the timers here don't.
         let mut wall = std::time::SystemTime::now();
         // Beside the reading, as on the other end (`serve_peer`).
         let writing = AtomicBool::new(false);
-        let mut writer = Box::pin(write_all(&mut sink, &mut rx, &writing, PEER_SILENCE_LIMIT));
+        let mut writer = Box::pin(write_all(&mut sink, &mut rx, &writing, &crossed, PEER_SILENCE_LIMIT));
         let mut ended = loop {
             tokio::select! {
                 came = &mut introduce, if !introduced => {
@@ -1098,7 +1144,8 @@ impl Link {
                         Some(Err(e)) => break Ended::new("socket_error", e.to_string()),
                         None => break Ended::new("socket_closed", format!("{} closed the connection", self.config.vault_name)),
                     };
-                    deadline = Instant::now() + SILENCE_LIMIT;
+                    heard = Instant::now();
+                    deadline = heard + SILENCE_LIMIT;
                     match msg {
                         Message::Text(text) => self.heard(text.as_ref(), store, connectors),
                         Message::Pong(_) => {
@@ -1121,7 +1168,8 @@ impl Link {
                     if slept {
                         // Whatever the socket thinks, the route may be gone: the vault answers soon or the link starts over.
                         tracing::info!(vault = %self.config.vault_name, "vault.link.woke");
-                        deadline = deadline.min(Instant::now() + WAKE_CHECK);
+                        heard = Instant::now();
+                        deadline = deadline.min(heard + WAKE_CHECK);
                     }
                     // Behind something large, a ping would only time how long that takes.
                     if !writing.load(Ordering::Relaxed) {
@@ -1135,6 +1183,12 @@ impl Link {
                     // It can't answer what is still being sent; the writer gives up on its own on one that takes nothing.
                     if writing.load(Ordering::Relaxed) {
                         deadline = Instant::now() + SILENCE_LIMIT;
+                        continue;
+                    }
+                    // Nor is it silent while something large comes in: it is only a message once all of it is here.
+                    if crossed.came() > heard {
+                        heard = crossed.came();
+                        deadline = heard + SILENCE_LIMIT;
                         continue;
                     }
                     break Ended::new("silent", format!("{} answered nothing for a while", self.config.vault_name));

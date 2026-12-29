@@ -682,25 +682,57 @@ async fn messages_waiting_when_the_central_changes_go_through_the_new_one() {
     n.done();
 }
 
+/// Whoever has Central's database for long doesn't keep its machines from being heard and answered.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_central_busy_with_its_database_keeps_its_machines() {
+    let n = net().await;
+    let store = n.central.store.clone();
+    let (has, had) = std::sync::mpsc::channel();
+    // Longer than its machines wait for a word from it.
+    let busy = tokio::task::spawn_blocking(move || {
+        store.with(|_| {
+            has.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(1_800));
+            Ok(())
+        })
+    });
+    tokio::task::spawn_blocking(move || had.recv()).await.unwrap().unwrap();
+    // Something to ask it meanwhile.
+    Net::leave(&n.a, &n.shop, &n.on_a, &n.on_b, "to b");
+    Net::leave(&n.b, &n.shop, &n.on_b, &n.on_a, "to a");
+    busy.await.unwrap().unwrap();
+    until!("they arrive", (n.a.texts(&n.on_a), n.b.texts(&n.on_b)), |(a, b): &(Vec<String>, Vec<String>)| a == &["to a"]
+        && b == &["to b"]);
+    for on in [&n.a, &n.b] {
+        let status = ask(on.handle(), "vault_status", Value::Null).await.unwrap();
+        assert!(status["online"] == true && status["dropsToday"] == 0, "{status}");
+    }
+    n.done();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn large_messages_and_reads_cross_without_waiting_for_each_other() {
     let n = net().await;
     let big = "words".repeat(12 * 1024);
     let began = Instant::now();
-    let mut all = Vec::new();
-    for _ in 0..8 {
-        for (on, me, other) in [
-            (&n.a, &n.on_a, &n.on_b),
-            (&n.b, &n.on_b, &n.on_a),
-            (&n.central, &n.on_central, &n.on_b),
-            (&n.a, &n.on_a, &n.on_central),
-        ] {
-            all.push(on.calling(me, "send_message", json!({ "to": other, "text": big })));
-            all.push(on.calling(me, "read_session", json!({ "session": other, "max_bytes": 262_144 })));
+    // Not all of them at once: a read is given so long, and with no processor to spare it
+    // would go in waiting for the others.
+    for _ in 0..4 {
+        let mut all = Vec::new();
+        for _ in 0..2 {
+            for (on, me, other) in [
+                (&n.a, &n.on_a, &n.on_b),
+                (&n.b, &n.on_b, &n.on_a),
+                (&n.central, &n.on_central, &n.on_b),
+                (&n.a, &n.on_a, &n.on_central),
+            ] {
+                all.push(on.calling(me, "send_message", json!({ "to": other, "text": big })));
+                all.push(on.calling(me, "read_session", json!({ "session": other, "max_bytes": 262_144 })));
+            }
         }
-    }
-    for call in all {
-        call.await.unwrap().unwrap();
+        for call in all {
+            call.await.unwrap().unwrap();
+        }
     }
     for on in [&n.a, &n.b, &n.central] {
         all_ended(on, "delivered").await;

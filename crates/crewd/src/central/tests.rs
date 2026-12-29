@@ -2,6 +2,7 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 
 use futures_util::{SinkExt, StreamExt};
+use tokio::io::AsyncWriteExt;
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
 
@@ -11,6 +12,7 @@ use crew_core::process::ProcessHost;
 use crew_core::pty::PtyHost;
 
 use super::*;
+use crate::crossed::{Counted, Crossed};
 use crate::tests::{connect_authed, rpc, test_dir, test_serve_bridged, Road, Ws};
 use crate::{serve, Config, Handle};
 
@@ -203,18 +205,44 @@ async fn a_socket_that_takes_nothing_more_doesnt_keep_a_machine_online() {
 
     // Its answer is stuck on the way: the hello was the last thing it took.
     let source = futures_util::stream::iter([Ok(ask)]).chain(futures_util::stream::pending());
-    let stuck = tokio::spawn(host.clone().serve_peer(machine.clone(), DeadAfter { takes: 1 }, source));
+    let stuck = tokio::spawn(host.clone().serve_peer(machine.clone(), DeadAfter { takes: 1 }, source, Crossed::new()));
     assert_eq!(told.recv().await, Some(true));
     let left = tokio::time::timeout(WITHIN, told.recv()).await;
     assert_eq!(left, Ok(Some(false)), "given up like one that went silent");
     assert!(tokio::time::timeout(WITHIN, stuck).await.is_ok(), "the connection ends");
 
     // It left, and only the goodbye is stuck: offline before that is given up.
-    let closing = tokio::spawn(host.clone().serve_peer(machine, DeadAfter { takes: 1 }, futures_util::stream::empty()));
+    let closing =
+        tokio::spawn(host.clone().serve_peer(machine, DeadAfter { takes: 1 }, futures_util::stream::empty(), Crossed::new()));
     assert_eq!(told.recv().await, Some(true));
     assert_eq!(tokio::time::timeout(WITHIN, told.recv()).await, Ok(Some(false)));
     assert!(!closing.is_finished(), "told before the socket closed");
     assert!(tokio::time::timeout(WITHIN, closing).await.is_ok(), "the connection ends");
+}
+
+/// A machine that pings and then sends something large is heard while it comes in, though it is no message yet.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_machine_that_sends_something_large_is_not_silent_meanwhile() {
+    let store = Store::open(fresh_dir("large").join("crew.sqlite3")).unwrap();
+    let grants = Arc::new(crew_core::connectors::vault::MemoryVault::default());
+    let connectors = crew_core::connectors::flow::Connectors::new(store.clone(), grants, Arc::new(|| {})).unwrap();
+    let (_changed, changes) = watch::channel(0);
+    let host = crate::vault::VaultHost::new(store, connectors, None, changes);
+    let (machine, _) = host.mint("devbox").map(|minted| (minted.machine, minted.token)).unwrap();
+    let (near, mut far) = tokio::io::duplex(64);
+    let mut near = Counted::new(near);
+    let crossed = near.crossed();
+    tokio::spawn(async move { tokio::io::copy(&mut near, &mut tokio::io::sink()).await });
+    let source = futures_util::stream::iter([Ok(Message::Ping(Vec::new().into()))]).chain(futures_util::stream::pending());
+    let sink = futures_util::sink::drain().sink_map_err(|_| ());
+    let served = tokio::spawn(host.serve_peer(machine, sink, source, crossed));
+    // Longer than a silence may last.
+    for _ in 0..25 {
+        far.write_all(b"a").await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!served.is_finished(), "it was given up while something came in");
+    }
+    assert!(tokio::time::timeout(WITHIN, served).await.is_ok(), "nothing more came: it is given up");
 }
 
 /// Someone copied a machine's data folder to another one: both say the same id.
