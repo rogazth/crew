@@ -64,6 +64,17 @@ test("one alone is said without its name, and opens as the chat it is", async ()
   await start("The one with a name that would never fit in the middle of a sentence");
   await says("1 agent working");
   assert.equal(await cards(), 1);
+  // The light is the word. A margin in percent would make the box three words wide in WebKit.
+  const light = await chip().locator(".talk-light").evaluate((one) => {
+    const held = one.querySelector(":scope > span > span")!;
+    const range = document.createRange();
+    range.selectNodeContents(held);
+    const word = range.getBoundingClientRect();
+    const box = one.getBoundingClientRect();
+    return { box: box.width, word: word.width, shift: word.left - box.left };
+  });
+  assert.ok(Math.abs(light.box - light.word) <= 1, `the light is the word: ${light.box} and ${light.word}`);
+  assert.ok(Math.abs(light.shift) <= 1, `the word stays in its box: ${light.shift}`);
   await shot("equipo-1");
   await chip().click();
   await crew.window.getByRole("tab", { name: /^The one with a name/, selected: true }).waitFor();
@@ -87,6 +98,12 @@ test("three cards at most stand for them all, and one that asks waits as quietly
 test("the deck opens into all of them, and closes with Escape, a press outside and another on it", async () => {
   await chip().click();
   await sheet().waitFor();
+  // A step that is cut fills its column. Three times that, and the mask would run out of the menu.
+  const cut = await sheet().locator("[data-doing] .talk-light").first().evaluate((one) => {
+    const column = one.parentElement!.getBoundingClientRect().width;
+    return { column, box: one.getBoundingClientRect().width };
+  });
+  assert.ok(cut.box <= cut.column + 4 && cut.box + 1 >= cut.column, `a cut line keeps its column: ${cut.box} of ${cut.column}`);
   const [first, ...rest] = await names();
   assert.match(first!, /^The one with a name/);
   assert.deepEqual(rest, ["Two", "Three", "Four", "Asks"]);

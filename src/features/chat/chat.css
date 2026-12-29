@@ -358,20 +358,27 @@
   color: var(--t2);
 }
 /* A light goes through its word: its letters thin out as it passes, whatever is behind them. A mask that moves is drawn again on every
-   frame; here a still one, three words wide, slides, and the word inside slides back as much. Nothing is drawn again, at any rate. */
+   frame; here a still one, three words wide, slides, and the word inside slides back as much. Nothing is drawn again, at any rate.
+   The wide one is three times this and shifted back by one of them, and the word is a third of that, shifted on by as much. A width in
+   percent counts as nothing while this is measured, so it stays one word in every engine. A margin in percent does not, in WebKit, and
+   the word then has a word of room on either side. */
 .talk-light {
   overflow: hidden;
 
   > span {
+    position: relative;
     display: block;
-    margin-inline: -100%;
-    padding-inline: 100%;
+    width: 300%;
+    left: -100%;
     mask: linear-gradient(90deg, #000 33.33%, rgb(0 0 0 / 0.2) 50%, #000 66.67%);
     transform: translateX(33.3333%);
     animation: talk-light 1.6s linear infinite;
   }
   > span > span {
+    position: relative;
     display: block;
+    width: 33.3333%;
+    left: 33.3333%;
     transform: translateX(-100%);
     animation: talk-light-back 1.6s linear infinite;
   }
