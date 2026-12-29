@@ -94,3 +94,9 @@ export function useMachinesOf(workspaceId: string): WorkspaceMachine[] {
   const key = useSyncExternalStore(subscribeLinks, () => JSON.stringify(machinesOf(workspaceId)));
   return JSON.parse(key) as WorkspaceMachine[];
 }
+
+/** The same, where there is one to choose: what is on `envId` has no other to be on in most, and then none is said. */
+export function useMachinesToChoose(workspaceId: string, envId: string): WorkspaceMachine[] | null {
+  const machines = useMachinesOf(workspaceId);
+  return machines.some(({ id }) => id !== envId) ? machines : null;
+}

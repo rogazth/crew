@@ -7,7 +7,7 @@ import { Page, PageHead } from "./Page";
 type EditPageProps = {
   title: string;
   /** What it is of (lib/left.ts). */
-  of: string;
+  of?: string | undefined;
   back: { name: string; go: () => void };
   fact?: ReactNode;
   /** What went wrong with what was last done to it, said under its head. */

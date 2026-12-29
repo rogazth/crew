@@ -1,7 +1,7 @@
 import { useEffect } from "react";
-import { useRoutines, watchRoutines } from "../../state/routines";
+import { useRoutines, watchRoutines, type RoutineForm } from "../../state/routines";
 import { RUN_IN_SESSIONS, useHasSessionRoutine } from "../../state/sessionRoutines";
-import { dropEdit, subviewOf, useSubviews } from "../../state/subviews";
+import { dropEdit, placeLeft, savedInside, subviewOf, useInside, useSubviews } from "../../state/subviews";
 import type { TabSide } from "../../state/tabs";
 import { RoutinePage } from "./RoutinePage";
 import { SessionRoutinePage } from "./SessionRoutinePage";
@@ -21,5 +21,11 @@ export default function Routines({ workspaceId, side }: { workspaceId: string; s
   }, [gone, workspaceId]);
   if (RUN_IN_SESSIONS && inSession) return <SessionRoutinePage key={id} id={id!} workspaceId={workspaceId} side={side} />;
   // Deleted from somewhere else, there is only the list to show.
-  return there ? <RoutinePage key={id} id={id!} workspaceId={workspaceId} side={side} /> : <RoutineList workspaceId={workspaceId} />;
+  return there ? <Placed key={id} id={id!} workspaceId={workspaceId} side={side} /> : <RoutineList workspaceId={workspaceId} />;
+}
+
+/** One of a bot's, open in the place. */
+function Placed({ id, workspaceId, side }: { id: string; workspaceId: string; side: TabSide }) {
+  const { visit, back, ...inside } = useInside<RoutineForm>(workspaceId, "routines", side);
+  return <RoutinePage id={id} workspaceId={workspaceId} of={placeLeft(workspaceId, "routines", id)} back={{ name: "Routines", go: back }} onSaved={(id, saved) => savedInside(workspaceId, "routines", visit, id, saved)} {...inside} />;
 }

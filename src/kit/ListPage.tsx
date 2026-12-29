@@ -7,10 +7,12 @@ import { Waiting } from "./Waiting";
 type ListPageProps = {
   title: string;
   /** What it is of (lib/left.ts): come back to, it is as far down as it was left. */
-  of: string;
+  of?: string;
   /** Its own picture, before its name, and what it is inside of: for the list of one of a place's own. */
   picture?: ReactNode;
   inside?: BackTo;
+  /** What it has, where its title is a name: said when that could not be loaded. */
+  holds?: string;
   /** In the place of its title, while it is typed over. */
   naming?: ReactNode;
   /** The way to make one: in the head, or in the middle while there are none. */
@@ -32,7 +34,7 @@ type ListPageProps = {
 };
 
 /** A place's list of its own things, whatever there is of it. */
-export function ListPage({ title, of, picture, inside, naming, add, standing, lead, none, off, back, onRetry, onWake, waiting = false, children }: ListPageProps) {
+export function ListPage({ title, of, picture, inside, holds, naming, add, standing, lead, none, off, back, onRetry, onWake, waiting = false, children }: ListPageProps) {
   const adds = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (back && document.activeElement === document.body) adds.current?.querySelector("button")?.focus({ preventScroll: true });
@@ -54,7 +56,7 @@ export function ListPage({ title, of, picture, inside, naming, add, standing, le
         </Empty>
       )}
       {(standing === "off" || standing === "failed") && (
-        <Empty of="page" lead={lead} title={standing === "off" ? off! : `Could not load your ${inside ? "files" : title.toLowerCase()}`}>
+        <Empty of="page" lead={lead} title={standing === "off" ? off! : `Could not load your ${holds ?? title.toLowerCase()}`}>
           <Button onClick={standing === "off" ? onWake : onRetry}>Try again</Button>
         </Empty>
       )}

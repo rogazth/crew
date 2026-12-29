@@ -1,11 +1,13 @@
 import type { KeyboardEvent } from "react";
 import { Field } from "../../kit/Field";
-import { FormField } from "../../kit/Form";
+import { FormField, Problem } from "../../kit/Form";
 
 type NameFieldProps = {
   name: string;
-  /** It can't be that, and the foot says why. */
+  /** It can't be that. */
   wrong: boolean;
+  /** Why, where no foot says it. */
+  problem?: string | null;
   locked: boolean;
   onType: (name: string) => void;
   /** Enter. */
@@ -16,7 +18,7 @@ type NameFieldProps = {
 };
 
 /** What a bot is called, beside its face. */
-export function NameField({ name, wrong, locked, onType, onDone, onBlur, onUndo }: NameFieldProps) {
+export function NameField({ name, wrong, problem, locked, onType, onDone, onBlur, onUndo }: NameFieldProps) {
   const press = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.metaKey || event.ctrlKey || event.nativeEvent.isComposing) return;
     if (event.key === "Enter") onDone();
@@ -27,8 +29,11 @@ export function NameField({ name, wrong, locked, onType, onDone, onBlur, onUndo 
     event.preventDefault();
   };
   return (
-    <FormField name="Name">
-      <Field data-first maxLength={80} value={name} readOnly={locked} aria-invalid={wrong} onChange={(event) => onType(event.target.value)} onKeyDown={press} onBlur={onBlur} />
-    </FormField>
+    <div className="grid gap-2">
+      <FormField name="Name">
+        <Field data-first maxLength={80} value={name} readOnly={locked} aria-invalid={wrong} onChange={(event) => onType(event.target.value)} onKeyDown={press} onBlur={onBlur} />
+      </FormField>
+      {problem && <Problem>{problem}</Problem>}
+    </div>
   );
 }

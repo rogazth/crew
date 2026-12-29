@@ -6,31 +6,23 @@ import { SearchField } from "../../kit/Field";
 import { Icon } from "../../kit/Icon";
 import { ListPage } from "../../kit/ListPage";
 import { Thing } from "../../kit/Thing";
-import { byNext } from "../../lib/routines";
 import { useAway } from "../../state/away";
 import { wakeMachines } from "../../state/machines";
 import { standingOfList } from "../../state/machineLists";
 import { newBot } from "../../state/newBots";
 import { newRoutine } from "../../state/newRoutines";
 import { reloadRoutines, useRoutines } from "../../state/routines";
-import { RUN_IN_SESSIONS, sessionRoutineOf, useSessionRoutineIds } from "../../state/sessionRoutines";
+import { RUN_IN_SESSIONS, useSessionRoutineIds } from "../../state/sessionRoutines";
 import { useSessions } from "../../state/sessions";
 import { placeLeft, useSubviews, wasInside } from "../../state/subviews";
 import { BotCard, SessionCard } from "./RoutineCards";
+import { oneOf, useByNext } from "./useByNext";
 
 /** From here on they are looked for by their words. */
 const MANY = 9;
 
 /** What was looked for in each workspace, for coming back from one of them. */
 const looked = new Map<string, string>();
-
-const oneOf = (id: string) => useRoutines.getState().rows[id] ?? sessionRoutineOf(id);
-
-/** When it runs next. One that is off does not. */
-function whenOf(id: string): number {
-  const one = oneOf(id);
-  return one?.enabled && one.nextRunAt ? one.nextRunAt : Infinity;
-}
 
 /** By its name, by what it does, or by whoever does it. */
 function isFound(id: string, query: string): boolean {
@@ -50,11 +42,9 @@ export function RoutineList({ workspaceId }: { workspaceId: string }) {
   const stuck = useSessions((state) => !RUN_IN_SESSIONS && state.lists[workspaceId]?.bots.length === 0);
   const back = useSubviews((state) => wasInside(state, workspaceId, "routines"));
   const [query, setQuery] = useState(() => (back && looked.get(workspaceId)) || "");
-  const [order, setOrder] = useState<string[]>([]);
 
   const ids = [...(machines ?? []).flatMap((machine) => machine.ids), ...inSessions];
-  const now = byNext(order, ids, whenOf);
-  if (now.join() !== order.join()) setOrder(now);
+  const now = useByNext(ids);
 
   const read = standingOfList(machines);
   const standing = inSessions.length > 0 && (read === "empty" || read === "off") ? "list" : read;

@@ -27,6 +27,7 @@ export function FolderPage({ workspaceId, side, folder }: { workspaceId: string;
       title={folder === "you" ? "From you" : (source?.name ?? (chat || "Files"))}
       of={placeLeft(workspaceId, "library", folderId(folder))}
       inside={{ name: "Library", go: back }}
+      holds="files"
       picture={<FolderArt size={30} />}
       add={
         <>

@@ -1,16 +1,16 @@
 import { Icon } from "../../../kit/Icon";
 import { WherePicker } from "../../../kit/WherePicker";
 import { envOfSession } from "../../../lib/client/registry";
-import { machineIcon, machineName, useMachinesOf } from "../../../state/machines";
+import { machineIcon, machineName, useMachinesToChoose } from "../../../state/machines";
 import { placeNew } from "../../../state/newSessions";
 import { useSessions } from "../../../state/sessions";
 
 /** The machine a chat works on, where its workspace has more than one. While it is `fresh` it can be another. */
 export function MachineChip({ sessionId, fresh }: { sessionId: string; fresh: boolean }) {
   const env = envOfSession(sessionId);
-  const machines = useMachinesOf(useSessions((state) => state.rows[sessionId]?.workspaceId ?? ""));
+  const machines = useMachinesToChoose(useSessions((state) => state.rows[sessionId]?.workspaceId ?? ""), env);
   const name = machineName(env);
-  if (!machines.some(({ id }) => id !== env)) return null;
+  if (!machines) return null;
   if (fresh)
     return (
       <WherePicker

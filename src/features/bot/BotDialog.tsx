@@ -1,24 +1,19 @@
 import { useEffect, useState } from "react";
-import { AskFirst } from "../../kit/AskFirst";
 import { Button } from "../../kit/Button";
-import { Dialog, DialogFoot, DialogTitle } from "../../kit/Dialog";
+import { Dialog, DialogTitle } from "../../kit/Dialog";
 import { Empty } from "../../kit/Empty";
 import { Icon } from "../../kit/Icon";
-import { IconButton } from "../../kit/IconButton";
 import { Waiting } from "../../kit/Waiting";
-import { failureText } from "../../lib/failure";
 import { isTaken } from "../../lib/newBot";
-import { deleteBot } from "../../state/botEdit";
-import { useChatMachine, useUnlistedChat } from "../../state/chatMachine";
+import { useUnlistedChat } from "../../state/chatMachine";
 import { wakeMachines } from "../../state/machines";
 import { newBot, useBotNames } from "../../state/newBots";
-import { placeBot, usePinned } from "../../state/pinned";
-import { changeProfile, closeProfile, discardInProfile, goFromProfile, leaveMemory, shutProfile, stayInProfile, wentFromProfile, type Profile } from "../../state/profiles";
+import { changeProfile, closeProfile, discardInProfile, goFromProfile, stayInProfile, stepBack, wentFromProfile, type Profile } from "../../state/profiles";
 import { useSessions } from "../../state/sessions";
 import { FaceHead, FacePage } from "../face/FacePage";
 import { useFacePage } from "../face/useFacePage";
 import { BotFields } from "./BotFields";
-import { goToChat } from "./go";
+import { BotRoutines } from "./BotRoutines";
 import { Memory } from "./Memory";
 import { useFaceEdit } from "./useFaceEdit";
 import { useRunning } from "./useRunning";
@@ -42,11 +37,11 @@ export default function BotDialog({ open, profile }: { open: boolean; profile: P
       open={open}
       label={name.is ? `${name.is}, settings` : "Bot settings"}
       width={480}
-      tall={568}
+      tall={580}
       steady
       head={page ? <FaceHead {...edit} onBack={leaveFace} /> : <DialogTitle>{name.is ?? "Bot"}</DialogTitle>}
-      foot={main && !page && <Foot workspaceId={workspaceId} sessionId={sessionId} name={known} problem={taken ? "There is already a bot with that name" : (profile.problem ?? running.problem)} />}
-      onLeave={(escape) => (escape && page ? leaveFace() : escape && at === "memory" ? leaveMemory() : closeProfile())}
+      foot={null}
+      onLeave={(escape) => (!escape ? closeProfile() : page ? leaveFace() : stepBack())}
       asks={{ on: profile.asking !== null, question: "Discard changes?", onStay: stayInProfile, onDiscard: discardInProfile }}
       goesOn={wentFromProfile}
     >
@@ -54,34 +49,14 @@ export default function BotDialog({ open, profile }: { open: boolean; profile: P
         open && <Unlisted workspaceId={workspaceId} />
       ) : at === "memory" ? (
         <Memory key={sessionId} profile={profile} name={known} />
+      ) : at === "routines" ? (
+        <BotRoutines key={sessionId} profile={profile} name={known} />
       ) : page ? (
         <FacePage {...edit} />
       ) : (
         <BotFields key={sessionId} profile={profile} name={known} taken={taken} running={running} edit={edit} faceLocked={locked} lands={lands} />
       )}
     </Dialog>
-  );
-}
-
-function Foot({ workspaceId, sessionId, name, problem }: { workspaceId: string; sessionId: string; name: string; problem: string | null }) {
-  const off = useChatMachine(sessionId);
-  const pinned = usePinned((state) => state[workspaceId]?.includes(sessionId) ?? false);
-  const [failed, setFailed] = useState<string>();
-  const remove = async () => {
-    try {
-      await deleteBot(sessionId);
-      shutProfile();
-    } catch (failure) {
-      setFailed(failureText(failure));
-    }
-  };
-  return (
-    <DialogFoot problem={problem} notice={off} start={<AskFirst named icon="delete" label="Delete" question={`Delete ${name}?`} yes="Delete" problem={failed} disabled={off !== null} onYes={remove} />}>
-      <IconButton icon={pinned ? "unpin" : "pin"} label={pinned ? "Unpin" : "Pin to top"} onClick={() => void placeBot(workspaceId, sessionId, { pinned: !pinned })} />
-      <Button small icon="message" onClick={() => goToChat(workspaceId, sessionId)}>
-        Message
-      </Button>
-    </DialogFoot>
   );
 }
 

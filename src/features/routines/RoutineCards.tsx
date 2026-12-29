@@ -26,8 +26,8 @@ function useNext({ enabled, nextRunAt, schedule, timeZone }: { enabled: boolean;
 
 const useCameFrom = (workspaceId: string, id: string) => useSubviews((state) => subviewOf(state, workspaceId, "routines").from === id);
 
-/** One of a bot's. */
-export function BotCard({ id, workspaceId, several, off }: CardProps & { off: boolean }) {
+/** One of a bot's. `ofBot`: it is in the settings of that one, whose face is over it, and opens there. */
+export function BotCard({ id, workspaceId, several, off, ofBot }: CardProps & { off: boolean; ofBot?: { from: boolean; onOpen: () => void } }) {
   const routine = useRoutines((state) => state.rows[id]!);
   const problem = useRoutinesAsked((state) => state.problems[id]);
   const from = useCameFrom(workspaceId, id);
@@ -39,15 +39,15 @@ export function BotCard({ id, workspaceId, several, off }: CardProps & { off: bo
   return (
     <BigCard
       name={name}
-      picture={<BotFace sessionId={sessionId} size={20} />}
+      {...(!ofBot && { picture: <BotFace sessionId={sessionId} size={20} /> })}
       recent={<RunMarks runs={runsIn(routine.runsJson)} />}
       failed={last === "error"}
       facts={[planSaid(plan), ...(zone ? [zone] : []), ...(several ? [machineName(routine.envId)] : [])]}
       next={off ? null : next}
       problem={problem}
       off={!enabled || off}
-      from={from}
-      onOpen={() => goInside(workspaceId, "routines", id)}
+      from={ofBot?.from ?? from}
+      onOpen={ofBot?.onOpen ?? (() => goInside(workspaceId, "routines", id))}
     >
       <Switch label={name} on={enabled} disabled={off} onChange={(on) => void turnRoutine(workspaceId, id, on)} />
     </BigCard>

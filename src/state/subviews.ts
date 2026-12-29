@@ -123,21 +123,25 @@ export const wasInside = (state: Record<string, Subview>, workspaceId: string, p
   return id !== null || from !== null;
 };
 
+/** An edit once more is typed. Back to how it was, there is none. */
+export function typedOver<Form extends object>(edit: Edit<Form> | null, base: Form, typed: Partial<Form>): Edit<Form> | null {
+  const was = edit?.was ?? base;
+  const now = { ...(edit?.now ?? base), ...typed };
+  return JSON.stringify(was) === JSON.stringify(now) ? null : { was, now };
+}
+
+/** An edit once it was saved: what was typed since it was sent stays. */
+export const typedSince = <Form extends object>(edit: Edit<Form> | null, saved: Form | null): Edit<Form> | null => (edit && edit.now !== saved ? { was: saved ?? edit.was, now: edit.now } : null);
+
 /** Types over what is open. Back to how it was, there is nothing to save. */
 export const typeInside = <Form extends object>(workspaceId: string, place: Place, base: Form, typed: Partial<Form>) =>
-  change(workspaceId, place, ({ edit }) => {
-    const was = (edit?.was ?? base) as Form;
-    const now = { ...((edit?.now ?? base) as Form), ...typed };
-    return { edit: JSON.stringify(was) === JSON.stringify(now) ? null : { was, now }, asking: null };
-  });
+  change(workspaceId, place, ({ edit }) => ({ edit: typedOver(edit as Edit<Form> | null, base, typed), asking: null }));
 
 /** What was typed in a visit is saved as `id`: that is what is open, unless something else was opened since. */
 export const savedInside = (workspaceId: string, place: Place, visit: number, id: string, saved: object | null) =>
   change(workspaceId, place, (view) => {
     if (view.visit !== visit) return {};
-    // Typed since it was sent: that stays.
-    const later = view.edit && view.edit.now !== saved ? { was: saved ?? view.edit.was, now: view.edit.now } : null;
-    return { ...LIST, id, visit, edit: later };
+    return { ...LIST, id, visit, edit: typedSince(view.edit, saved) };
   });
 
 const FLOATING = "[data-open]:is([role=dialog], [data-side])";

@@ -23,6 +23,13 @@ export function FormField({ name, children }: { name: string; children: ReactNod
   );
 }
 
+/** Why what a field has can't be, or what went wrong with it, right under it. */
+export const Problem = ({ children }: { children: string }) => (
+  <p role="alert" className="text-label wrap-anywhere text-bad select-text">
+    {children}
+  </p>
+);
+
 /** A field that is filled with buttons: they start where its name does. */
 export function FormButtons({ name, children }: { name: string; children: ReactNode }) {
   const id = useId();

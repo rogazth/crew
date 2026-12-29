@@ -2,10 +2,11 @@
 // what it remembers, and the ways to what it made and does by itself.
 import assert from "node:assert/strict";
 import { after, afterEach, before, describe, test } from "node:test";
-import type { BotRules, Rule } from "../src/lib/protocol.ts";
+import type { BotRules, Rule, ScheduledRoutine } from "../src/lib/protocol.ts";
 import type { Session, Workspace } from "../src/lib/types.ts";
 import { agentAtWork, type Agent } from "./agents.ts";
 import { addRemote, launchCrew, MOD, remoteRequest, waitFor, type Crew, type RemoteDaemon } from "./harness.ts";
+import { shotOf } from "./pictures.ts";
 import { goToMachine } from "./terminals.ts";
 
 let crew: Crew;
@@ -69,7 +70,9 @@ function works(there: () => There) {
   test("its face over the chat opens them, and there is a way out by its button, Escape and the keys that close", async () => {
     await open();
     await settings().getByRole("heading", { name: "Ada" }).waitFor();
-    for (const label of ["Name", "Model", "Permissions", "Machine", "Connectors"]) await settings().getByText(label, { exact: true }).waitFor();
+    for (const label of ["Name", "Model", "Permissions"]) await settings().getByText(label, { exact: true }).waitFor();
+    for (const label of ["Machine", "Connectors"]) assert.equal(await settings().getByText(label, { exact: true }).count(), 0, "it is on the one there is, and those are its workspace's");
+    assert.equal(await button("Message").count(), 0, "its chat is the one open");
     assert.equal(await settings().getByRole("textbox", { name: "Instructions" }).count(), 0, "what it is for is for the agents");
     await button("Close").click();
     await settings().waitFor({ state: "detached" });
@@ -79,10 +82,6 @@ function works(there: () => There) {
       await settings().waitFor({ state: "detached" });
     }
     await crew.window.getByRole("tab", { name: "Ada" }).waitFor();
-    await open();
-    await button("Message").click();
-    await settings().waitFor({ state: "detached" });
-    await hasKeys(message());
   });
 
   test("its name is saved by Enter or on the way out, and one that is taken is not", async () => {
@@ -221,27 +220,48 @@ function works(there: () => There) {
     await middle().getByRole("button", { name: "Permissions: Auto" }).waitFor();
   });
 
-  test("its Library, its Routines and its workspace's Connectors are each one press away", async () => {
+  test("its Library is one press away", async () => {
     await open();
     await button("Library").click();
     await settings().waitFor({ state: "detached" });
     await page("Ada").waitFor();
     await sidebar().getByRole("button", { name: "Ada", exact: true }).click();
+    await crew.window.getByRole("tab", { name: "Ada" }).waitFor();
+  });
+
+  test("its routines are made, read and changed inside, and no tab is opened", async () => {
+    const tabs = () => crew.window.getByRole("tab").allTextContents();
+    const routines = async () => (await there().request<ScheduledRoutine[]>("routine_list")).map(({ routine }) => routine);
+    const before = await tabs();
     await open();
     await button("Routines, 0").click();
-    await page("Routines").waitFor();
-    await there().request("routine_upsert", { id: null, sessionId: id(), name: "Stock check", enabled: true, prompt: "Count the bowls", schedule: JSON.stringify({ kind: "daily", hour: 9, minute: 0, days: [] }), nextRunAt: Date.now() + 86_400_000, createdBy: null });
-    await sidebar().getByRole("button", { name: "Ada", exact: true }).click();
-    await open();
-    await button("Routines, 1").click();
-    await page("Stock check").waitFor();
-    await sidebar().getByRole("button", { name: "Ada", exact: true }).click();
-    await open();
-    await button(/^Connectors: /).click();
-    await crew.window.getByRole("dialog", { name: "Workspace settings" }).getByRole("region", { name: "Connectors", exact: true }).waitFor();
-    assert.equal(await settings().count(), 0, "one takes the place of the other");
+    await settings().getByText("No routines yet").waitFor();
+    await button("New routine").click();
+    await hasKeys(field("Name"));
+    await type("Stock check");
+    // What is typed is asked about, and stays.
     await press("Escape");
-    await crew.window.getByRole("dialog", { name: "Workspace settings" }).waitFor({ state: "detached" });
+    await crew.window.getByRole("button", { name: "Keep editing" }).click();
+    assert.equal(await field("Name").inputValue(), "Stock check");
+    await field("Instructions").fill("Count the bowls");
+    await button("Save").click();
+    await button("Run now").waitFor();
+    await waitFor(async () => (await routines()).some((one) => one.name === "Stock check" && one.sessionId === id()), { message: "it is this bot's" });
+
+    await field("Instructions").fill("Count the bowls and the cups");
+    await button("Save").click();
+    await waitFor(async () => (await routines())[0]?.prompt === "Count the bowls and the cups", { message: "it is changed" });
+    await button("Back to Routines").click();
+    await hasKeys(button("Stock check"));
+    await button("Stock check").click();
+    await button("Run now").waitFor();
+    // A step at a time, each to what it came from.
+    await press("Escape");
+    await hasKeys(button("Stock check"));
+    await press("Escape");
+    await hasKeys(button("Routines, 1"));
+    await shut();
+    assert.deepEqual(await tabs(), before);
   });
 
   test("they are found from the sidebar and the palette", async () => {
@@ -250,9 +270,14 @@ function works(there: () => There) {
     await settings("Bea").waitFor();
     await press("Escape");
     await settings("Bea").waitFor({ state: "detached" });
-    // The palette has that of the chat one is in.
-    await sidebar().getByRole("button", { name: "Bea", exact: true }).click();
+    await sidebar().getByRole("button", { name: "Bea", exact: true }).click({ button: "right" });
+    await crew.window.getByRole("menuitem", { name: "Profile" }).click();
+    // Its chat is not in sight, so there is a way to it.
+    await button("Message", settings("Bea")).click();
+    await settings("Bea").waitFor({ state: "detached" });
     await crew.window.getByRole("tab", { name: "Bea" }).waitFor();
+    await hasKeys(message());
+    // The palette has that of the chat one is in.
     await press(`${MOD}+k`);
     await crew.window.getByRole("option", { name: "Profile of Bea" }).click();
     await settings("Bea").waitFor();
@@ -305,6 +330,7 @@ describe("on another machine, 60 ms away", () => {
     await settings().getByText("devbox is off").waitFor({ timeout: 20_000 });
     assert.equal(await field("Name").isEditable(), false);
     assert.ok(await button("Delete").isDisabled());
+    await shotOf(crew.window, "bot-machine-off");
     // What was known of it stays.
     await button("Memory, 26").click();
     await button("The café note 23").waitFor();

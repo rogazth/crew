@@ -3,7 +3,7 @@ import { ahead, useAhead } from "../../kit/ahead";
 import { Icon } from "../../kit/Icon";
 import { MenuPick } from "../../kit/Menu";
 import type { Choice } from "../../lib/models";
-import { machineIcon, useMachinesOf } from "../../state/machines";
+import { machineIcon, useMachinesToChoose } from "../../state/machines";
 import { agentProblemNow, readAgent } from "../../state/models";
 import { Choose } from "./Choose";
 import { Labelled } from "./Labelled";
@@ -21,9 +21,9 @@ type RunsWithProps = {
   onMachine: (envId: string) => void;
 };
 
-/** What a bot runs with, in one line: its model, what it may do without asking, and its machine where there are several. */
+/** What a bot runs with: its model, what it may do without asking, and its machine where there are several. */
 export function RunsWith({ workspaceId, envId, choice, disabled, onChoose, onMachine }: RunsWithProps) {
-  const machines = useMachinesOf(workspaceId);
+  const machines = useMachinesToChoose(workspaceId, envId);
   const { provider } = choice;
   useAhead(MENU);
   useEffect(() => {
@@ -33,17 +33,16 @@ export function RunsWith({ workspaceId, envId, choice, disabled, onChoose, onMac
     window.addEventListener("focus", look);
     return () => window.removeEventListener("focus", look);
   }, [envId, provider]);
-  const machine = machines.find(({ id }) => id === envId);
-  const several = machines.length > 1;
+  const machine = machines?.find(({ id }) => id === envId);
   return (
-    <div role="group" aria-label="Runs with" className={`grid gap-3 ${several ? "grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,1fr)]" : "grid-cols-2"}`}>
+    <div role="group" aria-label="Runs with" className="grid grid-cols-[minmax(0,1fr)] gap-5">
       <Labelled name="Model">
         <ModelField envId={envId} choice={choice} disabled={disabled} menu={(onDone) => <MENU.Part envId={envId} choice={choice} onChoose={onChoose} onDone={onDone} />} />
       </Labelled>
       <Labelled name="Permissions">
         <PermissionsField value={choice.autonomy} disabled={disabled} onChange={(autonomy) => onChoose((held) => ({ ...held, autonomy }))} />
       </Labelled>
-      {several && (
+      {machines && (
         <Labelled name="Machine">
           <Choose label="Machine" now={machine?.name ?? ""} title={machine?.name} picture={<Icon name={machineIcon(envId)} size={15} />} disabled={disabled}>
             {machines.map(({ id, name, off }) => (

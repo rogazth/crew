@@ -74,6 +74,7 @@ export function OwnFolderPage({ scope, side }: { scope: Scope; side: TabSide }) 
         title={name}
         of={placeLeft(workspaceId, "library", folderId(`/${path}`))}
         inside={wayInto(workspaceId, holder, holder, back)}
+        holds="files"
         naming={renaming && folder && <FolderNaming look="title" label="Name of the folder" name={name} wrong={(next) => wrongName(folders, holder, next, path)} onSave={(next) => renameFolder(workspaceId, folder, next)} onLeave={doneNaming} />}
         picture={<FolderArt size={30} />}
         add={add}

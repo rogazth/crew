@@ -104,3 +104,31 @@ test("a bot's face and name over its chat open its profile, where the search is 
   await shot("bot-find-390");
   assert.deepEqual(opened.errors, []);
 });
+
+test("its routines open in the same drawer, and going back leaves them a step at a time", async () => {
+  await phone.locator(".win-main .phone-back").tap();
+  await phone.locator(".win-list").getByRole("button", { name: /^Ada/ }).tap();
+  await phone.locator(".phone-head").getByRole("button", { name: "Ada", exact: true }).tap();
+  const profile = phone.getByRole("dialog", { name: "Ada, settings" });
+  const button = (name: string) => profile.getByRole("button", { name, exact: true });
+  await button("Routines, 0").tap();
+  await button("New routine").tap();
+  await profile.getByRole("textbox", { name: "Name" }).fill("Stock check");
+  await profile.getByRole("textbox", { name: "Instructions" }).fill("Count the bowls");
+  await phone.goBack();
+  await phone.getByRole("button", { name: "Keep editing" }).tap();
+  await button("Save").tap();
+  await button("Run now").waitFor();
+  await shot("bot-routine-390");
+  // The drawer has its place in the history again a moment after each step.
+  const back = async () => (await phone.waitForTimeout(400), phone.goBack());
+  await back();
+  await button("Stock check").waitFor();
+  await shot("bot-routines-390");
+  await back();
+  await button("Routines, 1").waitFor();
+  await back();
+  await profile.waitFor({ state: "detached" });
+  await phone.locator(".phone-head").getByRole("button", { name: "Ada", exact: true }).waitFor();
+  assert.deepEqual(opened.errors, []);
+});

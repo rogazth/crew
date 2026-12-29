@@ -7,6 +7,7 @@ import { after, before, describe, test } from "node:test";
 import type { CentralStatus, VaultMinted } from "../src/lib/protocol.ts";
 import type { Session, Workspace } from "../src/lib/types.ts";
 import { addRemote, holdsFor, installFakeOpencode, launchCrew, MOD, nodeOf, remoteRequest, waitFor, type Crew, type RemoteDaemon } from "./harness.ts";
+import { shotOf } from "./pictures.ts";
 import { goToMachine } from "./terminals.ts";
 
 let crew: Crew;
@@ -385,12 +386,21 @@ describe("in a workspace on two machines", () => {
     await button(/^Machine: /).click();
     await option("studio").click();
     await button("Machine: studio").waitFor();
+    await shotOf(crew.window, "new-bot-on-two-machines");
     await button("Create").click();
     await tabsAre("[Far one]");
     await offer().waitFor();
     const there = await remoteRequest<Session[]>(studio, "session_list", { workspaceId: made.id });
     assert.deepEqual(there.map((bot) => bot.name), ["Far one"]);
     assert.equal((await crew.request<Session[]>("session_list", { workspaceId: made.id })).length, 0);
+    // From then on its settings say where it is, and it stays.
+    await crew.window.getByRole("button", { name: "Profile", exact: true }).click();
+    const settings = crew.window.getByRole("dialog", { name: "Far one, settings" });
+    await settings.getByText("studio", { exact: true }).waitFor();
+    assert.equal(await settings.getByRole("button", { name: /^Machine/ }).count(), 0);
+    await shotOf(crew.window, "bot-on-two-machines");
+    await press("Escape");
+    await settings.waitFor({ state: "detached" });
     // Where a bot was put says nothing of the next one.
     await open();
     await name().fill("Near one");
