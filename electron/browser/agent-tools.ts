@@ -12,6 +12,7 @@
  */
 
 import type { BrowserCaller } from "../../src/lib/protocol";
+import type { AgentDeed } from "../../src/lib/browser/bridge";
 import type { Place } from "../../src/lib/browser/site";
 import { documentsOf, elsewhere, MOVED, type Doc, type Documents, type May } from "./document";
 import { formatAxTree, parseUid, type AXNode, type UidTarget } from "./ax-snapshot";
@@ -75,6 +76,8 @@ export interface Page {
    * is looking at; the window gives it back to wherever the person had it.
    */
   aim?(at: { x: number; y: number } | null, press: boolean): void;
+  /** What a call does here now, for the person who watches; null once it is over. It is only shown: it takes no time, and nothing that fails in it fails a call. */
+  tells?(does: AgentDeed | null, what: string | null): void;
   /** Puts files in a file field: their names and what is in them, in base64. */
   attach?(objectId: string, files: readonly GivenFile[]): Promise<void>;
   /** What the page did besides since this was last asked, for the agent to hear: it asked for a file, or sent one. */
@@ -250,6 +253,14 @@ function guarded(page: Page, signal: AbortSignal, may: May): Page {
     consoleLog: () => (there(), page.consoleLog(may)),
     networkLog: () => (there(), page.networkLog(may)),
     ...(page.aim ? { aim: (at, press) => (there(), page.aim?.(at, press)) } : {}),
+    tells: (does, what) => {
+      try {
+        // A page it has no leave for has nothing to say. That it is over is said wherever it is.
+        if (does === null || (!signal.aborted && may(page.at()))) page.tells?.(does, what);
+      } catch {
+        // The window goes: nobody watches.
+      }
+    },
     ...(page.attach ? { attach: (objectId, files) => (check(), abortable(page.attach!(objectId, files), signal)) } : {}),
     ...(page.heldTo ? { heldTo: () => page.heldTo?.() ?? null } : {}),
     ...(page.rests ? { rests: () => abortable(page.rests!(), signal) } : {}),
@@ -257,6 +268,45 @@ function guarded(page: Page, signal: AbortSignal, may: May): Page {
     ...(page.takeNotes ? { takeNotes: () => page.takeNotes?.() ?? [] } : {}),
   };
 }
+
+/** What nothing is drawn for, or what turns the words around it. */
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu;
+const NAME_MAX = 80;
+/** What a person writes in: what is in one is never taken for its name. */
+const FIELDS = new Set(["textbox", "searchbox", "combobox", "spinbutton"]);
+
+/** The element's name out of what the last snapshot called it, which are the page's own words. */
+function nameIn(label: string, roles?: ReadonlySet<string>): string | null {
+  const [, role, name] = /^(\S+) "(.*)"$/s.exec(label) ?? [];
+  if (!role || !name || (roles && !roles.has(role))) return null;
+  return [...name.replace(UNSEEN, " ").trim()].slice(0, NAME_MAX).join("") || null;
+}
+
+/** What each tool does. One that is not here says it itself, or nothing. */
+const DEEDS: Readonly<Record<string, AgentDeed>> = {
+  browser_snapshot: "read",
+  browser_console: "read",
+  browser_network: "read",
+  browser_screenshot: "look",
+  browser_wait_for: "wait",
+  browser_click: "click",
+  browser_hover: "point",
+  browser_fill: "type",
+  browser_type: "type",
+  browser_attach: "attach",
+  browser_evaluate: "script",
+};
+const GOES = new Set<AgentDeed>(["back", "forward", "reload"]);
+const deedOf = (tool: string, args: Record<string, unknown>): AgentDeed | null => {
+  if (tool !== "browser_navigate") return DEEDS[tool] ?? null;
+  return !args.url && GOES.has(args.action as AgentDeed) ? (args.action as AgentDeed) : "go";
+};
+/** A letter may be one of a password's, typed one by one: only a key with a name is named. */
+const keyDeed = ({ key, text: typed }: Stroke): [AgentDeed, string | null] => {
+  if (key === "PageDown" || key === "PageUp") return ["scroll", null];
+  if (key.length > 1) return ["key", key];
+  return [typed === undefined ? "key" : "type", null];
+};
 
 const stayed = (page: Page) => new Error(`${UNSAVED} Still at ${page.url()}`);
 
@@ -349,6 +399,7 @@ export function createAgentTools(driver: Driver) {
     const at = await center(page, node);
     await docs.still(node.doc);
     // The person cannot reach a page while an agent holds it (the window covers it and keeps the keyboard), so nothing waits on them.
+    page.tells?.("click", nameIn(node.label));
     page.aim?.(at, true);
     await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
     await page.send("Input.dispatchMouseEvent", { type: "mousePressed", ...at, button: "left", clickCount: 1 });
@@ -361,6 +412,7 @@ export function createAgentTools(driver: Driver) {
     const node = await element(tab, page, docs, str(args, "uid"));
     const at = await center(page, node);
     await docs.still(node.doc);
+    page.tells?.("point", nameIn(node.label));
     page.aim?.(at, false);
     await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
     return text(`Hovering over ${node.label}.`);
@@ -369,6 +421,8 @@ export function createAgentTools(driver: Driver) {
   async function fill(tab: string, page: Page, docs: Documents, args: Record<string, unknown>): Promise<Content[]> {
     const node = await element(tab, page, docs, str(args, "uid"));
     const value = typeof args.value === "string" ? args.value : String(args.value ?? "");
+    const field = nameIn(node.label, FIELDS);
+    page.tells?.("type", field);
     if (page.aim) {
       // Only to show it: a field that has no place on the page can still be filled.
       const at = await center(page, node).catch(() => null);
@@ -390,6 +444,7 @@ export function createAgentTools(driver: Driver) {
     );
     const outcome = picked.result.value as { missing?: string[]; chose?: string } | null;
     if (outcome?.missing) throw new Error(`${node.label} has no option "${value}". It has: ${outcome.missing.join(", ")}.`);
+    if (outcome) page.tells?.("choose", field);
     if (outcome?.chose !== undefined) return text(`Chose "${outcome.chose}" in ${node.label}.`);
 
     try {
@@ -443,7 +498,9 @@ export function createAgentTools(driver: Driver) {
 
   async function press(page: Page, docs: Documents, args: Record<string, unknown>, may: May): Promise<Content[]> {
     const chord = str(args, "key");
-    const did = await strokes(docs, [parseChord(chord, driver.isMac)]);
+    const stroke = parseChord(chord, driver.isMac);
+    page.tells?.(...keyDeed(stroke));
+    const did = await strokes(docs, [stroke]);
     return text(`Pressed ${chord}${did ? ` (${did})` : ""}. ${await settle(page, may)}`);
   }
 
@@ -451,6 +508,7 @@ export function createAgentTools(driver: Driver) {
     const node = await element(tab, page, docs, str(args, "uid"));
     const files = (Array.isArray(args.files) ? args.files : []).filter((file): file is GivenFile => typeof file?.name === "string" && typeof file.data === "string");
     if (files.length === 0 || !page.attach) throw new Error("files is required: paths of files in your workspace.");
+    page.tells?.("attach", nameIn(node.label));
     try {
       await page.attach(node.objectId, files);
     } catch (error) {
@@ -599,7 +657,10 @@ export function createAgentTools(driver: Driver) {
     }
     const page = guarded(await abortable(driver.page(tab, call.page), signal), signal, may);
     checkDeadline(call);
-    const result = await act(tab, tool, page, documentsOf(page, may), args, may);
+    const does = deedOf(tool, args);
+    if (does) page.tells?.(does, null);
+    // Before the next call of the tab has its turn, so it is never that one's that is cleared.
+    const result = await act(tab, tool, page, documentsOf(page, may), args, may).finally(() => page.tells?.(null, null));
     const notes = page.takeNotes?.() ?? [];
     // A click or a script can ask the page to leave too: what it did stands, and the page is where it was.
     if (page.takeStayed?.()) notes.push(stayed(page).message);

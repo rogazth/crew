@@ -1,5 +1,5 @@
 import type { WebContents } from "electron";
-import { CHANNELS, type AgentInput } from "../../src/lib/browser/bridge";
+import { CHANNELS, type AgentDoing, type AgentInput } from "../../src/lib/browser/bridge";
 import { UNSAVED, type Page } from "./agent-tools";
 import { keepFor } from "./given-files";
 import type { Place } from "../../src/lib/browser/site";
@@ -274,6 +274,12 @@ export function cdpPage(guest: WebContents, rules: TabRules = PERSONS): Page {
       const host = guest.hostWebContents;
       const input: AgentInput = { webContentsId: guest.id, at, press };
       if (host && !host.isDestroyed()) host.send(CHANNELS.agentInput, input);
+    },
+    tells: (does, what) => {
+      if (guest.isDestroyed()) return;
+      const host = guest.hostWebContents;
+      const doing: AgentDoing = { webContentsId: guest.id, does, what };
+      if (host && !host.isDestroyed()) host.send(CHANNELS.agentDoing, doing);
     },
   };
   const session: Session = {

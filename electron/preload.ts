@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "electron";
 import {
   CHANNELS,
+  type AgentDoing,
   type AgentInput,
   type AgentsSay,
   type ExpectedPage,
@@ -166,6 +167,7 @@ contextBridge.exposeInMainWorld("crewHost", {
     clearSite: (origin: string, incognito: boolean) => ipcRenderer.invoke(CHANNELS.clearSite, origin, incognito),
     clearData: (request: ClearRequest) => ipcRenderer.invoke(CHANNELS.clearData, request),
     onAgentInput: (cb: (input: AgentInput) => void) => listen(CHANNELS.agentInput, cb),
+    onAgentDoing: (cb: (doing: AgentDoing) => void) => listen(CHANNELS.agentDoing, cb),
     kill: (webContentsId: number) => ipcRenderer.invoke(CHANNELS.kill, webContentsId),
     print: (webContentsId: number) => ipcRenderer.invoke(CHANNELS.print, webContentsId),
     toggleDevTools: (webContentsId: number) => ipcRenderer.invoke(CHANNELS.devtools, webContentsId),

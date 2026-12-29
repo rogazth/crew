@@ -124,6 +124,8 @@ export const CHANNELS = {
   clearData: "browser:clear-data",
   /** main → window: where an agent is about to act in a page (an `AgentInput`). The focus the page takes with it is not the person's. */
   agentInput: "browser:agent-input",
+  /** main → window: what an agent does in a page now, to be shown (an `AgentDoing`). */
+  agentDoing: "browser:agent-doing",
   /** Ends a hung page's process so it can load again. */
   kill: "browser:kill",
   print: "browser:print",
@@ -206,6 +208,13 @@ export type ShownPages = { pages: { pageId: string; context: string; url: string
 
 /** In the page's own pixels, from its corner. `press`: it clicks there. */
 export type AgentInput = { webContentsId: number; at: { x: number; y: number } | null; press: boolean };
+
+/**
+ * What a call of an agent's does in a page, for the person who watches. `what` is the name of what it does it to, or of the key: the page's own words.
+ * What is written in a field, a script and an address are never in it. With `does` null the call is over.
+ */
+export type AgentDoing = { webContentsId: number; does: AgentDeed | null; what: string | null };
+export type AgentDeed = "read" | "look" | "wait" | "click" | "point" | "type" | "key" | "scroll" | "choose" | "attach" | "script" | "go" | "back" | "forward" | "reload";
 
 /**
  * `open`: a tab an agent just made, to add to its strip in the background; `machine` is the one the agent is on.

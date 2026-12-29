@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 import type {
+  AgentDoing,
   AgentInput,
   AgentsSay,
   ExpectedPage,
@@ -234,6 +235,7 @@ export type BrowserHost = {
   clearData?(request: ClearRequest): Promise<void>;
   /** An agent is about to act in this page, there: whatever focus the page takes goes back. */
   onAgentInput(cb: (input: AgentInput) => void): () => void;
+  onAgentDoing?(cb: (doing: AgentDoing) => void): () => void;
   /** Ends a hung page's process. */
   kill(webContentsId: number): Promise<void>;
   print(webContentsId: number): Promise<void>;
