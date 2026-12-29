@@ -53,7 +53,7 @@ pub const NO_ANSWER: &str = "The user has not answered yet: your request to use 
 pub const CANCELLED: &str = "Your turn ended before the user answered, so the request to use their browser was withdrawn.";
 pub const OFF: &str = "The user's browser is off for this workspace. Use your own browser: open_tab without browser \"user\".";
 pub const STOPPED: &str = "The user took this tab back and stopped you. Do not use their browser again unless they ask.";
-pub const IN_CONTROL: &str = "The user has control of this tab. Wait until they hand it back; reading it (browser_snapshot, browser_screenshot, browser_activity) still works.";
+pub const IN_CONTROL: &str = "The user has control of this tab. You can neither use nor read it until they hand it back.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {

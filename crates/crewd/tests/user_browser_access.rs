@@ -27,7 +27,7 @@ const NO_ANSWER: &str = "The user has not answered yet: your request to use thei
 const CANCELLED: &str = "Your turn ended before the user answered, so the request to use their browser was withdrawn.";
 const OFF: &str = "The user's browser is off for this workspace. Use your own browser: open_tab without browser \"user\".";
 const STOPPED: &str = "The user took this tab back and stopped you. Do not use their browser again unless they ask.";
-const IN_CONTROL: &str = "The user has control of this tab. Wait until they hand it back; reading it (browser_snapshot, browser_screenshot, browser_activity) still works.";
+const IN_CONTROL: &str = "The user has control of this tab. You can neither use nor read it until they hand it back.";
 
 struct Daemon {
     handle: Handle,
@@ -471,7 +471,7 @@ async fn the_user_takes_control_and_hands_back() {
         daemon.call(&ada, "browser_navigate", json!({ "tab": "browser:a", "url": "http://localhost:5173/b" })).await,
         Err(IN_CONTROL.into())
     );
-    daemon.call(&ada, "browser_snapshot", snapshot()).await.expect("reads still work");
+    daemon.call(&ada, "browser_snapshot", snapshot()).await.expect("a read is the window's to refuse");
     let (_, bob) = daemon.session("Bob");
     assert!(daemon
         .call(&bob, "browser_snapshot", snapshot())
