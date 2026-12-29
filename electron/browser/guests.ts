@@ -355,23 +355,40 @@ function forgetReach(id: number, partition: string) {
 async function allowsReach({ webContentsId }: Going, { origin, kind, machine }: Reach, partition: string): Promise<{ allow: boolean; kept: boolean } | null> {
   const decided = verdict(decisionsFor(partition), origin, [kind]);
   // What they let the site reach is not for an agent of another machine, which has no other way there.
-  const page = webContentsId === undefined ? undefined : pageOf(webContentsId);
-  const stranger = decided.answer === "allow" && page ? agentRules.strangerTo(page, machine) : null;
-  const loan = `${stranger} ${origin} ${kind} ${machine ?? ""}`;
-  if (decided.answer !== "ask" && (!stranger || lent.get(webContentsId!)?.has(loan))) return { allow: decided.answer === "allow", kept: true };
-  const target = targetOf(webContentsId, origin, partition);
+  const loans = decided.answer === "allow" ? strangersAt(webContentsId, origin, partition, machine).map(([id, stranger]) => [id, `${stranger} ${origin} ${kind} ${machine ?? ""}`] as const) : [];
+  const owed = loans.find(([id, loan]) => !lent.get(id)?.has(loan));
+  if (decided.answer !== "ask" && !owed) return { allow: decided.answer === "allow", kept: true };
+  const target = targetOf(owed?.[0] ?? webContentsId, origin, partition);
   const reply = target && (await ask(target, { kind: "permission", origin, permissions: [kind], ...(machine && { machine }) }));
   if (!reply || !("allow" in reply)) return null;
-  if (stranger && reply.allow) lent.set(webContentsId!, (lent.get(webContentsId!) ?? new Set()).add(loan));
+  if (reply.allow) for (const [id, loan] of loans) lent.set(id, (lent.get(id) ?? new Set()).add(loan));
   if (reply.remember) remember(partition, origin, [kind], reply.allow ? "allow" : "block");
   return { allow: reply.allow, kept: reply.remember };
 }
 
+/** The pages a request may be of that an agent of another machine has, and that machine. A service worker names none: it serves all of its site's. */
+function strangersAt(id: number | undefined, origin: string, partition: string, machine: string | null): [number, string][] {
+  const ids = id === undefined ? pagesAt(origin, partition) : [id];
+  return ids.flatMap((at) => {
+    const page = pageOf(at);
+    const stranger = page ? agentRules.strangerTo(page, machine) : null;
+    return stranger ? [[at, stranger] as [number, string]] : [];
+  });
+}
+
+/** The pages and popups with a document of a site, also in a frame. */
+function pagesAt(origin: string, partition: string): number[] {
+  const pages = [...[...guests.values()].map(({ guest }) => guest), ...popupPages.values()];
+  const isAt = (page: WebContents) => originOf(page.getURL()) === origin || page.mainFrame?.framesInSubtree.some((frame) => frame.origin === origin);
+  return pages.filter((page) => !page.isDestroyed() && partitionOf(page.session) === partition && isAt(page)).map(({ id }) => id);
+}
+
 /** Where a request's question shows. A service worker's shows over a page of its site. */
 function targetOf(id: number | undefined, origin: string, partition: string): PromptTarget | null {
-  const guest = id === undefined ? [...guests.values()].find((entry) => partitionOf(entry.guest.session) === partition && originOf(entry.guest.getURL()) === origin) : guests.get(id);
-  if (guest) return { host: guest.host, pageId: guest.guest.id };
-  return id === undefined ? null : (popups.get(id) ?? null);
+  const at = id ?? pagesAt(origin, partition)[0];
+  if (at === undefined) return null;
+  const guest = guests.get(at);
+  return guest ? { host: guest.host, pageId: at } : (popups.get(at) ?? null);
 }
 
 /** Whether a page may name this as its icon: main asks for it on its behalf. */

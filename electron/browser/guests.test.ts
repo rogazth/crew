@@ -1077,6 +1077,37 @@ describe("remote machines", () => {
     guests.setSitePermissions({});
   });
 
+  it("asks again for what a service worker reaches while an agent of another machine has a page of its site, or one with its site in a frame", async () => {
+    guests.setSitePermissions({ "https://a.com": { "local-apps": "allow" } });
+    willAttach({ ...PAGE, src: "https://a.com" });
+    const own = didAttach();
+    willAttach({ ...PAGE, src: "https://a.com" });
+    const taken = didAttach();
+    for (const page of [own, taken]) page.session = sessionOf();
+    let stranger = false;
+    guests.setAgentRules({ goes: () => true, mayUse: () => true, hasScript: () => false, strangerTo: (page) => (stranger && page.id === taken.id ? "devbox" : null), strays: () => false });
+    const worker = () => new Promise((resolve) => electron.beforeRequest?.({ id: 1, url: "http://localhost:4000/api", resourceType: "xhr", initiatorOrigin: "https://a.com" }, resolve));
+    expect(await worker()).toEqual({});
+    stranger = true;
+    for (const [round, place] of ["https://a.com/", "https://b.com/"].entries()) {
+      taken.url = place;
+      Object.assign(taken, { mainFrame: { framesInSubtree: [{ origin: new URL(place).origin }, { origin: "https://a.com" }] } });
+      const asked = worker();
+      await vi.waitFor(() => expect(prompts()).toHaveLength(round + 1));
+      expect(prompts().at(-1)).toMatchObject({ permissions: ["local-apps"], origin: "https://a.com", webContentsId: taken.id });
+      await answer(prompts().at(-1)?.id, { allow: round === 0, remember: false });
+      expect(await asked).toEqual(round === 0 ? {} : { cancel: true });
+      if (round === 0) expect(await worker()).toEqual({});
+      taken.emit("did-navigate");
+    }
+    // One that is on another site has nothing to do with it.
+    Object.assign(taken, { mainFrame: { framesInSubtree: [{ origin: "https://b.com" }] } });
+    expect(await worker()).toEqual({});
+    expect(prompts()).toHaveLength(2);
+    guests.setAgentRules({ goes: () => true, mayUse: () => true, hasScript: () => false, strangerTo: () => null, strays: () => false });
+    guests.setSitePermissions({});
+  });
+
   it("drops a machine header a page wrote itself", () => {
     willAttach({ ...PAGE, src: "https://a.com" });
     const local = didAttach();
