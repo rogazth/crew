@@ -30,7 +30,7 @@ export function SettingsSide() {
     // On its network each would be waited for.
     if (phone) for (const { sections } of sectionGroups(phone)) for (const { page } of sections) void page.get().catch(() => {});
   }, [phone]);
-  return (
+  const all = (
     <>
       {phone ? (
         <div className="phone-top">
@@ -51,7 +51,7 @@ export function SettingsSide() {
             {sections.map(({ id, name, icon }) => (
               <Row
                 key={id}
-                lead={<Icon name={icon} />}
+                lead={<Icon name={icon} {...(phone && { size: 24 })} />}
                 name={name}
                 current={!phone && id === at}
                 // On the one that is open, it goes back to where that starts.
@@ -68,4 +68,6 @@ export function SettingsSide() {
       </nav>
     </>
   );
+  // On a phone its rows are those of the list (shell/phone/phone.css).
+  return phone ? <div className="phone-menu">{all}</div> : all;
 }

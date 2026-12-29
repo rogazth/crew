@@ -1,5 +1,7 @@
 import { useId } from "react";
 import { Signal } from "../kit/Signal";
+import { useMedia } from "../kit/useMedia";
+import { PHONE } from "../lib/media";
 import { endPeek } from "../state/frame";
 import { useLastLine } from "../state/lastLine";
 import { useSessions } from "../state/sessions";
@@ -14,7 +16,9 @@ type Props = { id: string; workspaceId: string; size: number; held?: boolean; as
 function useBot({ id, workspaceId }: Pick<Props, "id" | "workspaceId">) {
   const name = useSessions((state) => state.rows[id]?.name ?? "");
   const light = useSessions((state) => state.lights[id]);
-  const open = useTabs((state) => isOpen(state, workspaceId, id));
+  // On a phone the list is the screen itself: nothing in it is the one on screen.
+  const phone = useMedia(PHONE);
+  const open = useTabs((state) => isOpen(state, workspaceId, id)) && !phone;
   return {
     name,
     light,

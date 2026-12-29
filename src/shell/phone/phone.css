@@ -318,12 +318,36 @@
   .win-turn > [inert] {
     z-index: -1;
   }
-  /* All that is in it starts and ends 16 from the edge of the screen, and the light of a row goes half way out. */
-  .win-list {
+  /* All that is in it starts and ends 16 from the edge of the screen, and the light of a row goes half way out. A menu of Settings that is a screen
+     of its own is as the list, with its rows. */
+  :is(.win-list, .phone-menu) {
     --row: 46px;
 
     margin-inline: -16px;
     padding-inline: 8px;
+
+    h2 {
+      padding-inline: 8px;
+      font-size: 15px;
+      line-height: 20px;
+    }
+    .group\/item {
+      gap: 12px;
+      min-height: var(--row);
+      padding-inline: 8px;
+      border-radius: 12px;
+    }
+  }
+  .phone-menu {
+    --lead: 28px;
+
+    flex: none;
+
+    > .phone-top {
+      padding-inline: 8px;
+    }
+  }
+  .win-list {
     mask-image: linear-gradient(transparent, #000 10px, #000 calc(100% - 14px), transparent);
 
     display: flex;
@@ -337,11 +361,6 @@
     > :has(> .win-first) {
       padding-inline: 8px;
     }
-    h2 {
-      padding-inline: 8px;
-      font-size: 15px;
-      line-height: 20px;
-    }
     /* What is said at its foot: who uses the browser, and an update that is ready. */
     div.h-\[30px\] {
       height: 44px;
@@ -349,15 +368,9 @@
       font-size: 16px;
       line-height: 22px;
     }
-    .group\/item {
-      gap: 12px;
-      min-height: var(--row);
-      padding-inline: 8px;
-      border-radius: 12px;
-    }
   }
   /* With the bot a drag carries out of it (botDrag.ts). */
-  :is(.win-list, .bot-held) {
+  :is(.win-list, .phone-menu, .bot-held) {
     font-size: 17px;
 
     [data-bot-name] {

@@ -3,6 +3,8 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { Heading } from "../kit/Heading";
 import { MenuDots } from "../kit/MenuDots";
 import { Row } from "../kit/Row";
+import { useMedia } from "../kit/useMedia";
+import { PHONE } from "../lib/media";
 import { Signal } from "../kit/Signal";
 import { hasChatMenu } from "../state/chatDelete";
 import { endPeek } from "../state/frame";
@@ -102,7 +104,8 @@ function SessionRow({ id, workspaceId, asked }: { id: string; workspaceId: strin
   const name = useSessions((state) => state.rows[id]?.name ?? "");
   const light = useSessions((state) => state.lights[id]);
   const unread = useSessions((state) => isUnread(state.rows[id]));
-  const open = useTabs((state) => isOpen(state, workspaceId, id));
+  const phone = useMedia(PHONE);
+  const open = useTabs((state) => isOpen(state, workspaceId, id)) && !phone;
   const news: News | undefined = light === "unread" || light === "asks" || light === "stopped" ? light : undefined;
   return (
     <div data-chat-row={id} className="group/card relative">

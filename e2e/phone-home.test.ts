@@ -46,3 +46,57 @@ test("the list is of a phone's size, at 390 and at 320", async () => {
   await page.setViewportSize({ width: 390, height: 844 });
   await shotOf(page, "phone-home");
 });
+
+test("Settings' menus are of the list's rows, and on a screen that is the menu itself nothing is marked as the one that is open", async () => {
+  const { page } = phone;
+  const side = page.locator(".win-side");
+  const button = (name: string) => side.getByRole("button", { name, exact: true });
+  /** How high a row is, what its words are written in and how wide the room of its picture, and where that starts. */
+  const row = (of: Locator) =>
+    of.evaluate((one) => {
+      const lead = one.firstElementChild!.getBoundingClientRect();
+      return { high: one.getBoundingClientRect().height, font: getComputedStyle(one).fontSize, lead: lead.width, left: lead.left - one.closest(".win-turn > *")!.getBoundingClientRect().left };
+    });
+  const marked = () => side.locator("[aria-current], .bg-on").filter({ visible: true }).count();
+  const aside = () => page.evaluate(() => [document.documentElement, ...document.querySelectorAll(".win-list, .phone-page")].reduce((most, one) => Math.max(most, one.scrollWidth - one.clientWidth), 0));
+  const back = async () => {
+    await page.locator("button.phone-back:not([inert] *)").filter({ visible: true }).tap();
+    await page.waitForTimeout(700);
+  };
+
+  // A chat and a place are gone to, and come back from.
+  await page.locator('.win-list [data-bot][aria-label="Ada"]').tap();
+  await page.waitForTimeout(700);
+  await back();
+  assert.equal(await marked(), 0, "nor the chat that was come back from");
+  const places = side.getByRole("navigation", { name: "Places" });
+  const main = await row(places.getByRole("button").first());
+  await places.getByRole("button").first().tap();
+  await page.waitForTimeout(700);
+  await back();
+  assert.equal(await marked(), 0, "nor the place");
+  await shotOf(page, "phone-home");
+
+  for (const [opens, menu] of [["Settings", "Settings"], ["Workspace settings", "Workspace settings"]] as const) {
+    await button(opens).tap();
+    const rows = page.getByRole("navigation", { name: menu }).getByRole("button");
+    await rows.first().waitFor();
+    await page.waitForTimeout(700);
+    assert.deepEqual(await row(rows.first()), main, menu);
+    await rows.first().tap();
+    await page.waitForTimeout(700);
+    await back();
+    assert.equal(await marked(), 0, `${menu}: nor the one that was come back from`);
+    assert.equal(await aside(), 0);
+    await shotOf(page, `phone-menu-${menu.toLowerCase().replace(" ", "-")}`);
+    await back();
+  }
+  await page.setViewportSize({ width: 320, height: 568 });
+  await button("Settings").tap();
+  await page.getByRole("navigation", { name: "Settings" }).waitFor();
+  await page.waitForTimeout(700);
+  assert.equal(await aside(), 0, "nor at 320");
+  await shotOf(page, "phone-menu-settings-320");
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.deepEqual(phone.errors, []);
+});

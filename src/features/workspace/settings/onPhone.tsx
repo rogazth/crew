@@ -31,7 +31,7 @@ export function WorkspaceSections({ shared }: { shared: Shared }) {
     for (const { id } of sectionsOf(home)) void pageOf(id, shared).get().catch(() => {});
   }, [home, shared]);
   return (
-    <>
+    <div className="phone-menu">
       <div className="phone-top">
         <PageHead title="Workspace settings" fact={workspace?.name} />
       </div>
@@ -39,7 +39,7 @@ export function WorkspaceSections({ shared }: { shared: Shared }) {
         {sectionsOf(home).map(({ id, name, icon }) => (
           <Row
             key={id}
-            lead={<Icon name={icon} />}
+            lead={<Icon name={icon} size={24} />}
             name={name}
             current={false}
             onClick={() => {
@@ -49,7 +49,7 @@ export function WorkspaceSections({ shared }: { shared: Shared }) {
           />
         ))}
       </nav>
-    </>
+    </div>
   );
 }
 

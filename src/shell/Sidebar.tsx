@@ -130,7 +130,7 @@ function Places({ workspaceId }: { workspaceId: string }) {
   return (
     <nav aria-label="Places" className="flex-none" style={phone ? ({ "--lead": "28px" } as CSSProperties) : undefined}>
       {places.map((place) => (
-        <Row key={place} lead={<Thing name={place} size={phone ? 28 : 16} />} name={PLACE[place].name} current={place === open} onClick={() => go(place)} />
+        <Row key={place} lead={<Thing name={place} size={phone ? 28 : 16} />} name={PLACE[place].name} current={!phone && place === open} onClick={() => go(place)} />
       ))}
     </nav>
   );
