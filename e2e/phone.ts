@@ -3,7 +3,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { chromium, type Page } from "playwright-core";
+import { chromium, webkit, type Page } from "playwright-core";
 // @ts-expect-error A script, with no types of its own.
 import { dress } from "../scripts/phone/dress.mjs";
 // @ts-expect-error A script, with no types of its own.
@@ -24,8 +24,15 @@ export type Phone = {
   close(): Promise<void>;
 };
 
-/** `where`: the crewd it is a window of, when it is not that Crew's own. */
-export async function openPhone(crew: Pick<Crew, "userData">, where: () => unknown = () => JSON.parse(readFileSync(path.join(crew.userData, "daemon.json"), "utf8"))): Promise<Phone> {
+/**
+ * `where`: the crewd it is a window of, when it is not that Crew's own. `scale`: the screen's own pixels per CSS pixel, 3 on a phone.
+ * With PHONE_ENGINE=webkit it is drawn by WebKit, started by PHONE_WEBKIT where Playwright's own does not run.
+ */
+export async function openPhone(
+  crew: Pick<Crew, "userData">,
+  where: () => unknown = () => JSON.parse(readFileSync(path.join(crew.userData, "daemon.json"), "utf8")),
+  opts: { scale?: number; width?: number } = {},
+): Promise<Phone> {
   const releases = mkdtempSync(path.join(tmpdir(), "crew-phone-e2e-"));
   const publish = (name: string) => {
     cpSync(path.join(process.env.CREW_E2E_APP!, "dist"), path.join(releases, name), { recursive: true });
@@ -35,8 +42,8 @@ export async function openPhone(crew: Pick<Crew, "userData">, where: () => unkno
   publish("1");
   const server: Server = phoneServer({ owner: async () => OWNER, machines: { installed: { name: "box", where } }, releases });
   await new Promise<void>((up) => server.listen(0, "127.0.0.1", up));
-  const browser = await chromium.launch();
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, extraHTTPHeaders: { "tailscale-user-login": OWNER.login } });
+  const browser = process.env.PHONE_ENGINE === "webkit" ? await webkit.launch(process.env.PHONE_WEBKIT ? { executablePath: process.env.PHONE_WEBKIT } : {}) : await chromium.launch();
+  const context = await browser.newContext({ viewport: { width: opts.width ?? 390, height: 844 }, deviceScaleFactor: opts.scale ?? 1, isMobile: true, hasTouch: true, extraHTTPHeaders: { "tailscale-user-login": OWNER.login } });
   const page = await context.newPage();
   page.setDefaultTimeout(15_000);
   const errors: string[] = [];

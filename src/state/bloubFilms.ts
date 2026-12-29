@@ -105,7 +105,7 @@ function filmOfLook(scene: Scene): Film {
   return film;
 }
 
-/** Shows it on a canvas, still or moving, until what it returns is called. What was there stays until there is something to show. */
+/** Shows it on a canvas, still or moving, until what it returns is called. A picture of this face stays until the next one of it is ready. Another face is not left up. */
 export function showFilm(canvas: HTMLCanvasElement, scene: Scene, moves: boolean, onEnd?: () => void): () => void {
   const film = filmOf(scene);
   const viewer: Viewer = { canvas, film, moves, onEnd, came: clock, since: null, shown: -1, onScreen: true };
@@ -142,29 +142,41 @@ export function drawAll(scenes: readonly Scene[], onDrawn: () => void): () => vo
   };
 }
 
-/** Draws the best stand-in available: picture 0 of another film of the same face/act/dark, any side. */
-function standIn(viewer: Viewer) {
+/**
+ * Picture 0 of another film of this face, any size, the same act if there is one: any of them is this bot, while the one asked for is drawn.
+ * Whether there was one. `shown` stays -1 and `data-shows` is not set: the real picture replaces this.
+ */
+function standIn(viewer: Viewer): boolean {
   const { canvas, film } = viewer;
   const { scene, side } = film;
   const faceKey = writeFace(scene.face);
-  for (const [, f] of films) {
-    if (f === film || f.drawn === 0 || !f.strip || f.look) continue;
-    if (writeFace(f.scene.face) !== faceKey) continue;
-    if (f.scene.act !== scene.act || f.scene.dark !== scene.dark) continue;
-    if (canvas.width !== side) canvas.width = canvas.height = side;
-    const paper = canvas.getContext("2d")!;
-    paper.clearRect(0, 0, side, side);
-    // Scale picture 0 from the other film's strip to this canvas.
-    paper.drawImage(f.strip, 0, 0, f.side, f.side, 0, 0, side, side);
-    return;
-    // viewer.shown stays -1; canvas.dataset.shows is not set: the real picture replaces this.
+  let found: Film | undefined;
+  for (const other of films.values()) {
+    if (other === film || !other.drawn || !other.strip || other.look) continue;
+    if (writeFace(other.scene.face) !== faceKey || other.scene.dark !== scene.dark) continue;
+    found = other;
+    if (other.scene.act === scene.act) break;
   }
+  if (!found?.strip) return false;
+  if (canvas.width !== side) canvas.width = canvas.height = side;
+  const paper = canvas.getContext("2d")!;
+  paper.clearRect(0, 0, side, side);
+  paper.drawImage(found.strip, 0, 0, found.side, found.side, 0, 0, side, side);
+  return true;
+}
+
+/** Nothing of this face was drawn yet: its shape and its colours, until the real picture, so a new canvas is not empty. */
+function showPlain({ canvas, film }: Viewer) {
+  const { side, scene } = film;
+  if (canvas.width !== side) canvas.width = canvas.height = side;
+  drawPlain(canvas.getContext("2d")!, scene.face, scene.act, 0, scene.size);
 }
 
 function show(viewer: Viewer, at: number) {
   const { canvas, film } = viewer;
   if (!film.strip || at >= film.drawn) {
-    if (viewer.shown < 0) standIn(viewer);
+    // A canvas that showed a picture keeps it: it is this bot's, or the face being made.
+    if (viewer.shown < 0 && !standIn(viewer) && !canvas.dataset.shows) showPlain(viewer);
     return;
   }
   if (viewer.shown === at) return;
@@ -315,6 +327,8 @@ async function draw() {
   } finally {
     drawing = false;
   }
+  // One that came while what a picture costs was being taken was turned away above, and would stay still for good.
+  if (next()) void draw();
 }
 
 const AFTER_KEY_MS = 200;

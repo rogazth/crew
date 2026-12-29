@@ -35,7 +35,7 @@ export function TalkRow({ sessionId, id, far, children }: { sessionId: string; i
       {children}
       {bot && row.by === "agent" && row.last && (
         <span className="talk-face">
-          <BotFace sessionId={sessionId} size={22} past={!newest} />
+          <BotFace sessionId={sessionId} size={22} past={!newest} atWork />
         </span>
       )}
     </div>

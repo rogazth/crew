@@ -27,16 +27,19 @@ type BotFaceProps = {
   size: number;
   /** It is by something of before, and shows nothing of what the bot is on now. */
   past?: boolean;
+  /** It is by the newest thing its bot said: it shows what the bot is on only while that is work. */
+  atWork?: boolean;
   /** Its eyes follow the pointer while resting or pleased. Only BotRow and BotCell pass this. */
   looks?: boolean;
 };
 
 /** A bot's face, awake while it works. */
-export function BotFace({ sessionId, size, past = false, looks }: BotFaceProps) {
+export function BotFace({ sessionId, size, past = false, atWork = false, looks }: BotFaceProps) {
   const now = useMood(sessionId);
   const gesturing = useGestures((state) => state[sessionId]);
-  const mood = past ? "rests" : now;
-  return <Drawn face={useFace(sessionId)} mood={mood} gesturing={past ? undefined : gesturing} awake={isBusy(mood)} size={size} {...(looks ? { looks } : {})} />;
+  const rests = past || (atWork && !isBusy(now));
+  const mood = rests ? "rests" : now;
+  return <Drawn session={sessionId} face={useFace(sessionId)} mood={mood} gesturing={rests ? undefined : gesturing} awake={isBusy(mood)} size={size} {...(looks ? { looks } : {})} />;
 }
 
 /** The face a bot would have. */
@@ -56,15 +59,29 @@ export function BigFace({ face, size }: { face: Face; size: number }) {
 export function OwnFace({ sessionId, size }: { sessionId: string; size: number }) {
   const greeting = useGreeting();
   const gesturing = useGestures((state) => state[sessionId]) ?? greeting;
-  return <Drawn big face={useFace(sessionId)} mood={useMood(sessionId)} gesturing={gesturing} awake size={size} />;
+  return <Drawn session={sessionId} big face={useFace(sessionId)} mood={useMood(sessionId)} gesturing={gesturing} awake size={size} />;
 }
 
-type DrawnProps = { /** Null while it is not known: its place is kept. */ face: Face | null; mood: BotMood; gesturing?: Gesturing | undefined; awake: boolean; size: number; big?: boolean; looks?: boolean };
+type DrawnProps = {
+  /**
+   * Whose face. The next bot is drawn on a canvas of its own, so this one is never left on it. None while a face is being
+   * made: what was drawn stays until the new picture is ready.
+   */
+  session?: string;
+  /** Null while it is not known: its place is kept. */
+  face: Face | null;
+  mood: BotMood;
+  gesturing?: Gesturing | undefined;
+  awake: boolean;
+  size: number;
+  big?: boolean;
+  looks?: boolean;
+};
 
 /** Looks-eligible acts: open-eyed stills that may follow the pointer. */
 const LOOK_ACTS = new Set(["rests", "pleased"]);
 
-function Drawn({ face, mood, gesturing, awake, size, big = false, looks = false }: DrawnProps) {
+function Drawn({ session, face, mood, gesturing, awake, size, big = false, looks = false }: DrawnProps) {
   const across = size * ROOM;
   const out = (size - across) / 2;
   const dark = useSyncExternalStore(onLook, isDark);
@@ -110,7 +127,7 @@ function Drawn({ face, mood, gesturing, awake, size, big = false, looks = false 
       {face && (
         <span className="absolute block" style={{ width: across, height: across, left: out, top: out }}>
           <Suspense>
-            <Bloub face={face} mood={mood} gesturing={gesturing} awake={awake} big={big} size={across} />
+            <Bloub key={session} face={face} mood={mood} gesturing={gesturing} awake={awake} big={big} size={across} />
           </Suspense>
           {lookable && <canvas ref={overlayRef} aria-hidden className="pointer-events-none absolute inset-0 block size-full" />}
         </span>
