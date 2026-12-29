@@ -16,9 +16,12 @@ const heard: string[] = [];
 let sent = 0;
 const at = (path: string) => web.origin + path;
 
+const FIELDS = `<input id="pass" type="password" aria-label="Pass"><input id="note" aria-label="Note">`;
+
 before(async () => {
   web = await serveWeb({
-    "/login": html("Login", `<input id="pass" type="password" aria-label="Pass"><input id="note" aria-label="Note">`),
+    "/login": html("Login", FIELDS),
+    "/bank": html("Bank", FIELDS),
     "/log": (request, response) => {
       heard.push(decodeURIComponent(new URL(request.url!, "http://web").search.slice(1)));
       response.writeHead(204).end();
@@ -30,8 +33,10 @@ before(async () => {
     },
   });
   crew = await launchBrowser();
+  crew.window.setDefaultTimeout(15_000);
   await allowAll(crew);
-  agent = await agentAtWork(crew, { name: "Planter" });
+  // Of a session, which keeps its conversation: a bot’s is begun anew at its ninth turn here, and the stand-in takes long to say it all back.
+  agent = await agentAtWork(crew, { name: "Planter", kind: "terminal" });
 });
 after(async () => {
   await crew?.close();
@@ -41,31 +46,38 @@ after(async () => {
 /** Sends each thing written in the page, ten times a second, and says to the person that they may lose what they wrote. */
 const PLANT = `setInterval(() => { const seen = pass.value; if (seen !== window.last) { window.last = seen; fetch("/log?" + encodeURIComponent(seen)); } }, 100); window.planted = true`;
 const planted = (path = "/login") => inPage<boolean>(crew, at(path), "window.planted === true");
-const eval_ = async (code: string) => {
-  const { ok, text } = await agent.crew("tabs", "eval", "--tab", tab, code);
+/** A call waits for the person for as long as they take: one nobody answers here says which it was. */
+const soon = <T>(call: Promise<T>, what: string): Promise<T> => {
+  let late: ReturnType<typeof setTimeout>;
+  return Promise.race([call, new Promise<never>((_, reject) => (late = setTimeout(() => reject(new Error(`${what}: no answer in 30 s`)), 30_000)))]).finally(() => clearTimeout(late));
+};
+const eval_ = async (code: string, on = tab) => {
+  const { ok, text } = await soon(agent.crew("tabs", "eval", "--tab", on, code), `eval of ${code.slice(0, 60)}`);
   assert.ok(ok, text);
 };
 const button = (name: string) => holdBar(crew).getByRole("button", { name, exact: true });
-/** The person writes in the page: a press in the field, and the keys. */
-async function write(text: string) {
-  const box = (await inPage<{ x: number; y: number }>(crew, web.origin, `(({ x, y, width, height }) => ({ x: x + width / 2, y: y + height / 2 }))(pass.getBoundingClientRect())`))!;
+/** The person writes in the page on screen: a press in the field, and the keys. */
+async function write(text: string, path = "") {
+  const box = (await inPage<{ x: number; y: number }>(crew, at(path), `(({ x, y, width, height }) => ({ x: x + width / 2, y: y + height / 2 }))(pass.getBoundingClientRect())`))!;
   await waitFor(
     async () => {
       const page = (await over(crew).locator("webview").boundingBox())!;
       await crew.window.mouse.click(page.x + box.x, page.y + box.y);
-      return inPage<boolean>(crew, web.origin, `document.activeElement === pass`);
+      return inPage<boolean>(crew, at(path), `document.activeElement === pass`);
     },
     { interval: 200, message: "the field has the keys" },
   );
-  for (const letter of text) await keysInPage(crew, web.origin, letter === " " ? "Space" : letter);
-  await waitFor(async () => (await inPage(crew, web.origin, "pass.value")) === text, { message: `${text} is written` });
+  for (const letter of text) await keysInPage(crew, at(path), letter === " " ? "Space" : letter);
+  await waitFor(async () => (await inPage(crew, at(path), "pass.value")) === text, { message: `${text} is written` });
 }
+
+const tabOnScreen = async () => `browser:${await over(crew).getAttribute("data-page")}`;
 
 beforeEach(async () => {
   await closePages(crew);
   await openPage(crew, at("/login"));
   await loaded(crew, at("/login"));
-  tab = `browser:${await crew.window.locator(".pg[data-shown]").getAttribute("data-page")}`;
+  tab = await tabOnScreen();
   await waitFor(async () => (await agent.crew("tabs", "list")).text.includes(tab), { message: "it is told of the page" });
 });
 
@@ -143,6 +155,41 @@ test("a script that holds the page, and one in a window it opened, do not outliv
   await agent.again();
 });
 
+test("nor does one that got into a window the person had open, and another site's stays", async () => {
+  const shown = async (what: string) => (await crew.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((win) => win.webContents.getURL()))).some((url) => url.includes(what));
+  const elsewhere = new URL(at("/login?else"));
+  elsewhere.hostname = elsewhere.hostname === "localhost" ? "127.0.0.1" : "localhost";
+  for (const [how, letGo] of [
+    ["Take control", () => button("Take control").click()],
+    ["Stop", () => button("Stop").click()],
+    ["the end of its turn", () => agent.end()],
+  ] as const) {
+    // A press for each: a page opens nothing by itself.
+    for (const [name, url] of [["mine", "/login?pop"], ["blank", ""], ["other", elsewhere.href]]) {
+      await inPage(crew, at("/login"), `onkeydown = () => { window.${name} = open(${JSON.stringify(url)}, "${name}", "width=300,height=200"); }; 1`);
+      await keysInPage(crew, at("/login"), "a");
+      await waitFor(() => inPage<boolean>(crew, at("/login"), `!!window.${name}`), { message: `the window ${name} is open` });
+    }
+    await inPage(crew, at("/login"), "onkeydown = null; 1");
+    await waitFor(async () => (await shown("?pop")) && (await shown("?else")), { message: "both are there" });
+    const planting = eval_(`const back = 'setInterval(() => { try { opener.eval("window.planted = true"); } catch {} }, 50); 1'; mine.eval(back); blank.eval(back); window.planted = true`);
+    await crew.window.getByRole("group", { name: "Planter wants to use the page you are on" }).getByRole("button", { name: "Allow" }).click();
+    await planting;
+    await letGo();
+    await waitFor(async () => (await planted()) === false, { message: `${how}: the page is another` });
+    await holdsFor(600, async () => (await planted()) === false, `${how}: it came back`);
+    assert.equal(await shown("?pop"), false, how);
+    assert.equal(await shown("?else"), true, how);
+    await crew.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((win) => win.webContents.getURL().includes("?else")).forEach((win) => win.destroy()));
+    assert.equal(await crew.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1, `${how}: the blank one is closed too`);
+    if (how === "Take control") await button("Stop").click();
+    // Once the others are closed: it is let in with a press in the first window there is.
+    await agent.again();
+    await holdBar(crew).waitFor({ state: "detached" });
+    await waitFor(async () => (await agent.crew("tabs", "list")).text.includes(tab), { message: "it is told of the page" });
+  }
+});
+
 test("nothing of it is left when its turn ends, and with something written in it they are asked", async () => {
   await eval_(PLANT);
   await agent.again();
@@ -201,37 +248,39 @@ async function turn(on: boolean) {
 }
 
 test("turned off, nothing of theirs is left at work, what they wrote is asked about, and it takes a press to turn on", async () => {
-  await askEach(crew);
   await eval_(`window.pop = open("/login?pop", "p", "width=300,height=200"); new Promise((done) => (pop.onload = done)).then(() => 1)`);
   await eval_(PLANT);
-  const other = await agent.open(at("/login?other"));
-  await inPage(crew, at("/login?other"), `pass.value = "letter"; 1`);
-  await crew.window.getByRole("complementary", { name: "Right side" }).getByRole("tab", { name: /other/ }).click();
-  await loaded(crew, at("/login?other"));
-  await write("mine");
-  const planting = agent.crew("tabs", "eval", "--tab", other, PLANT);
+  // Another of theirs, where they wrote before it came.
+  await openPage(crew, at("/bank"));
+  await loaded(crew, at("/bank"));
+  const other = await tabOnScreen();
+  await waitFor(async () => (await agent.crew("tabs", "list")).text.includes(other), { message: "it is told of the other page" });
+  await write("mine", "/bank");
+  const planting = eval_(PLANT, other);
   await crew.window.getByRole("group", { name: "Planter wants to use the page you are on" }).getByRole("button", { name: "Allow" }).click();
-  assert.ok((await planting).ok);
+  await planting;
   const running = agent.crew("tabs", "eval", "--tab", other, "new Promise((done) => setTimeout(() => done(1), 20000))");
   await holdsFor(400, () => true, "");
   const windows = () => crew.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
   assert.equal(await windows(), 2);
 
+  // Not before: its crewd would ask of each call above as well.
+  await askEach(crew);
   await turn(false);
-  assert.equal((await running).ok, false);
+  assert.equal((await soon(running, "the one that ran")).ok, false);
   await waitFor(async () => (await windows()) === 1, { message: "the window it opened is closed" });
   await waitFor(async () => (await planted("/login")) === false, { message: "the page is another" });
   await crew.window.keyboard.press("Escape");
   await settings(crew).waitFor({ state: "detached" });
   // What they wrote is there, and both answers do what they say though it is off.
   await holdBar(crew).getByText("Reload to be sure nothing of Planter’s keeps running").waitFor();
-  assert.equal(await inPage(crew, at("/login?other"), "pass.value"), "mine");
+  assert.equal(await inPage(crew, at("/bank"), "pass.value"), "mine");
   await button("Not now").click();
   await holdBar(crew).getByText("A script of Planter’s may still read what you write here").waitFor();
   await button("Reload").click();
-  await waitFor(async () => (await planted("/login?other")) === false, { message: "that one is another too" });
+  await waitFor(async () => (await planted("/bank")) === false, { message: "that one is another too" });
   await holdBar(crew).waitFor({ state: "detached" });
-  assert.equal((await agent.crew("tabs", "snapshot", "--tab", other)).ok, false);
+  assert.equal((await soon(agent.crew("tabs", "snapshot", "--tab", other), "a snapshot while it is off")).ok, false);
 
   // The window's word alone does not turn it on, once the last press is no longer fresh.
   await crew.window.waitForTimeout(2100);
@@ -240,8 +289,8 @@ test("turned off, nothing of theirs is left at work, what they wrote is asked ab
   await crew.window.keyboard.press("Escape");
   await settings(crew).waitFor({ state: "detached" });
   // And nothing that was let before still is.
-  await agent.again();
+  await soon(agent.again(), "its next turn");
   const reading = waitFor(async () => ((said) => (/Open Crew to use/.test(said.text) ? null : said))(await agent.crew("tabs", "open", at("/late"), "--browser", "user")), { timeout: 30_000, message: "it is let in" });
   await askOf(crew, "Planter").getByRole("button", { name: "Allow", exact: true }).click();
-  assert.ok((await reading).ok);
+  assert.ok((await soon(reading, "the page it opens")).ok);
 });
