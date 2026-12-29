@@ -30,7 +30,10 @@ const heard = () => crew.window.evaluate(() => (window as unknown as { heard: st
 const places = () =>
   settings(crew)
     .locator("h2, [role=switch], [role=combobox]")
-    .evaluateAll((all) => all.map((one) => Object.values(one.getBoundingClientRect().toJSON()).map(Math.round).join()));
+    .evaluateAll((all) => all.map((one) => {
+      const { x, y, width, height } = one.getBoundingClientRect();
+      return [x, y, width, height].map(Math.round).join();
+    }));
 
 test("a sound is heard when chosen, and is the one of its kind from then on", async () => {
   await sound("a chat needs an answer").click();
@@ -47,6 +50,7 @@ test("a kind that is off is not among the examples", async () => {
   await example().click();
   await crew.window.getByText("Update the changelog").waitFor();
   assert.equal(await crew.window.getByText("Asks to run a command").count(), 0);
+  assert.deepEqual(await heard(), ["pop-down 0.7"]);
 });
 
 test("with all of it off nothing can be changed, and nothing moves", async () => {

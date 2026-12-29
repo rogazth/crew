@@ -63,7 +63,7 @@ export async function tell(news: News) {
 }
 
 function sound(of: News["kind"], { sound }: KindPrefs, volume: number) {
-  if (sound !== "none" && claim(sounded, of, Date.now(), SOUND_GAP_MS)) playSound(sound, volume);
+  if (sound !== "none" && claim(sounded, of, Date.now(), SOUND_GAP_MS)) playSound(sound, volume, of);
 }
 
 /** What waits for the person is always shown. Of the rest, many that come together are a few and how many more. */

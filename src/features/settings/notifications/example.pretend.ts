@@ -28,5 +28,5 @@ export function showExample() {
   last = kind;
   // As one that waits, whatever it is: under those that really do it would not be seen.
   if (toasts) showToast({ ...EXAMPLES[kind], about: "example", failed: kind === "error" || kind === "process", waits: true });
-  playSound(kinds[kind].sound, volume);
+  playSound(kinds[kind].sound, volume, kind);
 }

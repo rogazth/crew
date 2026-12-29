@@ -14,6 +14,7 @@ import { chooseKind, chooseNotices, useNoticeChoices } from "../../../state/noti
 import type { News } from "../../../state/notices";
 import { useBackToWorkspace } from "../back";
 import { canShow, showExample } from "./example.pretend";
+import { SoundsLook } from "./SoundsLook.pretend";
 
 const KINDS: readonly { id: News["kind"]; name: string }[] = [
   { id: "needs-input", name: "A chat needs an answer" },
@@ -58,7 +59,7 @@ export default function Notifications() {
                     className="w-42 in-data-phone:w-32"
                     onChange={(sound) => {
                       chooseKind(id, { sound });
-                      playSound(sound, volume);
+                      playSound(sound, volume, id);
                     }}
                   />
                   <Switch label={name} on={kind.enabled} disabled={!enabled} onChange={(on) => chooseKind(id, { enabled: on })} />
@@ -70,7 +71,7 @@ export default function Notifications() {
         <PagePart name="Sound">
           <Card>
             <CardRow name="Volume" off={!enabled}>
-              <Dial inRow label="Volume" steps={VOLUMES} value={`${volume}`} none="" disabled={!enabled} onChange={(next) => chooseNotices({ volume: Number(next) })} onDone={(next) => playSound("pop-up", Number(next))} />
+              <Dial inRow label="Volume" steps={VOLUMES} value={`${volume}`} none="" disabled={!enabled} onChange={(next) => chooseNotices({ volume: Number(next) })} onDone={(next) => playSound("pop-up", Number(next), "needs-input")} />
             </CardRow>
           </Card>
         </PagePart>
@@ -95,6 +96,7 @@ export default function Notifications() {
           </Card>
         </PagePart>
       </div>
+      <SoundsLook />
     </Page>
   );
 }
