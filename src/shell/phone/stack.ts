@@ -22,15 +22,17 @@ export function same(one: Screen, other: Screen, now: (key: string) => string = 
   return one.workspaceId === other.workspaceId && now(one.tab.key) === now(other.tab.key) && one.inside?.id === other.inside?.id;
 }
 
-/** How the screen that was in front went: it is still there, under what comes; it is another now, in its place; or it is no more. */
-export type Fate = "stays" | "became" | "gone";
+/** How the screen that was in front went: it is still there, under what comes; it is another now, in its place; or it is no more. `apart`: what comes
+ *  has nothing to do with it, as what a notice opens, and all there was goes with it. */
+export type Fate = "stays" | "became" | "gone" | "apart";
 
-/** What to do with the way, once something else is on screen: `on` it, `back` to one of its steps, or in the `place` of the last one. */
-export type Move = { to: "on" } | { to: "back"; step: number } | { to: "place" } | null;
+/** What to do with the way, once something else is on screen: `on` it, `back` to one of its steps, in the `place` of the last one, or `first`, right over the list. */
+export type Move = { to: "on" } | { to: "first" } | { to: "back"; step: number } | { to: "place" } | null;
 
 /** What is come to is on top of what was there, but for what it was opened from: that is the way back. */
 export function moveTo(way: readonly Step[], now: Screen, fate: Fate, name?: (key: string) => string): Move {
   const last = way.length - 1;
+  if (fate === "apart" && now.on !== "list" && last > 0 && !(last === 1 && same(way[1]!.screen, now, name))) return { to: "first" };
   if (same(way[last]!.screen, now, name)) return null;
   if (now.on === "list") return { to: "back", step: 0 };
   const under = way[last - 1];
@@ -40,7 +42,7 @@ export function moveTo(way: readonly Step[], now: Screen, fate: Fate, name?: (ke
   // Closed whole, whatever was open of them.
   if (fate === "gone" && way[last]!.screen.on === "settings" && now.on !== "settings") return { to: "back", step: Math.max(0, way.findLastIndex(({ screen }) => screen.on !== "settings")) };
   if (under && (fate === "gone" || same(under.screen, now, name))) return { to: "back", step: last - 1 };
-  return fate === "stays" ? { to: "on" } : { to: "place" };
+  return fate === "stays" || fate === "apart" ? { to: "on" } : { to: "place" };
 }
 
 /** What became of an open tab, by the ones there were and the ones there are. */

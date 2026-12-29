@@ -7,6 +7,10 @@ import { goBack, goInside, subviewOf, useSubviews } from "./subviews";
 import { openPlace, openSession, useTabs } from "./tabs";
 import { activateWorkspace } from "./workspaces";
 
+const watchers = new Set<() => void>();
+/** Hears that something is about to open from a notice, and so from none of what is on screen. */
+export const onNews = (hear: () => void) => void watchers.add(hear);
+
 /** Opens what a notice is about: where it is open already, or beside the tab that is open. */
 export function goToNews(target: NotificationTarget) {
   if (isMoving()) return;
@@ -16,6 +20,7 @@ export function goToNews(target: NotificationTarget) {
 
 function goTo(target: NotificationTarget) {
   const { workspaceId } = target;
+  for (const hear of watchers) hear();
   activateWorkspace(workspaceId);
   if ("sessionId" in target) openSession(workspaceId, target.sessionId);
   else {

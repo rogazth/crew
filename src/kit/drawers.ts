@@ -101,8 +101,7 @@ const pages = () => {
   return from === all.length - 1 ? all.slice(-1) : all.slice(from + 1);
 };
 
-function closePages() {
-  const left = pages();
+function closePages(left = pages()) {
   const all = [...left];
   // Seen to go together: the ones under it are not drawn on the way.
   all.forEach(({ root }) => root.setAttribute("data-gone", ""));
@@ -119,6 +118,9 @@ function closePages() {
     settle();
   }, STAYS);
 }
+
+/** All of them, for what was asked for from outside of them. */
+export const closeDrawers = () => closePages(live());
 
 /** A drag this long lets go of it, or a quick one that would have been, going on this many ms. */
 const FAR = 110;

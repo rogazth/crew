@@ -56,6 +56,16 @@ describe("the way", () => {
     expect(moveTo(way(LIST, page("place:services", "new")), page("place:services", "a"), "became")).toEqual({ to: "place" });
     expect(moveTo(way(LIST, page("new")), page("files"), "became")).toEqual({ to: "place" });
   });
+  it("has only the list under what a notice opened, whatever was open", () => {
+    for (const open of [way(LIST, page("place:services")), way(LIST, page("session:b")), way(LIST, page("place:services"), page("place:services", "a")), way(LIST, settings(null), settings("machines"))])
+      expect(moveTo(open, page("session:a"), "apart")).toEqual({ to: "first" });
+    expect(moveTo(way(LIST), page("session:a"), "apart")).toEqual({ to: "on" });
+  });
+  it("lets go of what the chat of a notice was opened from, when it is on screen already", () => {
+    expect(moveTo(way(LIST, page("place:services"), page("session:a")), page("session:a"), "apart")).toEqual({ to: "first" });
+    expect(moveTo(way(LIST, page("session:a")), page("session:a"), "apart")).toBeNull();
+    expect(moveTo(way(LIST, page("session:a"), page("place:services")), page("session:a"), "apart")).toEqual({ to: "first" });
+  });
   it("goes back when what a new tab became is already the screen under it", () => {
     expect(moveTo(way(LIST, page("files"), page("new")), page("files"), "became")).toEqual({ to: "back", step: 1 });
   });

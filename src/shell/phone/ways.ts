@@ -2,9 +2,10 @@ import { sectionOf } from "../../features/settings/sections";
 import { useInside, type Inside } from "../../features/workspace/pages/inside";
 import { leaving, wouldLose } from "../../features/workspace/settings/edit";
 import { sectionIn } from "../../features/workspace/settings/sections";
-import { closeDrawer, drawersOpen, onDrawer } from "../../kit/drawers";
+import { closeDrawer, closeDrawers, drawersOpen, onDrawer } from "../../kit/drawers";
 import { matches, onMedia, PHONE } from "../../lib/media";
 import { closeOver, endPeek, startPeek, useFrame } from "../../state/frame";
+import { onNews } from "../../state/goToNews";
 import { closeSettings, useSettings } from "../../state/settings";
 import { goBack, showInside, subviewOf, useSubviews } from "../../state/subviews";
 import { activeTab, openTab, sidesOf, useTabs } from "../../state/tabs";
@@ -38,9 +39,11 @@ let at: Kept = START;
 /** The page that was under everything, and which time what is open of its place was opened. */
 let behind: Screen | null = null;
 let visit = 0;
-/** The history was told to go somewhere, which it does later: `follow` what is on screen already, from what it was then; `ask` first, back where it was.
+/** The history was told to go somewhere, which it does later: `follow` what is on screen already, from what it was then; `first`, to have it right over the list; `ask` first, back where it was.
  *  `moving`: the one in front is on its way out, or in a finger, and what is under it is not on yet. */
-let going: { to: "follow"; from: Screen | null } | { to: "ask" } | { to: "back" } | { to: "moving" } | null = null;
+let going: { to: "follow"; from: Screen | null } | { to: "first"; way: Step[] } | { to: "ask" } | { to: "back" } | { to: "moving" } | null = null;
+/** A notice opened what comes. */
+let apart = false;
 /** How each step looked as another went over it, by its place in the way. */
 const looks = new Map<number, Copy>();
 /** So many are kept: they are whole pages. */
@@ -144,7 +147,7 @@ function travel(why: NonNullable<typeof going>, step: Step, way: Step[]) {
     if (going !== why) return;
     going = null;
     put({ i: at.i, way: way.with(-1, { ...step, at: at.i }), drawers: 0 }, false);
-    if (why.to === "follow") return;
+    if (why.to === "follow" || why.to === "first") return;
     land(step.screen);
   };
   if (ONE) return here();
@@ -154,9 +157,13 @@ function travel(why: NonNullable<typeof going>, step: Step, way: Step[]) {
 
 /** What is under the one that went is on. */
 function land(screen: Screen) {
-  show(screen);
-  remember();
+  // What a notice opened on the way is what the person asked for last.
+  if (!apart) {
+    show(screen);
+    remember();
+  }
   clearSoon();
+  if (apart) follow();
 }
 
 /** What is seen of a step of the way while the one in front goes from over it. */
@@ -173,10 +180,19 @@ function follow(given?: Fate, isDrawn = false) {
   const screen = now();
   if (!screen) return;
   const { i, way } = at;
-  const move = moveTo(way, screen, given ?? fateNow(top(), screen), nameNow);
+  const move = moveTo(way, screen, apart ? "apart" : (given ?? fateNow(top(), screen)), nameNow);
+  apart = false;
   remember();
   // The same one, which may go by another name.
   if (!move) return put({ ...at, way: way.with(-1, { ...way.at(-1)!, screen }) }, false);
+  if (move.to === "first") {
+    if (!same(top(), screen, nameNow)) pass(top(), screen, "on", look, isDrawn);
+    // The step that is right over the list is this one's: what the browser has of the list stays as it was.
+    const step = { screen, at: way[1]!.at };
+    const first = [way[0]!, step];
+    if (step.at === i) return put({ i, way: first, drawers: 0 }, false);
+    return travel({ to: "first", way: first }, step, first);
+  }
   if (move.to !== "place") pass(top(), screen, move.to, look, isDrawn);
   if (move.to === "back") {
     return travel({ to: "follow", from: screen }, way[move.step]!, way.slice(0, move.step + 1));
@@ -326,6 +342,10 @@ function came(event: PopStateEvent) {
     closeDrawer();
     return void setTimeout(stepIn, ANSWERED);
   }
+  if (was?.to === "first") {
+    put({ i: to.i, way: was.way, drawers: 0 }, false);
+    return tell();
+  }
   const from = top();
   const older = to.i < at.i;
   const screen = to.way.at(-1)!.screen;
@@ -377,6 +397,7 @@ export function startWays() {
   onMedia(PHONE, () => {
     // Turned into a window with room for its sidebar, or back.
     going = null;
+    apart = false;
     clearNow();
     if (!matches(PHONE)) return closeOver();
     put(START, false);
@@ -405,6 +426,13 @@ export function startWays() {
   });
   for (const store of [useSubviews, useFrame, useWorkspaces, useInside]) (store.subscribe as (heard: () => void) => void)(tell);
   onDrawer(stepIn);
+  onNews(() => {
+    if (!matches(PHONE)) return;
+    apart = true;
+    closeDrawers();
+    // It may be on screen already, with something else under it.
+    tell();
+  });
   watchEdges();
   window.addEventListener("popstate", came);
 }
