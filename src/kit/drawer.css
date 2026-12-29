@@ -89,6 +89,7 @@
   [data-find] + .overflow-y-auto,
   [data-find] + * > .overflow-y-auto {
     max-height: none;
+    flex-shrink: 1;
     padding-bottom: max(8px, var(--covered));
     scroll-padding-bottom: var(--covered);
   }
@@ -159,11 +160,10 @@
   transition: none !important;
 }
 
-/* Its head stays as what is under it scrolls. */
+/* It goes with what is under it as that is scrolled. */
 .drawer-head {
-  position: sticky;
+  position: relative;
   z-index: 3;
-  top: 0;
   display: grid;
   min-height: 22px;
   flex: none;
@@ -253,7 +253,7 @@
   > .overflow-y-auto,
   > .min-h-0 > .overflow-y-auto {
     max-height: none;
-    flex-shrink: 1;
+    flex-shrink: 0;
   }
   > label {
     height: 48px;

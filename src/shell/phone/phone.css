@@ -990,6 +990,26 @@
   .group\/dialog > [role="dialog"] {
     padding-top: 12px;
   }
+  /* Nothing of it stays as it is scrolled: all of the card is, its title with what is under it. One with a search says otherwise below, and not with a
+     `:has()` here: before `> *`, it has the browser style the whole page again whenever anything is put in it. */
+  .group\/dialog > [role="dialog"] {
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+
+    > * {
+      flex-shrink: 0;
+    }
+    > .flex-1,
+    [role="region"] {
+      flex: 1 0 auto;
+    }
+    [data-fade],
+    [role="region"],
+    pre {
+      overflow: visible;
+    }
+  }
   .group\/dialog > [role="alertdialog"] {
     height: auto;
 
@@ -1023,6 +1043,7 @@
     inset: calc(var(--safe-top) + 12px) 0 auto;
     height: calc(var(--whole) - var(--safe-top) - 12px) !important;
     max-height: none;
+    overflow: hidden;
 
     /* Only what is found scrolls. */
     > [data-fade],
