@@ -614,3 +614,148 @@ test("the question stays away until it is asked, and the keyboard does not bring
   await adds.waitFor({ state: "detached" });
   await profile.getByRole("heading", { name: "Memory", level: 1 }).waitFor();
 });
+
+/** The bar and a title, measured from the top of the card. The pill is the bar's own. */
+async function placed(card: Locator, title: Locator) {
+  const [bar, name] = await Promise.all([
+    card.evaluate((node) => {
+      const grip = node.querySelector<HTMLElement>(".drawer-grip")!;
+      const top = node.getBoundingClientRect().top;
+      const before = getComputedStyle(grip, "::before");
+      return { top, bar: grip.getBoundingClientRect().top - top, pill: before.top, wide: before.width, high: before.height };
+    }),
+    title.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      return { top: box.top, bottom: box.bottom };
+    }),
+  ]);
+  return { ...bar, titleTop: name.top - bar.top, titleBottom: name.bottom - bar.top };
+}
+
+/** A finger on the bar, far enough down that the drawer goes. */
+async function pull(card: Locator) {
+  const box = (await card.locator(".drawer-grip").boundingBox())!;
+  const x = Math.round(box.x + box.width / 2);
+  const y = Math.round(box.y + 10);
+  const finger = await phone.context().newCDPSession(phone);
+  const touch = (type: "touchStart" | "touchMove" | "touchEnd", at?: number) => finger.send("Input.dispatchTouchEvent", { type, touchPoints: at === undefined ? [] : [{ x, y: at }] });
+  await touch("touchStart", y);
+  for (let step = 1; step <= 8; step++) await touch("touchMove", y + step * 22);
+  await touch("touchEnd");
+  await finger.detach();
+}
+
+test("the bar stays at the top as a drawer is scrolled, and a pull on it lets the drawer go", async () => {
+  const profile = phone.getByRole("dialog", { name: "Rita, settings" });
+  await button("Back to Rita", profile).tap();
+  const name = profile.getByRole("heading", { name: "Rita", level: 2 });
+  await name.waitFor();
+  await phone.waitForTimeout(400);
+  const rested = await placed(profile, name);
+  assert.ok(Math.abs(rested.bar) < 1, "the bar is at the top");
+  assert.equal(rested.pill, "7px");
+  assert.equal(rested.wide, "36px");
+  assert.equal(rested.high, "5px");
+  assert.ok(rested.titleBottom > 20, "the title is under the strip");
+
+  await phone.setViewportSize({ width: 390, height: 500 });
+  await phone.waitForTimeout(400);
+  const down = await profile.evaluate((card) => ((card.scrollTop = 200), card.scrollTop));
+  assert.ok(down > 0, "the dialog scrolls");
+  const gone = await placed(profile, name);
+  assert.ok(Math.abs(gone.bar) < 1, "the bar stays as the dialog scrolls");
+  assert.ok(gone.titleBottom <= 0, "its title has gone");
+  const hit = await profile.evaluate((card) => {
+    const box = card.getBoundingClientRect();
+    return document.elementFromPoint(box.left + box.width / 2, box.top + 10)?.className ?? "";
+  });
+  assert.match(hit, /drawer-grip/, "what is under the bar is the bar");
+  await profile.evaluate((card) => (card.scrollTop = 0));
+  await phone.setViewportSize({ width: 390, height: 844 });
+  await phone.waitForTimeout(400);
+
+  await profile.getByRole("button", { name: /^Model:/ }).tap();
+  const models = phone.locator('[data-drawer="popup"] > .floats');
+  await models.locator("[data-find]").waitFor();
+  const modelTitle = models.locator(".drawer-title");
+  const before = await placed(models, modelTitle);
+  const scrolled = await models.evaluate((card) => {
+    const list = [...card.querySelectorAll<HTMLElement>(".overflow-y-auto")].find((one) => one.scrollHeight > one.clientHeight + 1);
+    if (!list) return 0;
+    list.scrollTop = 160;
+    return list.scrollTop;
+  });
+  const after = await placed(models, modelTitle);
+  assert.ok(Math.abs(after.bar) < 1, "a search keeps the bar");
+  if (scrolled > 0) assert.ok(Math.abs(after.titleTop - before.titleTop) < 1, "and its title, the list scrolling under them");
+  await outside();
+  await models.waitFor({ state: "detached" });
+
+  await profile.getByRole("button", { name: /^Routines/ }).tap();
+  await button("New routine", profile).tap();
+  await profile.getByRole("heading", { name: "New routine", level: 1 }).waitFor();
+  await phone.setViewportSize({ width: 390, height: 320 });
+  await phone.waitForTimeout(300);
+  const repeatsField = profile.getByRole("combobox", { name: "Repeats", exact: true });
+  await repeatsField.scrollIntoViewIfNeeded();
+  await repeatsField.tap();
+  const popup = phone.locator('[data-drawer="popup"] > .floats');
+  const repeats = popup.locator(".drawer-title");
+  await repeats.waitFor();
+  assert.equal(await repeats.textContent(), "Repeats");
+  const menuRest = await placed(popup, repeats);
+  assert.ok(Math.abs(menuRest.bar) < 1);
+  assert.ok(menuRest.titleBottom > 20, "the menu's title is under the strip");
+  // A short card, for its menu to have more than it shows.
+  await popup.evaluate((card) => (card.style.maxHeight = "200px"));
+  await phone.waitForTimeout(300);
+  const menuDown = await popup.evaluate((card) => ((card.scrollTop = card.scrollHeight), card.scrollTop));
+  assert.ok(menuDown > 40, "the menu scrolls past its title");
+  const menuGone = await placed(popup, repeats);
+  assert.ok(Math.abs(menuGone.bar) < 1, "the bar stays as the menu scrolls");
+  assert.ok(menuGone.titleBottom <= 0, "the menu's title has gone");
+  await pull(popup);
+  // The menu of a field stays in the page, shut.
+  await popup.waitFor({ state: "hidden" });
+  await profile.getByRole("heading", { name: "New routine", level: 1 }).waitFor();
+
+  await phone.setViewportSize({ width: 390, height: 844 });
+  await phone.waitForTimeout(300);
+  await button("Back to Routines", profile).tap();
+  await profile.getByRole("heading", { name: "Routines", level: 1 }).waitFor();
+  await button("Back to Rita", profile).tap();
+  await name.waitFor();
+
+  await profile.getByRole("button", { name: /^Memory/ }).tap();
+  await button("Add to its memory", profile).tap();
+  const adds = phone.getByRole("dialog", { name: "New memory" });
+  const added = adds.getByRole("heading", { name: "New memory", level: 2 });
+  await added.waitFor();
+  await phone.waitForTimeout(400);
+  const memoryRest = await placed(adds, added);
+  assert.ok(Math.abs(memoryRest.bar) < 1);
+  assert.ok(memoryRest.titleBottom > 20, "New memory's title is under the strip");
+  await adds.evaluate((card) => card.style.setProperty("max-height", "120px", "important"));
+  await phone.waitForTimeout(300);
+  const memoryDown = await adds.evaluate((card) => ((card.scrollTop = card.scrollHeight), card.scrollTop));
+  assert.ok(memoryDown > 40, "New memory scrolls once the window is short");
+  const memoryGone = await placed(adds, added);
+  assert.ok(Math.abs(memoryGone.bar) < 1, "the bar stays as New memory scrolls");
+  assert.ok(memoryGone.titleBottom <= 0, "New memory's title has gone");
+  await pull(adds);
+  await adds.waitFor({ state: "detached" });
+
+  await phone.setViewportSize({ width: 390, height: 500 });
+  await phone.waitForTimeout(300);
+  await button("Back to Rita", profile).tap();
+  await name.waitFor();
+  const last = await profile.evaluate((card) => ((card.scrollTop = 200), card.scrollTop));
+  assert.ok(last > 0);
+  const still = await placed(profile, name);
+  assert.ok(Math.abs(still.bar) < 1);
+  assert.ok(still.titleBottom <= 0, "the title is gone as it is pulled");
+  await pull(profile);
+  await profile.waitFor({ state: "detached" });
+  await none();
+  assert.deepEqual(opened.errors, []);
+});

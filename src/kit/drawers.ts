@@ -141,8 +141,9 @@ const STAYS = 400;
 
 const isHeld = (target: Element) => target.closest("[role=slider], input[type=range], textarea, .cm-editor") !== null;
 
-/** Whether what is under the finger, up to the card, is at its top: then down is for the drawer. */
+/** Whether what is under the finger, up to the card, is at its top: then down is for the drawer. The bar stays put, so a finger on it takes the drawer wherever the rest has gone. */
 function atTop(target: Element, card: HTMLElement): boolean {
+  if (target.closest(".drawer-grip")) return true;
   for (let one: Element | null = target; one; one = one.parentElement) {
     if (one.scrollTop > 0) return false;
     if (one === card) break;

@@ -1058,7 +1058,7 @@
   .group\/dialog > [role="dialog"] {
     padding-top: 12px;
   }
-  /* Nothing of it stays as it is scrolled: all of the card is, its title with what is under it. One with a search says otherwise below, and not with a
+  /* Only the bar it is dragged by stays as it is scrolled: all of the rest of the card goes, its title with what is under it. One with a search says otherwise below, and not with a
      `:has()` here: before `> *`, it has the browser style the whole page again whenever anything is put in it. */
   .group\/dialog > [role="dialog"] {
     overflow: hidden auto;

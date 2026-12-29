@@ -174,10 +174,22 @@
   background: var(--pop);
   touch-action: none;
 }
-.drawer-head::before,
+/* The bar it is dragged by. It stays at the top as the card is scrolled, over a short strip of the card's own colour, so what passes under
+   the pill is not seen through it. At rest it takes no room: nothing below it moves. */
 .drawer-grip {
-  position: absolute;
+  position: sticky;
+  top: 0;
   z-index: 4;
+  display: block;
+  flex: none;
+  height: 20px;
+  margin-bottom: -20px;
+  border-radius: 20px 20px 0 0;
+  background-color: inherit;
+  touch-action: none;
+}
+.drawer-grip::before {
+  position: absolute;
   top: 7px;
   left: calc(50% - 18px);
   width: 36px;
@@ -186,9 +198,21 @@
   background: var(--faint);
   content: "";
 }
-/* One that can't be left is not held by it. */
+/* One that can't be left is not held by it, and has no strip. */
 [data-stays] > .drawer-grip {
   display: none;
+}
+/* A card with room over what it holds: the strip is in that room, and sticks at the edge of the card and not under the room. */
+[data-phone] .group\/dialog > [role="dialog"] > .drawer-grip {
+  top: -12px;
+  margin-block: -12px -8px;
+}
+[data-phone] [role="dialog"][aria-label="Search"] > .drawer-grip {
+  top: -14px;
+  margin-block: -14px -6px;
+}
+[data-drawer="popup"] > .floats > .drawer-grip {
+  margin-inline: -8px;
 }
 .drawer-title {
   overflow: hidden;
