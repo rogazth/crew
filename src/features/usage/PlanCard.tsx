@@ -2,9 +2,7 @@ import { Mark } from "../../kit/Mark";
 import type { Left } from "../../lib/plans";
 import { ago } from "../../lib/time";
 import { LeftSaid, PaceBar } from "./LimitLeft";
-
-/** A machine reads them as turns end. Past this, what was spent somewhere else may be missing. */
-const STALE_MS = 3_600_000;
+import { STALE_MS } from "./stale";
 
 /** One plan with each of its limits. */
 export function PlanCard({ plan: { provider, plan, limits, readAt }, name, now }: { plan: Left; name: string; now: number }) {

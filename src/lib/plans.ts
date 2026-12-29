@@ -119,8 +119,11 @@ export const pointsOf = (left: number): number => (left <= 0 ? 0 : Math.max(1, M
 
 export const leftSaid = (left: number): string => (left <= 0 ? "Limit reached" : `${pointsOf(left)}% left`);
 
-/** "today at 8:00 pm", "Friday": the hour matters only today. */
-export const renewalSaid = (at: number, now: number): string => (dayName(at, now) === "Today" ? momentOf(at, now) : dayName(at, now)).replace(/^To/, "to");
+/** "at 2:10 am" of a window that lasts hours, whatever the day it falls on. Of a longer one "today at 8:00 pm" or "Friday": the hour matters only today. */
+export const renewalSaid = (at: number, lasts: number | null, now: number): string => {
+  if (lasts !== null && lasts < DAY_MS) return `at ${timeOfDay(at)}`;
+  return (dayName(at, now) === "Today" ? momentOf(at, now) : dayName(at, now)).replace(/^To/, "to");
+};
 
 /** "Claude, 5 hours: 62% left", or until when it is out: within the day, so the hour says it. */
 export const glanceSaid = ({ provider, limit: { label, left, renewsAt } }: Glance): string =>

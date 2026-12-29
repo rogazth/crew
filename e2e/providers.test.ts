@@ -1,5 +1,5 @@
 // Settings' Providers: what to fix, what is left of each account, signing in by the browser, a code or a key, the default account, adding one, no provider at all, the workspaces of another,
-// the tokens of the last days, and the machines that have it.
+// the way to all its limits, and the machines that have it.
 // Its accounts are acted out (src/state/providerAccounts.pretend.ts). With E2E_SHOTS=<dir> it leaves pictures there.
 import assert from "node:assert/strict";
 import path from "node:path";
@@ -92,13 +92,11 @@ test("each account says what is left of the window that runs now, and the defaul
   assert.equal(await button("Add").count(), 1);
 });
 
-test("the tokens of a day are read by the arrows", async () => {
-  await list("Tokens by provider").getByText("Claude").waitFor();
-  const days = page().getByRole("slider", { name: "Tokens by day" });
-  assert.match((await days.getAttribute("aria-valuetext"))!, /^Today, \d/);
-  await days.focus();
-  await days.press("ArrowLeft");
-  assert.equal(await days.getAttribute("aria-valuenow"), "28");
+test("what is left leads to all of it, in Usage", async () => {
+  await button("Usage of Claude, ana@acme.com: 5 hours, 62% left").click();
+  await page().getByRole("heading", { name: "Usage", level: 1 }).waitFor();
+  await sections(crew).getByRole("button", { name: "Providers" }).click();
+  await card("Claude", "ana@acme.com").waitFor();
 });
 
 test("signing in by the browser: cancelled, failed, tried again and done", async () => {
@@ -163,6 +161,8 @@ test("the default is another, and an account is signed out once it is asked", as
   assert.equal(await star(page()).count(), 1);
   // The star moved, and no card did.
   assert.deepEqual(await names("Claude"), before);
+  // The menu that was open is gone before the next one is.
+  await crew.window.getByRole("menu").waitFor({ state: "detached" });
   await button("More for ana@studio.example.com").click();
   await pick("Sign out");
   await crew.window.getByText("Sign out ana@studio.example.com?").waitFor();

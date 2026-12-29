@@ -8,7 +8,6 @@ import { Spinner } from "../../../kit/Signal";
 import { leftKey } from "../../../lib/left";
 import { providerOf, PROVIDERS } from "../../../lib/models";
 import { plansLeft, type Left } from "../../../lib/plans";
-import { tokenDays } from "../../../lib/tokens";
 import { useProviders, watchProviders, type ProviderAccount } from "../../../state/providerAccounts";
 import { useProviderUse, watchProviderUse } from "../../../state/providerUse";
 import { useSettings } from "../../../state/settings";
@@ -19,7 +18,6 @@ import { NeedCard } from "./NeedCard";
 import { ProviderPage } from "./ProviderPage";
 import { ProvidersLook } from "./ProvidersLook";
 import { ProviderTray } from "./ProviderTray";
-import { Tokens } from "./Tokens";
 import { whoOf } from "./words";
 
 const CARDS = PROVIDERS.map(({ id }) => ({ key: id, picture: <Mark provider={id} size={24} /> }));
@@ -56,7 +54,6 @@ function Listed() {
   const [adding, setAdding] = useState(false);
   const snapshots = Object.values(useProviderUse());
   const left = leftOf(accounts, plansLeft(snapshots.flatMap(({ readings }) => readings), now));
-  const tokens = tokenDays(snapshots.flatMap(({ tokens }) => tokens), now);
 
   const of = (id: string) => accounts.filter(({ provider }) => provider === id);
   const need = accounts.filter(({ out }) => out);
@@ -83,26 +80,18 @@ function Listed() {
           </Empty>
         </div>
       ) : (
-        <>
-          <div className="flex flex-col gap-4 pt-7">
-            {need.length > 0 && (
-              <div role="list" aria-label="To fix" className="flex flex-col gap-2">
-                {need.map((account) => (
-                  <NeedCard key={account.id} account={account} several={of(account.provider).length > 1} />
-                ))}
-              </div>
-            )}
-            {on.map((provider) => (
-              <ProviderTray key={provider.id} provider={provider} accounts={of(provider.id).filter(({ out }) => !out)} several={of(provider.id).length > 1} left={left} now={now} />
-            ))}
-          </div>
-          {tokens.providers.length > 0 && (
-            <section className="mt-8">
-              <h2 className="mb-2.5 leading-5 font-medium text-t1">Tokens, last 30 days</h2>
-              <Tokens use={tokens} />
-            </section>
+        <div className="flex flex-col gap-4 pt-7">
+          {need.length > 0 && (
+            <div role="list" aria-label="To fix" className="flex flex-col gap-2">
+              {need.map((account) => (
+                <NeedCard key={account.id} account={account} several={of(account.provider).length > 1} />
+              ))}
+            </div>
           )}
-        </>
+          {on.map((provider) => (
+            <ProviderTray key={provider.id} provider={provider} accounts={of(provider.id).filter(({ out }) => !out)} several={of(provider.id).length > 1} left={left} now={now} />
+          ))}
+        </div>
       )}
       <AddProvider open={adding} onClose={() => setAdding(false)} />
       <ProvidersLook />

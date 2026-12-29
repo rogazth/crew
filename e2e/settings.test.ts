@@ -47,7 +47,7 @@ test("come in by the gear and by the keys, and leave by the arrow, Escape and th
   // Opened by nobody's name, they are at the first of their list, which has those of the app and then what the agents have.
   const list = sections(crew);
   assert.deepEqual(await list.getByRole("heading").allTextContents(), ["App", "Agents"]);
-  assert.deepEqual(await list.getByRole("region", { name: "Agents" }).getByRole("button").allTextContents(), ["Providers", "Connectors", "Devices"]);
+  assert.deepEqual(await list.getByRole("region", { name: "Agents" }).getByRole("button").allTextContents(), ["Providers", "Connectors", "Usage", "Devices"]);
   assert.equal(await list.getByRole("button").first().getAttribute("aria-current"), "page");
   await press("Escape");
   await gone();

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { aboutLong, glanceOf, glanceSaid, leftSaid, paceOf, plansInUse, plansLeft, type Limit } from "./plans";
+import { aboutLong, glanceOf, glanceSaid, leftSaid, paceOf, plansInUse, plansLeft, renewalSaid, type Limit } from "./plans";
 import type { PlanUsage } from "./protocol";
 import type { ProviderAccount } from "./providerAccounts";
 
@@ -97,4 +97,13 @@ it("says a pace up to the end of a window, and none as it starts, when it is spe
 
 it("says about how long in one unit", () => {
   expect([10, 40 * 60_000, 59.8 * 60_000, 2.2 * HOUR, 75 * HOUR].map(aboutLong)).toEqual(["1 min", "40 min", "1 h", "2 h", "3 days"]);
+});
+
+it("says the hour a short window starts over, though it is tomorrow, and the day of a longer one", () => {
+  const night = new Date(2026, 11, 28, 23).getTime();
+  const at = (hours: number) => night + hours * HOUR;
+  expect(renewalSaid(at(3), 5 * HOUR, night)).toBe("at 2:00 am");
+  expect(renewalSaid(at(3), 7 * 24 * HOUR, night)).toBe("tomorrow");
+  expect(renewalSaid(at(72), 7 * 24 * HOUR, night)).toBe("Thursday");
+  expect(renewalSaid(at(0.5), null, night)).toBe("today at 11:30 pm");
 });

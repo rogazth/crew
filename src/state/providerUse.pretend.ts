@@ -47,7 +47,16 @@ function tokensOf(now: number): UsageTokens[] {
     // Less of it on a weekend, and never twice the same.
     const much = (day.getDay() % 6 === 0 ? 0.35 : 1) * (0.55 + 0.45 * Math.abs(Math.sin(day.getDate() * 1.7)));
     const spent = (provider: string, model: string, most: number): UsageTokens => ({ provider, day: said, model, input: Math.round(most * much * 0.1), output: Math.round(most * much * 0.05), cacheWrite: Math.round(most * much * 0.1), cacheRead: Math.round(most * much * 0.75) });
-    return [spent("claude", "claude-opus-5-5", 9_400_000), spent("codex", "gpt-5.5", 4_100_000 * Math.abs(Math.cos(day.getDate())))];
+    const other = Math.abs(Math.cos(day.getDate()));
+    return [
+      spent("claude", "claude-opus-5-5", 7_100_000),
+      spent("claude", "claude-sonnet-5-5", 2_900_000 * other),
+      spent("claude", "claude-haiku-5-5", 600_000 * other),
+      spent("codex", "gpt-6-astra", 3_200_000 * other),
+      spent("codex", "gpt-6-luna", 900_000),
+      ...(back % 3 === 0 ? [spent("grok", "grok-4.5", 1_900_000 * other)] : []),
+      ...(back < 12 ? [spent("opencode", "opencode/big-pickle", 1_300_000 * other)] : []),
+    ];
   }).flat();
 }
 
