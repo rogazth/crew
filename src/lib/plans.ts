@@ -96,31 +96,6 @@ export const glanceOf = (inUse: readonly Left[]): Glance[] =>
     return limit ? [{ provider, limit }] : [];
   });
 
-/** What would be left had a window been spent evenly, from 0 to 1, and in how long it is all spent as it goes, if that is before it starts over. */
-export type Pace = { even: number; runsOutIn: number | null };
-
-/** Before this much of a window has gone, how it was spent says nothing. */
-const EARLY = 0.05;
-/** This near an even pace it is one. */
-const EVEN = 0.02;
-
-/** Null when nothing can be said: no dates, a window that just started, or one that is spent. */
-export function paceOf({ left, renewsAt, lasts }: Limit, now: number): Pace | null {
-  if (renewsAt === null || !lasts || left <= 0) return null;
-  const even = (renewsAt - now) / lasts;
-  if (even <= 0 || even > 1 - EARLY) return null;
-  const outIn = left < even - EVEN ? (left * (1 - even) * lasts) / (1 - left) : null;
-  return { even, runsOutIn: outIn };
-}
-
-/** "40 min", "5 h", "3 days": about how long. */
-export function aboutLong(ms: number): string {
-  const minutes = Math.max(1, Math.round(ms / 60_000));
-  if (minutes < 60) return `${minutes} min`;
-  const hours = Math.round(minutes / 60);
-  return hours < 36 ? `${hours} h` : `${Math.round(hours / 24)} days`;
-}
-
 /** In whole points. It is none only when there is none. */
 export const pointsOf = (left: number): number => (left <= 0 ? 0 : Math.max(1, Math.round(left * 100)));
 
@@ -140,6 +115,3 @@ export const renewalSaid = (at: number, lasts: number | null, now: number): stri
 /** "Claude, 5 hours: 38% used", or until when it is out. */
 export const glanceSaid = ({ provider, limit: { label, left, renewsAt, lasts } }: Glance, now: number): string =>
   `${providerName(provider)}, ${label}: ${left > 0 ? usedSaid(left) : renewsAt !== null ? `out until ${renewalSaid(renewsAt, lasts, now).replace(/^at /, "")}` : "out"}`;
-
-/** What the mark on a bar is. */
-export const paceTip = (pace: Pace | null) => (pace ? `An even pace would leave ${pointsOf(pace.even)}%` : undefined);

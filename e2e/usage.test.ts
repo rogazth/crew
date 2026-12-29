@@ -55,7 +55,7 @@ test("it says what is used of the window of now and never of a longer one, in a 
   assert.equal(await said(), "Usage. Claude, 5 hours: 90% used");
   assert.equal(await button().innerText(), "");
   // The card under the composer, there because little is left, says the same.
-  await crew.window.getByRole("list", { name: "Usage" }).getByText("10% left").waitFor();
+  await crew.window.getByRole("list", { name: "Usage" }).getByText("90% used").waitFor();
   const tip = crew.window.getByText("Claude, 5 hours: 90% used", { exact: true });
   await button().hover();
   await tip.waitFor();
@@ -67,11 +67,10 @@ test("it says what is used of the window of now and never of a longer one, in a 
   await crew.window.keyboard.press("Enter");
   const plan = card().getByRole("region", { name: "Claude" });
   await plan.waitFor();
-  for (const words of ["Max", "5 hours", "10% left", "Weekly", "72% left", "Weekly Opus", "Limit reached"]) await plan.getByText(words, { exact: true }).waitFor();
+  for (const words of ["Max", "5 hours", "90% used", "10% left", "Weekly", "28% used", "72% left", "Weekly Opus", "Limit reached"]) await plan.getByText(words, { exact: true }).waitFor();
   assert.equal(await plan.getByText(/^Renews /).count(), 3);
-  // Only the weekly one has a pace to say: the first just started, the last is spent. It lasts until it renews.
-  assert.equal(await plan.locator("[data-tip^='An even pace would leave 43%']").count(), 1);
-  assert.equal(await plan.getByText(/^Runs out/).count(), 0);
+  // Full is spent.
+  assert.deepEqual(await plan.getByRole("meter").evaluateAll((all) => all.map((one) => one.getAttribute("aria-valuenow"))), ["90", "28", "100"]);
   await crew.window.keyboard.press("Escape");
   await card().waitFor({ state: "detached" });
   assert.ok(await button().evaluate((one) => one === document.activeElement), "the keys are back on it");
@@ -108,8 +107,7 @@ test("a workspace on another machine has that one's plans", async () => {
   await goToMachine(crew, remote, await crew.makeRepo("api"), "api");
   await waitFor(async () => (await button().count()) === 1 && /^Usage\. Codex, 5 hours: out until \d+:\d\d [ap]m$/.test(await said()), { message: "it says Codex is spent" });
   await button().click();
-  await card().getByRole("region", { name: "Codex" }).getByText("20% left").waitFor();
-  await card().getByText("Runs out in 24 h", { exact: true }).waitFor();
+  await card().getByRole("region", { name: "Codex" }).getByText("80% used").waitFor();
   if (process.env.E2E_SHOTS) await crew.window.screenshot({ path: path.join(process.env.E2E_SHOTS, "uso-e2e.png") });
   await crew.window.keyboard.press("Escape");
 });

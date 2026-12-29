@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { aboutLong, glanceOf, glanceSaid, leftSaid, paceOf, plansInUse, plansLeft, renewalSaid, usedSaid, type Limit } from "./plans";
+import { glanceOf, glanceSaid, leftSaid, plansInUse, plansLeft, renewalSaid, usedSaid } from "./plans";
 import type { PlanUsage } from "./protocol";
 import type { ProviderAccount } from "./providerAccounts";
 
@@ -75,30 +75,6 @@ it("says of a provider what is left in the account the workspace runs on, or the
   expect(left(account("a@x.dev", { isDefault: true }), account("b@x.dev", { workspaces: ["w"] }))).toEqual([0, 28]);
   expect(left(account("a@x.dev", {}), account("b@x.dev", { isDefault: true }))).toEqual([0, 28]);
   expect(left()).toEqual([62, 28]);
-});
-
-const limit = (left: number, renewsIn: number | null, lasts: number | null = 5 * HOUR): Limit => ({ id: "", label: "", left, renewsAt: renewsIn === null ? null : NOW + renewsIn, lasts });
-
-it("says the pace of a window: what an even one would leave, and when it is spent if that is before it starts over", () => {
-  // Two of five hours gone and half spent: the other half goes in two more.
-  expect(paceOf(limit(0.5, 3 * HOUR), NOW)).toEqual({ even: expect.closeTo(0.6), runsOutIn: expect.closeTo(2 * HOUR) });
-  expect(paceOf(limit(0.8, 3 * HOUR), NOW)).toEqual({ even: expect.closeTo(0.6), runsOutIn: null });
-  expect(paceOf(limit(1, 3 * HOUR), NOW)).toEqual({ even: expect.closeTo(0.6), runsOutIn: null });
-  expect(paceOf(limit(0.59, 3 * HOUR), NOW)?.runsOutIn).toBeNull();
-});
-
-it("says a pace up to the end of a window, and none as it starts, when it is spent or with no dates", () => {
-  expect(paceOf(limit(0.01, HOUR / 4), NOW)).toEqual({ even: expect.closeTo(0.05), runsOutIn: expect.closeTo((0.01 * 4.75 * HOUR) / 0.99) });
-  expect(paceOf(limit(0.2, 0), NOW)).toBeNull();
-  expect(paceOf(limit(0.9, 4.9 * HOUR), NOW)).toBeNull();
-  expect(paceOf(limit(0.9, 6 * HOUR), NOW)).toBeNull();
-  expect(paceOf(limit(0, 2 * HOUR), NOW)).toBeNull();
-  expect(paceOf(limit(0.5, null), NOW)).toBeNull();
-  expect(paceOf(limit(0.5, 2 * HOUR, null), NOW)).toBeNull();
-});
-
-it("says about how long in one unit", () => {
-  expect([10, 40 * 60_000, 59.8 * 60_000, 2.2 * HOUR, 75 * HOUR].map(aboutLong)).toEqual(["1 min", "40 min", "1 h", "2 h", "3 days"]);
 });
 
 it("says the hour a short window starts over, though it is tomorrow, and the day of a longer one", () => {
