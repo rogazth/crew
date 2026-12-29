@@ -16,18 +16,21 @@ const page = () => crew.window.getByRole("dialog", { name: "New bot" });
 const name = () => page().getByRole("textbox", { name: "Name" });
 const does = () => page().getByRole("textbox", { name: "Instructions" });
 const button = (called: string | RegExp) => page().getByRole("button", { name: called, exact: true });
-/** What its face is made of. */
-const parts = () => crew.window.getByRole("dialog", { name: "Face", exact: true });
-const part = (called: string) => parts().locator(`[role=radio][aria-label="${called}"]`);
-const chosen = () => parts().locator("[role=radio][aria-checked=true]").evaluateAll((all) => all.map((one) => one.ariaLabel));
+/** One part of its face, on the page the dialog opens for it. */
+const toPart = (called: string) => page().getByRole("radiogroup", { name: "Part" }).getByRole("radio", { name: called }).click();
+const part = (called: string) => page().locator(`[role=radio][aria-label="${called}"]`);
+const PART_OF: Record<string, string> = { Octopus: "Shape", Cloud: "Shape", Sky: "Color", Slate: "Color", Surprise: "Expression", Sticker: "Finish" };
 /** Its face, as it is drawn large. */
 const drawn = () => page().locator("[data-big-face]").getAttribute("data-face");
 const drawnAs = (face: string) => waitFor(async () => (await drawn()) === face, { message: `it is ${face}` });
 async function chooseFace(...names: string[]) {
   await button("Edit face").click();
-  for (const name of names) await part(name).click();
+  for (const name of names) {
+    await toPart(PART_OF[name]!);
+    await part(name).click();
+  }
   await press("Escape");
-  await parts().waitFor({ state: "detached" });
+  await button("Edit face").waitFor();
 }
 const option = (called: string | RegExp) => crew.window.getByRole("menuitemradio", { name: called });
 const gone = () => page().waitFor({ state: "detached" });
@@ -85,19 +88,24 @@ function works(there: () => There) {
     await open();
     const first = (await drawn())!;
     await button("Edit face").click();
-    assert.equal((await chosen()).length, 4, "one of each part");
-    assert.ok(await parts().getByRole("button", { name: "Reset" }).isDisabled());
-    await waitFor(async () => (await parts().locator("[data-face] canvas[data-shows]").count()) === 23, { message: "they are drawn" });
-    for (const name of ["Ghost", "Honey", "Firm", "Flat"]) await part(name).click();
+    await page().getByRole("radiogroup", { name: "Part" }).waitFor();
+    assert.ok(await button("Reset").isDisabled());
+    await part("Ghost").click();
+    await toPart("Color");
+    await part("Honey").click();
+    await toPart("Expression");
+    await part("Firm").click();
+    await toPart("Finish");
+    await part("Flat").click();
     await drawnAs("bloub:shape=ghost,coat=flat,look=firm,view=auto,body=#f5b01c,eyes=#000000");
+    await toPart("Shape");
     await part("Ghost").click();
     await press("ArrowRight");
     await drawnAs("bloub:shape=spark,coat=flat,look=firm,view=auto,body=#f5b01c,eyes=#000000");
-    assert.deepEqual(await chosen(), ["Spark", "Honey", "Firm", "Flat"]);
-    await parts().getByRole("button", { name: "Reset" }).click();
+    await button("Reset").click();
     await drawnAs(first);
     await press("Escape");
-    await parts().waitFor({ state: "detached" });
+    await button("Edit face").waitFor();
     await hasKeys(button("Edit face"));
     // A face alone is nothing to ask about.
     await button("Cancel").click();

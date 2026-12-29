@@ -25,7 +25,7 @@ export function BotFields({ profile, name, taken, running, edit, faceLocked, lan
   return (
     <Page label="Bot">
       <div data-flat className="grid grid-cols-[minmax(0,1fr)] gap-5 pt-1">
-        <FaceField edit={edit} open={profile.facing} disabled={faceLocked} lands={lands} onOpen={(facing) => changeProfile({ facing })}>
+        <FaceField edit={edit} disabled={faceLocked} lands={lands} onOpen={(facing) => changeProfile({ facing })}>
           <NameField
             name={typed ?? name}
             wrong={taken || problem !== null}

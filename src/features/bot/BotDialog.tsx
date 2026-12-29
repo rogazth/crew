@@ -15,7 +15,6 @@ import { newBot, useBotNames } from "../../state/newBots";
 import { placeBot, usePinned } from "../../state/pinned";
 import { changeProfile, closeProfile, discardInProfile, goFromProfile, leaveMemory, shutProfile, stayInProfile, wentFromProfile, type Profile } from "../../state/profiles";
 import { useSessions } from "../../state/sessions";
-import { EditorPreview } from "../face/EditorPreview";
 import { FaceHead, FacePage } from "../face/FacePage";
 import { useFacePage } from "../face/useFacePage";
 import { BotFields } from "./BotFields";
@@ -51,7 +50,6 @@ export default function BotDialog({ open, profile }: { open: boolean; profile: P
       asks={{ on: profile.asking !== null, question: "Discard changes?", onStay: stayInProfile, onDiscard: discardInProfile }}
       goesOn={wentFromProfile}
     >
-      <EditorPreview open={open && main && profile.facing && !locked} />
       {known === undefined ? (
         open && <Unlisted workspaceId={workspaceId} />
       ) : at === "memory" ? (

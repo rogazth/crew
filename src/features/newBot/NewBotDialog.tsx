@@ -8,7 +8,6 @@ import type { Face } from "../../lib/botFace";
 import { isTaken } from "../../lib/newBot";
 import { BigFace } from "../../state/BotFace";
 import { changeDraft, chooseFor, createBot, fitDraft, leaveNewBot, useBotNames, useMachineOf, useNewBot, useUnable, wentToBot, type BotDraft } from "../../state/newBots";
-import { EditorPreview } from "../face/EditorPreview";
 import { FaceField } from "../face/FaceField";
 import { FaceHead, FacePage } from "../face/FacePage";
 import { useFacePage } from "../face/useFacePage";
@@ -54,12 +53,11 @@ export default function NewBotDialog({ open, draft }: { open: boolean; draft: Bo
       asks={NO_ASKS}
       goesOn={wentToBot}
     >
-      <EditorPreview open={open && facing} />
       {page ? (
         <FacePage {...edit} />
       ) : (
         <div id={FORM} className="grid grid-cols-[minmax(0,1fr)] gap-5 px-5 pt-4 pb-2.5">
-          <FaceField edit={edit} open={open && facing} disabled={making} lands={lands} onOpen={(facing) => changeDraft({ facing })}>
+          <FaceField edit={edit} disabled={making} lands={lands} onOpen={(facing) => changeDraft({ facing })}>
             <NameField name={name} wrong={taken} locked={making} onType={(name) => changeDraft({ name })} onDone={toInstructions} />
           </FaceField>
           <FormField name="Instructions">

@@ -112,13 +112,13 @@ function works(there: () => There) {
     const drawn = () => settings().locator("[data-big-face]").getAttribute("data-face");
     const before = await drawn();
     await button("Edit face").click();
-    const options = crew.window.getByRole("dialog", { name: "Face", exact: true });
-    await options.locator("[role=radiogroup][aria-label=Color] [role=radio][aria-checked=false]").first().click();
+    await settings().getByRole("radiogroup", { name: "Part" }).getByRole("radio", { name: "Color" }).click();
+    await settings().locator("[role=radiogroup][aria-label=Color] [role=radio][aria-checked=false]").first().click();
     await waitFor(async () => (await drawn()) !== before, { message: "it has it" });
-    await options.getByRole("button", { name: "Reset" }).click();
+    await button("Reset").click();
     await waitFor(async () => (await drawn()) === before, { message: "and the one it had" });
     await press("Escape");
-    await options.waitFor({ state: "detached" });
+    await button("Edit face").waitFor();
     await button("Pin to top").click();
     await button("Unpin").click();
     await button("Pin to top").waitFor();
