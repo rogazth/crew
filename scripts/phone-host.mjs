@@ -32,6 +32,7 @@ import { phoneServer } from "./phone/server.mjs";
 
 const port = Number(process.env.CREW_PHONE_PORT) || 1460;
 const releases = process.env.CREW_PHONE_RELEASES || join(homedir(), ".crew-dev/phone");
+const pace = process.env.CREW_PHONE_PACE || join(homedir(), ".crew-dev/phone-pace.jsonl");
 const installed = process.env.CREW_PHONE_DATA || join(homedir(), ".crew/data");
 const dev = join(homedir(), ".crew-dev/data");
 
@@ -49,7 +50,7 @@ const owner = () => (known ??= readOwner().catch((error) => {
 const { name } = await owner().catch((error) => ({ name: `(${error.message})` }));
 const log = (line) => console.log(`phone:host: ${line}`);
 const links = linkReader({ resolve: async (host) => (await lookup(host, { all: true })).map(({ address }) => address), open: openAt });
-const server = phoneServer({ owner, machines, releases, links, published: releaseReader(), log });
+const server = phoneServer({ owner, machines, releases, links, published: releaseReader(), pace, log });
 server.on("error", (error) => {
   console.error(`phone:host: ${error.message}`);
   process.exit(1);

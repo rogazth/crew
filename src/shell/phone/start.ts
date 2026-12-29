@@ -3,6 +3,7 @@ import { ON_PHONE } from "../../lib/phoneHost";
 import { startComingBack } from "./comeBack";
 import { followKeyboard } from "./keyboard";
 import { startLastList } from "./lastList";
+import { startPace } from "./pace";
 import { startRenewing } from "./renew";
 import { startToStart } from "./toStart";
 import { startTouches } from "./touches";
@@ -22,4 +23,5 @@ export function startPhone() {
   startComingBack();
   startLastList();
   startRenewing();
+  startPace();
 }

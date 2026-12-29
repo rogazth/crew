@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AGAIN, codeNow, followCode, memoryLeft, publishInTurn, TYPES_FAILED } from "./code.mjs";
 import { readOwner, refusal } from "./gate.mjs";
 import { currentOf, dropOld, pointTo, releasesIn } from "./releases.mjs";
-import { phoneServer } from "./server.mjs";
+import { phoneServer, writePace } from "./server.mjs";
 import { firstLength } from "./socket.mjs";
 
 const OWNER = { login: "me@example.com", name: "box.tail1.ts.net" };
@@ -31,7 +31,7 @@ beforeEach(async () => {
     installed: { name: "box", where: () => ({ url: `ws://127.0.0.1:${crewd.port}`, token: TOKEN }) },
     dev: { name: "box dev", where: () => ({ url: "ws://127.0.0.1:9", token: TOKEN }) },
   };
-  server = phoneServer({ owner: async () => OWNER, machines, releases: home, log: (line) => logged.push(line) });
+  server = phoneServer({ owner: async () => OWNER, machines, releases: home, pace: join(home, "pace.jsonl"), log: (line) => logged.push(line) });
   port = await listen(server);
 });
 afterEach(() => {
@@ -279,6 +279,64 @@ describe("sockets", () => {
   });
 });
 
+const GOOD = {
+  idle: 16.7,
+  ios: [18, 5],
+  release: "20261229-153045",
+  moves: [{ kind: "chat", ms: 420, frames: 25, mid: 16.8, p95: 22.1, worst: 41, writing: 1 }],
+};
+
+describe("pace", () => {
+  it("keeps a batch from the owner, one line with the time", async () => {
+    const sent = await post("/__crew/pace", GOOD);
+    expect(sent.status).toBe(204);
+    const [line] = readFileSync(join(home, "pace.jsonl"), "utf8").trim().split("\n");
+    const row = JSON.parse(line);
+    expect(row.at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
+    expect(row.release).toBe(GOOD.release);
+    expect(row.ios).toEqual([18, 5]);
+    expect(row.idle).toBe(16.7);
+    expect(row.moves).toEqual(GOOD.moves);
+  });
+
+  it("turns away another origin, another person, a large body, an unknown field and a number that is not finite", async () => {
+    const before = existsSync(join(home, "pace.jsonl")) ? readFileSync(join(home, "pace.jsonl"), "utf8") : "";
+    const other = await post("/__crew/pace", GOOD, { ...MINE, origin: "https://evil.example" });
+    const someone = await post("/__crew/pace", GOOD, { ...MINE, "tailscale-user-login": "you@example.com" });
+    const large = await post("/__crew/pace", "x".repeat(32 * 1024 + 1));
+    const field = await post("/__crew/pace", { ...GOOD, title: "Design chat" });
+    const kind = await post("/__crew/pace", { moves: [{ ...GOOD.moves[0], kind: "notes" }] });
+    const gap = await post("/__crew/pace", JSON.stringify(GOOD).replace('"mid":16.8', '"mid":1e999'));
+    expect([other.status, someone.status, large.status, field.status, kind.status, gap.status]).toEqual([403, 403, 413, 400, 400, 400]);
+    const after = existsSync(join(home, "pace.jsonl")) ? readFileSync(join(home, "pace.jsonl"), "utf8") : "";
+    expect(after).toBe(before);
+    expect(after).not.toContain("Design");
+  });
+
+  it("answers no other path to a post", async () => {
+    expect((await post("/", GOOD)).status).toBe(405);
+    expect((await post("/__crew/release", GOOD)).status).toBe(405);
+    expect((await post("/__crew/machines", GOOD)).status).toBe(405);
+  });
+
+  it("keeps the newer half of the log once it is past its cap", async () => {
+    const file = join(home, "big.jsonl");
+    let last;
+    for (let i = 0; i < 40; i++) {
+      last = writePace(file, { release: `20261229-${String(i).padStart(6, "0")}`, moves: [{ kind: "list", ms: 100, frames: 6, mid: 16, p95: 20, worst: 30, writing: 0 }] }, { max: 1500 });
+    }
+    await last;
+    const text = readFileSync(file, "utf8");
+    expect(text.length).toBeLessThanOrEqual(1500);
+    expect(text.startsWith("{")).toBe(true);
+    expect(text.endsWith("\n")).toBe(true);
+    const lines = text.trim().split("\n");
+    for (const line of lines) expect(JSON.parse(line).moves[0].kind).toBe("list");
+    expect(JSON.parse(lines.at(-1)).release).toBe("20261229-000039");
+    expect(text).not.toContain("20261229-000000");
+  });
+});
+
 function release(name, files) {
   for (const [path, body] of Object.entries(files)) {
     mkdirSync(join(home, name, "assets"), { recursive: true });
@@ -287,6 +345,19 @@ function release(name, files) {
 }
 
 const listen = (of) => new Promise((resolve) => of.listen(0, "127.0.0.1", () => resolve(of.address().port)));
+
+function post(path, body, headers = MINE) {
+  const data = Buffer.from(typeof body === "string" ? body : JSON.stringify(body));
+  return new Promise((resolve, reject) => {
+    const req = request({ host: "127.0.0.1", port, path, method: "POST", headers: { ...headers, "content-type": "application/json", "content-length": data.length } }, (response) => {
+      let got = "";
+      response.on("data", (chunk) => (got += chunk));
+      response.on("end", () => resolve({ status: response.statusCode, body: got }));
+    });
+    req.on("error", reject);
+    req.end(data);
+  });
+}
 
 /** The path goes as it is written, which `fetch` would tidy up. */
 function get(path, headers = MINE) {

@@ -2,6 +2,7 @@ import { useSettings } from "../../state/settings";
 import { moves } from "../../lib/windowMoves";
 import { blank, copyOf, putIn, type Copy } from "./copies";
 import { PACE, paceOf, placed, type Pace } from "./carry";
+import { screenMoves } from "./pace";
 import type { Screen } from "./stack";
 
 /* One screen goes over another, from the right, and the one under gives a little and darkens; back, the other way round. Only where they are drawn
@@ -71,11 +72,14 @@ function lay(over: HTMLElement, below: HTMLElement | Copy): Laid {
   let since = 0;
   let long = 0;
   const put = (gone: number) => {
+    const moved = gone !== was;
     was = gone;
     const at = placed(gone);
     top.style.transform = at.over;
     low.style.transform = at.under;
     dim.style.opacity = at.dim;
+    // The phone's page counts its frames while a screen moves (pace.ts). Anywhere else the call is nothing.
+    if (moved) screenMoves();
   };
   const end = () => {
     const then = done;
@@ -97,6 +101,7 @@ function lay(over: HTMLElement, below: HTMLElement | Copy): Laid {
       ];
       done = then;
       runs[0]!.finished.then(end, () => {});
+      screenMoves(runs[0]!.finished);
     },
     isNearly: () => done !== null && performance.now() - since > long * 0.55,
     end,
