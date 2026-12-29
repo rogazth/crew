@@ -751,8 +751,14 @@
     font-size: 15px;
   }
 
+  /* The + and the words start on one line, and Send, 8px from the corner, and the last thing of the tray end on another. Its corners go round
+     Send's. What a finger hits is 44px, and what is seen of it 36. */
+  .composer,
   .write {
-    padding: 12px 8px 8px 14px;
+    border-radius: 22px;
+  }
+  .write {
+    padding: 13px 8px 4px 14px;
   }
   .write-grow,
   .write-grow textarea {
@@ -760,28 +766,98 @@
     line-height: 23px;
   }
   .write-tools {
-    margin: 6px 0 0 -8px;
+    height: 44px;
+    gap: 0;
+    margin: 4px 0 0 -10px;
   }
   .write-tools :is(button, a),
   .write-tray :is(button, a) {
+    position: relative;
     min-width: 36px;
-    height: 40px;
-  }
-  .write-tools > .write-add {
-    width: 44px;
-  }
-  .write-tools .write-send {
-    width: 44px;
-    height: 44px;
+    height: 36px;
     border-radius: 14px;
 
+    &::after {
+      content: "";
+      position: absolute;
+      inset: -4px 0;
+    }
+  }
+  .write-tools > .write-add {
+    width: 36px;
+    margin-right: 2px;
+    color: var(--t2);
+
+    &::after {
+      inset: -4px -2px -4px -6px;
+    }
     > svg {
-      scale: 1.25;
+      width: 22px;
+      height: 22px;
+    }
+  }
+  /* The pictures of the row have one weight: a smaller one has a thicker line. */
+  .write-tools > button:not(.write-add, .write-send) {
+    > svg:first-child {
+      width: 19px;
+      height: 19px;
+
+      > path {
+        stroke-width: 1.95;
+      }
+    }
+    > :is(img, i):first-child {
+      scale: 1.2;
+    }
+  }
+  .write-tools > .write-send {
+    width: 36px;
+    margin-left: 8px;
+
+    &::after {
+      inset: -4px;
+    }
+    > svg {
+      scale: 1.2;
+    }
+    > i {
+      width: 11px;
+      height: 11px;
     }
   }
   .write-tray {
-    padding-block: 0;
+    height: 44px;
+    padding: 0 4px 0 6px;
     font-size: 14.5px;
+
+    .deck-chip {
+      padding-left: 8px;
+    }
+    .apps-chip {
+      padding-right: 4px;
+    }
+    /* With three more things in it there is no room for what the cards say. */
+    &:has(> :is(button, .write-context) ~ :is(button, .write-context) ~ :is(button, .write-context)) .deck-words {
+      display: none;
+    }
+  }
+  @container chat (max-width: 360px) {
+    .write-tray .deck-words {
+      display: none;
+    }
+  }
+  .write-context {
+    width: 30px;
+    margin-right: -2px;
+
+    > button {
+      width: 30px;
+      min-width: 0;
+
+      &::after {
+        inset-inline: -7px;
+      }
+    }
   }
   .write-file :is(.write-remove, .write-retry) {
     width: 30px;
