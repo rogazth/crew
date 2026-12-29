@@ -1,12 +1,14 @@
 /* A stack at the foot of the middle (shell.css, .win-notices): the newest in front and lowest, 324 wide, and two that peek 10 over it,
    each a twentieth smaller. With the pointer over them, or the focus in them, they stand one over the other, 10 apart. Base UI says the numbers.
-   Only they take the pointer: what is beside them and between them is the page's. In a narrow middle they leave a terminal its prompt. */
+   Only they take the pointer: what is beside them and between them is the page's. In a narrow middle they leave a terminal its prompt.
+   With a card that waits for an answer in their way they stand clear of it (clear.ts). */
 .notices {
   position: absolute;
   bottom: 0;
   right: 17px; /* the middle's border, and 16 */
   width: min(324px, 60%);
   outline: none;
+  transition: translate 400ms var(--ease);
 }
 
 .notice {

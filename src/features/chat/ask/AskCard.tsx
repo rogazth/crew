@@ -3,6 +3,7 @@ import { Button } from "../../../kit/Button";
 import { Icon, type IconName } from "../../../kit/Icon";
 import { Mark } from "../../../kit/Mark";
 import { seenInLine } from "../../../lib/seen";
+import { askCard } from "../../../state/askCards";
 
 export type AskCardProps = {
   /** The subagent it is for, when the chat asks it for one. */
@@ -34,7 +35,7 @@ export function AskCard({ from, icon, title, line, problem, aside, no, yes, earl
     event.preventDefault();
   };
   return (
-    <section role="group" aria-label={name ? `${title}, for ${name}` : title} tabIndex={0} onKeyDown={press} className="ask-card">
+    <section ref={askCard} role="group" aria-label={name ? `${title}, for ${name}` : title} tabIndex={0} onKeyDown={press} className="ask-card">
       <header className="flex items-start gap-3">
         {icon && (
           <span className="grid size-8 flex-none place-items-center rounded-r2 text-t1 shadow-lift">

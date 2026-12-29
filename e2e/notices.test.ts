@@ -347,6 +347,68 @@ test("in a bot's chat too, where its way to the profile floats over what is said
   await sidebar("Library").click();
 });
 
+test("a card that waits for an answer is never under them: they go over it, or to the chat's foot with no room there, and back when it is answered", async () => {
+  const { window } = crew;
+  const rect = (selector: string) => window.locator(selector).first().evaluate((one) => one.getBoundingClientRect().toJSON() as DOMRect);
+  const size = (width: number, height: number) => crew.app.evaluate(({ BrowserWindow }, to) => BrowserWindow.getAllWindows()[0]!.setContentSize(...to), [width, height] as [number, number]);
+  const before = await window.evaluate(() => [innerWidth, innerHeight] as const);
+  const card = ".win-main .ask-card";
+  const isAt = (bottom: () => Promise<number>, message: string) => waitFor(async () => Math.abs((await bottom()) - (await rect(".notice")).bottom) < 1, { message });
+  const overFoot = async () => (await rect(".win-main .chat-foot")).top - 8;
+  const overCard = async () => (await rect(card)).top - 8;
+  const fail = async (name: string) => {
+    await startService(ask, await makeService(ask, app(), name, "exit 1"));
+    await toastsAre(crew, [`${name}: Ended with an error (code 1)`]);
+  };
+  // So narrow that the card and the notices share their side.
+  await size(900, 800);
+  const chat = await ask<Session>("session_create", { workspaceId: app().id, kind: "terminal", name: "Asker", provider: "claude", model: "", description: "", autonomy: "auto", worktree: null });
+  await sidebar("Asker").click();
+  await write(ask, chat, app().path, "hello");
+  await window.locator(".win-main .chat:not([data-fresh])").waitFor();
+  await status(chat, "idle");
+
+  // One is up as the card comes, and glides there.
+  await fail("Early");
+  await isAt(overFoot, "it stands over the composer");
+  await window.evaluate(() => {
+    const all: number[] = [];
+    Object.assign(globalThis, { crewBottoms: all });
+    const look = () => {
+      const one = document.querySelector(".notice:not([data-ending-style])");
+      if (!one) return;
+      all.push(Math.round(one.getBoundingClientRect().bottom));
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  const from = Math.round((await rect(".notice")).bottom);
+  await write(ask, chat, app().path, "ask");
+  await window.locator(card).waitFor();
+  await isAt(overCard, "it goes over the card");
+  const to = Math.round((await rect(".notice")).bottom);
+  assert.ok(from - to > 100, "the card was in its way");
+  const between = await window.evaluate(([low, high]) => new Set((globalThis as unknown as { crewBottoms: number[] }).crewBottoms.filter((one) => one > high! && one < low!)).size, [from, to]);
+  assert.ok(between > 3, `it glides there: ${between} places on its way`);
+  await clear();
+
+  // The next one starts there. Nothing of the card is under it.
+  await fail("Later");
+  await isAt(overCard, "it is over the card");
+  // With no room over the card it lies on the composer.
+  await size(900, 520);
+  await waitFor(async () => (await rect(".notice")).top >= (await rect(".win-main .chat-foot")).top, { message: "it lies on the chat's foot" });
+  assert.ok((await rect(card)).bottom <= (await rect(".notice")).top);
+  await size(900, 800);
+  await isAt(overCard, "it is over the card again");
+  await window.locator(card).getByRole("button", { name: "Deny", exact: true }).click();
+  await window.locator(card).waitFor({ state: "detached" });
+  await isAt(overFoot, "it is over the composer again");
+  await clear();
+  await size(...before);
+  await sidebar("Library").click();
+});
+
 test("one is thrown aside, closed with its x, or left alone until its time ends", async () => {
   const id = await makeChat(ask, app(), "Notes");
   await write(ask, id, app().path, "first");
