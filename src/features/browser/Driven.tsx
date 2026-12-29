@@ -25,7 +25,7 @@ function goOnIn(id: string, { detail }: MouseEvent) {
 }
 
 /**
- * A page an agent has: a thin edge, where the agent is in it, and a bar at its foot with who it is. The person watches; what they press does not reach
+ * A page an agent has: a thin edge, where the agent is in it and what it does there, and a bar at its foot with who it is. The person watches; what they press does not reach
  * the page until they take it. It is the window's, over the page and out of its reach: it lies over whatever the page draws, and nothing in a page,
  * nor who drives it, can press it. The page keeps its size: what the agent aims at would move with it.
  */
@@ -103,10 +103,10 @@ export function Driven({ id }: { id: string }) {
     <>
       <div className="pg-driven" data-driven {...kept} onPointerDown={() => tried === "no" && setTried("now")}>
         <div className="pg-box">
-          <Hand key={sessionId} id={id} sessionId={sessionId} />
+          <Hand key={sessionId} id={id} />
         </div>
       </div>
-      <DrivenBar id={sessionId} name={seenInLine(holder)} words="is using this page" instead="Take control to use it" says={tried === "now"}>
+      <DrivenBar id={sessionId} name={seenInLine(holder)} instead="Take control to use it" says={tried === "now"}>
         <Button small look="quiet" className="px-1.5!" onClick={say("take")}>
           Take control
         </Button>
@@ -131,7 +131,8 @@ type DrivenBarProps = {
   id: string | null;
   /** What gives way when there is little room. */
   name?: string;
-  words: string;
+  /** None where what it does is said in the page itself. */
+  words?: string;
   /** What it says for a moment in their place. Both have the same room, so nothing moves. */
   instead?: string;
   says?: boolean;
@@ -147,7 +148,7 @@ function DrivenBar({ id, name, words, instead, says = false, tall = false, child
       <span role="status" className="grid min-w-0 flex-1 text-t1">
         <span title={name} data-off={says || undefined} aria-hidden={says} className="pg-hold-words">
           {name && <span className="truncate">{name}</span>}
-          <span className={tall ? "" : "flex-none"}>{words}</span>
+          {words && <span className={tall ? "" : "flex-none"}>{words}</span>}
         </span>
         {instead && (
           <span data-off={!says || undefined} aria-hidden={!says} className="pg-hold-words">
@@ -160,18 +161,17 @@ function DrivenBar({ id, name, words, instead, says = false, tall = false, child
   );
 }
 
-/** Its pointer, with its face by it. It goes from place to place by itself (browserHands.ts). */
-function Hand({ id, sessionId }: { id: string; sessionId: string }) {
+/** Its pointer, with what it does by it. It goes from place to place by itself (browserHands.ts). */
+function Hand({ id }: { id: string }) {
   const hand = useRef<HTMLSpanElement>(null);
-  useEffect(() => followHand(id, hand.current!), [id]);
+  const words = useRef<HTMLSpanElement>(null);
+  useEffect(() => followHand(id, hand.current!, words.current!), [id]);
   return (
     <span ref={hand} aria-hidden className="pg-hand">
       <svg width="18" height="20" viewBox="0 0 18 20">
         <path d="M2 1.6 15.4 9.4 9.2 11 6.2 17z" strokeWidth="1.6" strokeLinejoin="round" />
       </svg>
-      <span className="absolute top-4 left-3.5 w-max">
-        <Who id={sessionId} size={20} />
-      </span>
+      <span ref={words} className="pg-does" />
     </span>
   );
 }

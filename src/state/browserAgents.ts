@@ -1,4 +1,4 @@
-import type { AgentInput, AgentsSay, CloseTabRequest, MountRequest, ShownPages } from "../lib/browser/bridge";
+import type { AgentDoing, AgentInput, AgentsSay, CloseTabRequest, MountRequest, ShownPages } from "../lib/browser/bridge";
 import { keepFocus } from "../lib/browser/keepFocus";
 import { isWebUrl } from "../lib/browser/url";
 import { newIdOf } from "../lib/client/registry";
@@ -6,7 +6,7 @@ import { browserHost, type BrowserHost } from "../lib/host";
 import { hearLeave, startAccess } from "./browserAccessLive";
 import { whereIs } from "./browserControls";
 import { pageOf } from "./browserEvents";
-import { dropHand, moveHand } from "./browserHands";
+import { dropHand, moveHand, tellHand } from "./browserHands";
 import { isDriven, useHolds, useLeftRunning } from "./browserHolds";
 import { load, pin, useLoaded } from "./browserLoaded";
 import { startBrowserMachines } from "./browserMachines";
@@ -108,6 +108,10 @@ export function startBrowserAgents() {
     keys.watch();
     const id = pageOf(webContentsId);
     if (id && at) moveHand(id, at, press);
+  });
+  host.onAgentDoing?.(({ webContentsId, does, what }: AgentDoing) => {
+    const id = pageOf(webContentsId);
+    if (id) tellHand(id, does && { does, what });
   });
   // A machine's `localhost` has its name here before any page of it is open.
   startBrowserMachines();

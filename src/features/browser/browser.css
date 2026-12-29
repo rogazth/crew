@@ -176,23 +176,73 @@
   position: absolute;
   top: -2px;
   left: -2px;
-  opacity: 0;
   pointer-events: none;
-  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.25));
-  will-change: transform;
 
   > svg {
     display: block;
     fill: var(--ink);
     stroke: var(--onink);
+    opacity: 0;
+    filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.25));
     transform-origin: 2px 2px;
   }
 }
 .pg-hand[data-on] {
+  transition: transform 260ms var(--ease);
+
+  > svg {
+    opacity: 1;
+    transition: opacity 160ms;
+  }
+}
+/* The page's own words may be in it: one line, and nothing to press. */
+.pg-does {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: hidden;
+  width: max-content;
+  max-width: 260px;
+  padding: 4px 9px;
+  border-radius: 9px;
+  background: var(--ink);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--onink) 30%, transparent), var(--lift);
+  color: var(--onink);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  opacity: 0;
+  text-overflow: ellipsis;
+  transition: opacity 160ms;
+  white-space: nowrap;
+}
+.pg-hand[data-does] > .pg-does {
   opacity: 1;
-  transition:
-    transform 260ms var(--ease),
-    opacity 160ms;
+}
+.pg-hand[data-does="type"] > .pg-does::after {
+  display: inline-block;
+  width: 1.5px;
+  height: 12px;
+  margin-left: 3px;
+  background: currentcolor;
+  vertical-align: -2px;
+  content: "";
+}
+.pg-hand[data-does="type"] > .pg-does::after {
+  animation: pg-types 900ms steps(2, jump-none) infinite;
+}
+.pg-hand[data-does="scroll"] > svg {
+  animation: pg-scrolls 700ms var(--ease) infinite alternate;
+}
+@keyframes pg-types {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes pg-scrolls {
+  to {
+    translate: 0 8px;
+  }
 }
 
 .pg-hold {

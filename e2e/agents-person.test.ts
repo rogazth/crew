@@ -160,7 +160,7 @@ test("what they write goes on while an agent reads the page, and it acts there o
   await waitFor(async () => (await leases(crew)).length === 0, { message: "it let go" });
   const again = agent.crew("tabs", "press", "Tab", "--tab", tab);
   await card.waitFor();
-  assert.equal(await holdBar(crew).getByText("is using this page").count(), 0);
+  assert.equal(await holdBar(crew).getByRole("button", { name: "Take control" }).count(), 0);
   await card.getByRole("button", { name: "Deny" }).click();
   await again;
   await agent.end();
