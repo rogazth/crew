@@ -23,8 +23,7 @@ after(async () => {
 
 const HOUR = 3_600_000;
 /** As a machine keeps it after a turn. */
-function keep(dataDir: string, provider: string, windows: [id: string, label: string, used: number][]) {
-  const updatedAt = Date.now();
+function keep(dataDir: string, provider: string, windows: [id: string, label: string, used: number][], updatedAt = Date.now()) {
   const reading = { provider, account: `${provider}@home.dev`, plan: "max", windows: windows.map(([id, label, usedPercent]) => ({ id, label, usedPercent, resetsAt: updatedAt + 72 * HOUR, windowMinutes: label === "5 hours" ? 300 : 7 * 24 * 60 })), updatedAt, source: "api" };
   const db = new DatabaseSync(path.join(dataDir, "crew.sqlite3"), { timeout: 5000 });
   db.prepare("INSERT OR REPLACE INTO usage_readings (provider, account, reading, updated_at) VALUES (?, ?, ?, ?)").run(provider, reading.account, JSON.stringify(reading), updatedAt);
@@ -104,6 +103,47 @@ test("on a phone it is a pill over the list with each provider's number, one wit
   } finally {
     await close();
   }
+});
+
+/** `usage_read` calls that ask the CLIs again, including those after a reload. */
+function hearRefresh(): () => number {
+  let n = 0;
+  crew.window.on("websocket", (ws) => {
+    ws.on("framesent", (frame) => {
+      const payload = frame.payload;
+      const text = typeof payload === "string" ? payload : payload.toString("utf8");
+      if (!text.includes('"usage_read"')) return;
+      try {
+        const msg = JSON.parse(text) as { method?: string; params?: { refresh?: boolean } };
+        if (msg.method === "usage_read" && msg.params?.refresh === true) n += 1;
+      } catch {
+        // Not one call.
+      }
+    });
+  });
+  return () => n;
+}
+
+test("an old reading is asked for once when usage is opened, and a fresh one is not", async () => {
+  const asked = hearRefresh();
+  keep(crew.userData, "claude", [["five_hour", "5 hours", 40]], Date.now() - 6 * 60_000);
+  await crew.reload();
+  await button().waitFor();
+  await button().click();
+  await waitFor(() => asked() === 1, { message: "the old reading is asked for once" });
+  await crew.window.waitForTimeout(1000);
+  assert.equal(asked(), 1, "it is not asked for again while it stays open");
+  await crew.window.keyboard.press("Escape");
+  await card().waitFor({ state: "detached" });
+
+  const before = asked();
+  keep(crew.userData, "claude", [["five_hour", "5 hours", 40]]);
+  await crew.reload();
+  await button().waitFor();
+  await button().click();
+  await crew.window.waitForTimeout(1000);
+  assert.equal(asked(), before, "a fresh reading is not asked for");
+  await crew.window.keyboard.press("Escape");
 });
 
 test("a workspace on another machine has that one's plans", async () => {

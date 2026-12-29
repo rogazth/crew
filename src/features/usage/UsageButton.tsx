@@ -6,6 +6,7 @@ import { Mark } from "../../kit/Mark";
 import { providerName } from "../../lib/models";
 import { glanceOf, glanceSaid, inkOf, plansInUse, pointsOf, type Left } from "../../lib/plans";
 import { useLeft, watchPlans } from "../../state/plans";
+import { watchPopoverFresh } from "../../state/usageRefresh";
 import { useProviders, watchProviders } from "../../state/providerAccounts";
 import { openSettings } from "../../state/settings";
 import { useMinute } from "../routines/useMinute";
@@ -29,6 +30,7 @@ export function UsageButton({ workspaceId, look }: { workspaceId: string; look: 
   const [open, setOpen] = useState(false);
   const now = useMinute();
   useEffect(() => watchPlans(workspaceId), [workspaceId]);
+  useEffect(() => (open ? watchPopoverFresh(workspaceId) : undefined), [open, workspaceId]);
   const plans = useLeft(workspaceId, now);
   const several = plans.some(({ account }) => account !== null);
   // Which of them the workspace runs on.

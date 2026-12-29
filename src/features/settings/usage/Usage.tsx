@@ -11,6 +11,7 @@ import type { UsageSnapshot } from "../../../lib/protocol";
 import { tokenDays } from "../../../lib/tokens";
 import { watchProviders } from "../../../state/providerAccounts";
 import { useProviderUse, watchProviderUse } from "../../../state/providerUse";
+import { watchSettingsFresh } from "../../../state/usageRefresh";
 import { useMinute } from "../../routines/useMinute";
 import { useBackToWorkspace } from "../back";
 import { AccountLimits } from "./AccountLimits";
@@ -23,6 +24,7 @@ const LOOK = PRETENDS ? ahead(() => import("./UsageLook.pretend")) : null;
 /** What is left of every account, limit by limit, and what the tokens went to. */
 export default function Usage() {
   useEffect(watchProviderUse, []);
+  useEffect(watchSettingsFresh, []);
   // Whether there is any to spend from.
   useEffect(watchProviders, []);
   const now = useMinute();
