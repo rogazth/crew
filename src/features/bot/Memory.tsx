@@ -6,11 +6,13 @@ import { SearchField } from "../../kit/Field";
 import { Icon } from "../../kit/Icon";
 import { Page, PageHead } from "../../kit/Page";
 import { Starts } from "../../kit/Starts";
+import { useMedia } from "../../kit/useMedia";
+import { PHONE } from "../../lib/media";
 import { memoriesOf } from "../../lib/memory";
 import { useChatMachine } from "../../state/chatMachine";
 import { useMemory, watchMemory } from "../../state/memory";
 import { changeProfile, leaveMemory, write, type Profile } from "../../state/profiles";
-import { MemoryLine, NewMemory } from "./MemoryLine";
+import { MemoryDrawer, MemoryLine, NewMemory } from "./MemoryLine";
 import { Unread } from "./Unread";
 
 /** Beginnings, for who does not know what to tell it. */
@@ -26,7 +28,8 @@ export function Memory({ profile: { sessionId, query, writing }, name }: { profi
   const rules = useMemory((state) => state.rules[sessionId]);
   const failed = useMemory((state) => state.failed[sessionId] ?? false);
   const off = useChatMachine(sessionId);
-  const adding = writing?.id === null;
+  const phone = useMedia(PHONE);
+  const adding = !phone && writing?.id === null;
   const { told, learned } = memoriesOf(rules ?? [], query);
   const some = (rules?.length ?? 0) > 0;
   const undo = (event: KeyboardEvent) => {
@@ -36,49 +39,52 @@ export function Memory({ profile: { sessionId, query, writing }, name }: { profi
     changeProfile({ query: "" });
   };
   return (
-    <Page label="Memory">
-      <PageHead title="Memory" back={{ name, go: leaveMemory }}>
-        {rules && (
-          <Button small icon="plus" disabled={off !== null} aria-label="Add to its memory" onClick={() => write({ id: null, was: "", text: "" })}>
-            Add
-          </Button>
-        )}
-      </PageHead>
-      {some && (
-        <div className="mt-4">
-          <SearchField aria-label="Search its memory" placeholder="Search" value={query} onChange={(event) => changeProfile({ query: event.target.value })} onKeyDown={undo} />
-        </div>
-      )}
-      {!rules ? (
-        failed && !off && <Unread sessionId={sessionId} said="Its memory could not be read" />
-      ) : !some && !adding ? (
-        <Empty of="page" lead={<Icon name="thought" />} title="No memories yet">
-          <div className="*:justify-center">
-            <Starts label="Things to tell it" disabled={off !== null} lines={STARTS.map(({ name, begin }) => ({ name, icon: "plus", go: () => write({ id: null, was: begin, text: begin }) }))} />
+    <>
+      <Page label="Memory">
+        <PageHead title="Memory" back={{ name, go: leaveMemory }}>
+          {rules && (
+            <Button small icon="plus" disabled={off !== null} aria-label="Add to its memory" onClick={() => write({ id: null, was: "", text: "" })}>
+              Add
+            </Button>
+          )}
+        </PageHead>
+        {some && (
+          <div className="mt-4">
+            <SearchField aria-label="Search its memory" placeholder="Search" value={query} onChange={(event) => changeProfile({ query: event.target.value })} onKeyDown={undo} />
           </div>
-        </Empty>
-      ) : query && told.length + learned.length === 0 && !adding ? (
-        <NothingFound />
-      ) : (
-        <div className="mt-5 grid grid-cols-[minmax(0,1fr)] gap-5">
-          {(told.length > 0 || adding) && (
-            <Group name="From you">
-              {adding && <NewMemory sessionId={sessionId} />}
-              {told.map((rule) => (
-                <MemoryLine key={rule.id} sessionId={sessionId} rule={rule} />
-              ))}
-            </Group>
-          )}
-          {learned.length > 0 && (
-            <Group name="Learned">
-              {learned.map((rule) => (
-                <MemoryLine key={rule.id} sessionId={sessionId} rule={rule} />
-              ))}
-            </Group>
-          )}
-        </div>
-      )}
-    </Page>
+        )}
+        {!rules ? (
+          failed && !off && <Unread sessionId={sessionId} said="Its memory could not be read" />
+        ) : !some && !adding ? (
+          <Empty of="page" lead={<Icon name="thought" />} title="No memories yet">
+            <div className="*:justify-center">
+              <Starts label="Things to tell it" disabled={off !== null} lines={STARTS.map(({ name, begin }) => ({ name, icon: "plus", go: () => write({ id: null, was: begin, text: begin }) }))} />
+            </div>
+          </Empty>
+        ) : query && told.length + learned.length === 0 && !adding ? (
+          <NothingFound />
+        ) : (
+          <div className="mt-5 grid grid-cols-[minmax(0,1fr)] gap-5">
+            {(told.length > 0 || adding) && (
+              <Group name="From you">
+                {adding && <NewMemory sessionId={sessionId} />}
+                {told.map((rule) => (
+                  <MemoryLine key={rule.id} sessionId={sessionId} rule={rule} />
+                ))}
+              </Group>
+            )}
+            {learned.length > 0 && (
+              <Group name="Learned">
+                {learned.map((rule) => (
+                  <MemoryLine key={rule.id} sessionId={sessionId} rule={rule} />
+                ))}
+              </Group>
+            )}
+          </div>
+        )}
+      </Page>
+      {phone && <MemoryDrawer sessionId={sessionId} />}
+    </>
   );
 }
 

@@ -48,7 +48,8 @@ export default function BotDialog({ open, profile }: { open: boolean; profile: P
       unmarked={inside}
       foot={null}
       onLeave={(escape) => (!escape ? closeProfile() : page ? leaveFace() : stepBack())}
-      asks={{ on: profile.asking !== null, question: "Discard changes?", onStay: stayInProfile, onDiscard: discardInProfile }}
+      // On a phone a memory is written in a drawer over this one (MemoryDrawer), which asks for itself.
+      asks={{ on: profile.asking !== null && !(phone && at === "memory" && profile.writing !== null), question: "Discard changes?", onStay: stayInProfile, onDiscard: discardInProfile }}
       goesOn={wentFromProfile}
     >
       {known === undefined ? (

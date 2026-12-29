@@ -6,6 +6,7 @@ import type { Locator, Page } from "playwright-core";
 import type { Session } from "../src/lib/types.ts";
 import { launchCrew, waitFor, type Crew } from "./harness.ts";
 import { openPhone, type Phone } from "./phone.ts";
+import { shotOf } from "./pictures.ts";
 
 let crew: Crew;
 let opened: Phone;
@@ -395,4 +396,98 @@ test("what is searched for in a drawer is cleared by a thumb, and the keyboard s
   assert.ok(await search.evaluate((field) => field === document.activeElement && (window as unknown as { left: number }).left === 0), "it is still written in");
   await outside();
   await none();
+});
+
+test("a bot's drawer keeps nothing still as it is scrolled, what is inside it has no name of its bot, and a memory is written in a drawer of its own", async () => {
+  const { id } = await crew.request<Session>("session_create", { workspaceId: crew.workspaces[0]!.id, kind: "bot", name: "Rita", provider: "claude", model: "", description: "", autonomy: "full", worktree: null });
+  await crew.request("bot_rules_save", { id, add: Array.from({ length: 14 }, (_, at) => `The ${at + 1}. thing it was told to keep in mind, long enough to take two lines of a phone`), edit: [], remove: [] });
+  await phone.reload();
+  await phone.locator(".win-list").waitFor({ state: "attached" });
+  await phone.waitForTimeout(900);
+  if ((await phone.locator(".win").getAttribute("data-peek")) !== "yes") await phone.locator(".win-main .phone-back").tap();
+  await phone.locator(".win-list").getByRole("button", { name: /^Rita/ }).tap();
+  await phone.locator(".phone-head").getByRole("button", { name: "Rita", exact: true }).tap();
+  const profile = phone.getByRole("dialog", { name: "Rita, settings" });
+  const name = profile.getByRole("heading", { name: "Rita", level: 2 });
+  await name.waitFor();
+  await phone.waitForTimeout(700);
+  /** How far its card goes, which all of it is in, and how far to a side. */
+  const scroll = () => profile.evaluate((card) => ((card.scrollTop = 200), { down: card.scrollTop, aside: card.scrollWidth - card.clientWidth }));
+  const top = () => name.evaluate((one) => one.getBoundingClientRect().top);
+  await phone.setViewportSize({ width: 390, height: 500 });
+  await phone.waitForTimeout(600);
+  const was = await top();
+  const { down, aside } = await scroll();
+  assert.ok(down > 0, "the card is what scrolls");
+  assert.equal(await top(), was - down, "its name goes with it");
+  assert.equal(aside, 0);
+  await shotOf(phone, "bot-scrolled-390");
+  await profile.evaluate((card) => (card.scrollTop = 0));
+  await phone.setViewportSize({ width: 390, height: 844 });
+  await phone.waitForTimeout(600);
+  await shotOf(phone, "bot-drawer-390");
+
+  await profile.getByRole("button", { name: /^Routines/ }).tap();
+  await profile.getByRole("heading", { name: "Routines", level: 1 }).waitFor();
+  assert.equal(await name.count(), 0, "Routines has its own title only");
+  await shotOf(phone, "bot-routines-empty-390");
+  await button("Back to Rita", profile).tap();
+  await profile.getByRole("button", { name: /^Memory/ }).tap();
+  await profile.getByRole("heading", { name: "Memory", level: 1 }).waitFor();
+  assert.equal(await name.count(), 0, "Memory has its own title only");
+  assert.equal(await button("Close", profile).count(), 0);
+  await phone.waitForTimeout(400);
+  await shotOf(phone, "bot-memory-390");
+  const moved = await profile.evaluate((card) => ((card.scrollTop = 300), card.scrollTop));
+  assert.equal(moved, 300, "and all of it scrolls");
+  await shotOf(phone, "bot-memory-scrolled-390");
+  await profile.evaluate((card) => (card.scrollTop = 0));
+
+  const adds = phone.getByRole("dialog", { name: "New memory" });
+  await button("Add to its memory", profile).tap();
+  const field = adds.getByRole("textbox", { name: "New memory" });
+  await field.waitFor();
+  await waitFor(() => field.evaluate((one) => one === document.activeElement), { message: "it is written in" });
+  await phone.waitForTimeout(700);
+  assert.equal(await phone.locator(".writer [data-field]:focus").count(), 0);
+  await shotOf(phone, "memory-new-390");
+  // The keyboard of an iPhone, which goes over the window without making it smaller.
+  await phone.evaluate(() => {
+    const view = window.visualViewport!;
+    Object.defineProperty(view, "height", { get: () => window.innerHeight - 336, configurable: true });
+    view.dispatchEvent(new Event("resize"));
+  });
+  await field.fill("Closed on Mondays");
+  await phone.waitForTimeout(700);
+  for (const one of [field, button("Save", adds)]) assert.ok((await one.boundingBox())!.y + (await one.boundingBox())!.height <= 844 - 336, "over the keyboard");
+  await shotOf(phone, "memory-keyboard-390");
+  await phone.evaluate(() => {
+    const view = window.visualViewport!;
+    Object.defineProperty(view, "height", { get: () => window.innerHeight, configurable: true });
+    view.dispatchEvent(new Event("resize"));
+  });
+  // Typed and not saved, it is asked about before it goes.
+  await button("Close", adds).tap();
+  await phone.getByRole("alertdialog", { name: "Discard changes?" }).getByRole("button", { name: "Keep editing" }).tap();
+  await button("Save", adds).tap();
+  await adds.waitFor({ state: "detached" });
+  await profile.getByRole("button", { name: "Closed on Mondays" }).waitFor();
+  await phone.waitForTimeout(700);
+
+  await profile.getByRole("button", { name: "Closed on Mondays" }).tap();
+  const edits = phone.getByRole("dialog", { name: "Edit memory" });
+  await edits.getByRole("textbox", { name: "Memory" }).fill("Closed on Sundays");
+  await phone.waitForTimeout(700);
+  await shotOf(phone, "memory-edit-390");
+  await button("Save", edits).tap();
+  await profile.getByRole("button", { name: "Closed on Sundays" }).waitFor();
+  await phone.waitForTimeout(700);
+  await profile.getByRole("button", { name: "Closed on Sundays" }).tap();
+  await edits.waitFor();
+  await phone.waitForTimeout(700);
+  await button("Close", edits).tap();
+  await edits.waitFor({ state: "detached" });
+  await profile.getByRole("heading", { name: "Memory", level: 1 }).waitFor();
+  assert.equal(await phone.getByRole("textbox", { name: "Memory", exact: true }).count(), 0);
+  assert.deepEqual(opened.errors, []);
 });
