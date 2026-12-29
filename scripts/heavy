@@ -1,0 +1,478 @@
+#!/usr/bin/env python3
+"""What weighs on this machine takes room here before it runs: builds, tests, e2e.
+
+  scripts/heavy --mem 3G [--max 10m] [--cpu 2] [--tasks 1024] [--tmp disk|ram] [--e2e|--alone] -- cargo build -p crewd
+  scripts/heavy status
+  scripts/heavy stop <id>
+
+It starts once the memory it asks for fits beside what the others were promised and 3 GB stay free for the person. First come,
+first served, but what fits goes past what does not, until that one has waited five minutes. At most 16 of the 20 threads are
+given out, and one e2e runs at a time: they fail by the clock. --e2e says so of a script that runs them (`npm run e2e` is known
+by itself). --alone runs with nothing beside it: for what measures.
+
+It runs in a systemd scope of its own, with that memory as its cap and no swap. When it ends, runs out of time, goes over its
+cap or whoever asked for it dies, everything it started is ended with it: never leave anything in the background in there.
+Exit: its own, 124 out of time, 137 over its memory, 143 stopped.
+
+The older queue, `flock /tmp/crew-pesado.lock`, still runs beside this one. An e2e and --alone stand in it too, so none of them
+ever meets one of it; its other work counts for what it uses.
+"""
+import argparse, fcntl, hashlib, json, os, re, select, shutil, signal, subprocess, sys, threading, time
+
+GB = 1 << 30
+#: Left free for the person, crewd and the agents.
+FLOOR = 3 * GB
+#: Of 20: the window and the agents have the rest.
+CPUS = 16
+E2E_CPUS = 6
+#: tsc, eslint and vitest use two; a build of ours was never seen to use more than three.
+CARGO_CPUS = 4
+#: How long the small go past the one that does not fit.
+PATIENCE = 5 * 60
+LOOK = 0.5
+GRACE = 5
+#: For a cargo test: twenty at once are slower to fail by the clock, and no faster to end.
+TEST_THREADS = "12"
+
+#: Not the word alone: a folder is called that too.
+E2E = re.compile(r"\brun e2e\b|\be2e\.mjs\b|\be2e/\S*\.test\.ts\b")
+
+STATE = os.environ.get("CREW_HEAVY_DIR") or f"{os.environ.get('XDG_RUNTIME_DIR') or '/tmp'}/crew-heavy"
+OLD_LOCK = os.environ.get("CREW_HEAVY_OLD_LOCK", "/tmp/crew-pesado.lock")
+MEMINFO = os.environ.get("CREW_HEAVY_MEMINFO", "/proc/meminfo")
+
+
+def say(text):
+    print(f"heavy: {text}", file=sys.stderr, flush=True)
+
+
+def size(text):
+    found = re.fullmatch(r"(\d+(?:\.\d+)?)([MG])B?", text.strip(), re.I)
+    if not found:
+        raise argparse.ArgumentTypeError("a size is 800M or 3G")
+    return int(float(found[1]) * (GB if found[2] in "Gg" else GB // 1024))
+
+
+def span(text):
+    found = re.fullmatch(r"(\d+)([smh])", text.strip())
+    if not found or not int(found[1]):
+        raise argparse.ArgumentTypeError("a time is 90s, 5m or 1h")
+    return int(found[1]) * {"s": 1, "m": 60, "h": 3600}[found[2]]
+
+
+def gigas(n):
+    return f"{n / GB:.1f}G"
+
+
+def lasted(seconds):
+    seconds = int(seconds)
+    return f"{seconds}s" if seconds < 60 else f"{seconds // 60}m{seconds % 60:02}s"
+
+
+# ---- who may start ----
+
+def plan(jobs, free, older, now):
+    """Who starts now, and what each of the others waits for. `free`: what the machine has. `older`: the older queue runs something."""
+    running = [job for job in jobs if job["started"]]
+    waiting = sorted((job for job in jobs if not job["started"]), key=lambda job: (not job["turn"], job["id"]))
+    # What they were promised and have not used yet is not free, whatever the machine says.
+    room = free - FLOOR - sum(max(0, job["mem"] - job["used"]) for job in running)
+    # What there would be with all of them gone: one that asks for more waits for others, and holding back the small would not help it.
+    emptied = free - FLOOR + sum(job["used"] for job in running)
+    cpus = CPUS - sum(job["cpu"] for job in running) - (E2E_CPUS if older else 0)
+    beside = list(running)
+    starts, waits = [], {}
+    held = None
+    for job in waiting:
+        helped = True
+        if any(other["kind"] == "alone" for other in beside):
+            why = "one that runs alone"
+        elif held:
+            why = f"#{held}, which has waited longer"
+        elif job["kind"] != "work" and not job["turn"]:
+            why, helped = "its turn in the older queue", False
+        elif job["kind"] == "e2e" and any(other["kind"] == "e2e" for other in beside):
+            why, helped = "the e2e that runs", False
+        elif job["kind"] == "alone" and beside:
+            why = "the others to end"
+        elif job["mem"] > room:
+            why, helped = f"memory: {gigas(max(0, room))} to give", job["mem"] <= emptied
+        elif job["cpu"] > cpus:
+            why = f"threads: {max(0, cpus)} to give"
+        else:
+            starts.append(job["id"])
+            beside.append(job)
+            room -= job["mem"]
+            cpus -= job["cpu"]
+            continue
+        waits[job["id"]] = why
+        # One with its turn in the older queue holds that queue up too.
+        if held is None and helped and (job["turn"] or now - job["asked"] > PATIENCE):
+            held = job["id"]
+    return starts, waits
+
+
+# ---- what is written down ----
+
+class State:
+    """The jobs, a file each, read and written by whoever has the lock. Nothing serves them: each job looks after itself."""
+
+    def __enter__(self):
+        os.makedirs(STATE, mode=0o700, exist_ok=True)
+        self.lock = open(f"{STATE}/lock", "a")
+        fcntl.flock(self.lock, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *_):
+        self.lock.close()
+
+    def next_id(self):
+        path = f"{STATE}/last"
+        last = int(open(path).read()) if os.path.exists(path) else 0
+        with open(path, "w") as file:
+            file.write(str(last + 1))
+        return last + 1
+
+    def write(self, job):
+        with open(f"{STATE}/{job['id']}.json", "w") as file:
+            json.dump(job, file)
+
+    def drop(self, job):
+        try:
+            os.unlink(f"{STATE}/{job['id']}.json")
+        except FileNotFoundError:
+            pass
+
+    def jobs(self):
+        found = []
+        for name in os.listdir(STATE):
+            if not name.endswith(".json"):
+                continue
+            job = json.load(open(f"{STATE}/{name}"))
+            # Killed: what it ran is on its way out, and counts until it is gone.
+            if born(job["pid"]) != job["born"] and not (job["cgroup"] and os.path.exists(job["cgroup"])):
+                self.drop(job)
+                continue
+            job["used"] = used(job["cgroup"])
+            found.append(job)
+        return found
+
+
+def born(pid):
+    """When a process began, which tells it from another given its number. None once it is gone."""
+    try:
+        fields = open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()
+        return None if fields[0] == "Z" else fields[19]
+    except OSError:
+        return None
+
+
+def used(cgroup):
+    """What cannot be taken back from it: the cache of files can."""
+    try:
+        stat = dict(line.split() for line in open(f"{cgroup}/memory.stat"))
+        return int(stat["anon"]) + int(stat["shmem"])
+    except (OSError, KeyError):
+        return 0
+
+
+def memory(name):
+    return int(re.search(rf"^{name}:\s+(\d+) kB", open(MEMINFO).read(), re.M)[1]) * 1024
+
+
+def older_queue():
+    """Who has the older lock and how many wait for it."""
+    try:
+        file = os.stat(OLD_LOCK)
+    except OSError:
+        return None, 0
+    this = f"{os.major(file.st_dev):02x}:{os.minor(file.st_dev):02x}:{file.st_ino}"
+    holder, behind = None, 0
+    for line in open("/proc/locks"):
+        fields = line.split()
+        if this not in fields:
+            continue
+        if fields[1] == "->":
+            behind += 1
+        else:
+            holder = int(fields[4])
+    return holder, behind
+
+
+def look(state, now):
+    jobs = state.jobs()
+    holder, _ = older_queue()
+    older = holder is not None and holder not in [job["pid"] for job in jobs]
+    return (jobs, *plan(jobs, memory("MemAvailable"), older, now))
+
+
+# ---- a job ----
+
+def me():
+    """Whose job it is: a session of Crew's has a token of its own. The person has none, in a terminal."""
+    token = os.environ.get("CREW_TOKEN")
+    return hashlib.sha256(token.encode()).hexdigest()[:16] if token else None
+
+
+class Stopped(Exception):
+    pass
+
+
+def stand_in_older(got):
+    """Takes the older lock after those in line for it, in a thread of its own since that may be long. It is let go with this process."""
+    lock = open(OLD_LOCK, "a")
+
+    def wait():
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        got.set()
+
+    threading.Thread(target=wait, daemon=True).start()
+    return lock
+
+
+def run(args):
+    command = args.command
+    if sys.platform != "linux" or not shutil.which("systemd-run") or os.environ.get("CREW_HEAVY"):
+        # Another system, or inside of one that has its room already.
+        os.execvp(command[0], command)
+    if args.mem > memory("MemTotal") - FLOOR:
+        sys.exit(f"heavy: this machine never has {gigas(args.mem)} to give")
+    kind = "alone" if args.alone else "e2e" if args.e2e or E2E.search(" ".join(command)) else "work"
+    cpu = args.cpu or (E2E_CPUS if kind == "e2e" else CARGO_CPUS if "cargo" in " ".join(args.command) else 2)
+    if cpu > CPUS:
+        sys.exit(f"heavy: at most {CPUS} threads")
+
+    asks = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+    def stopped(*_):
+        # Once is enough: a second would cut short what cleans up.
+        for each in asks:
+            signal.signal(each, signal.SIG_IGN)
+        raise Stopped
+
+    for each in asks:
+        signal.signal(each, stopped)
+    asked = time.time()
+    job = dict(pid=os.getpid(), born=born(os.getpid()), owner=me(), cwd=os.getcwd(), command=" ".join(command), kind=kind, mem=args.mem,
+               cpu=cpu, max=args.max, asked=asked, started=None, cgroup=None, turn=False, used=0)
+    with State() as state:
+        job["id"] = state.next_id()
+        state.write(job)
+    try:
+        turn = threading.Event()
+        if kind != "work":
+            standing = stand_in_older(turn)  # noqa: F841 Held while this process lives.
+        told = 0
+        while True:
+            with State() as state:
+                job["turn"] = turn.is_set()
+                state.write(job)
+                _, starts, waits = look(state, time.time())
+                if job["id"] in starts:
+                    job["started"] = time.time()
+                    state.write(job)
+                    break
+            if time.time() - told > 60:
+                told = time.time()
+                say(f"#{job['id']} waits for {waits[job['id']]} ({lasted(told - asked)})")
+            time.sleep(LOOK)
+        return carry_out(job, args, command)
+    except Stopped:
+        say(f"#{job['id']} stopped")
+        return 143
+    finally:
+        with State() as state:
+            state.drop(job)
+
+
+def carry_out(job, args, command):
+    unit = f"crew-heavy-{job['id']}-{job['pid']}"
+    scratch = f"/var/tmp/{unit}" if args.tmp == "disk" or (args.tmp is None and job["kind"] == "work") else None
+    env = {**os.environ, "CREW_HEAVY": str(job["id"])}
+    env.setdefault("CARGO_BUILD_JOBS", str(job["cpu"]))
+    env.setdefault("RUST_TEST_THREADS", TEST_THREADS)
+    if scratch:
+        os.mkdir(scratch, 0o700)
+        env["TMPDIR"] = scratch
+    # It lives as long as `alive` is open, which this process closes by dying, however it dies.
+    ends, alive = os.pipe()
+    hears, tells = os.pipe()
+    limits = [f"MemoryMax={job['mem']}", "MemorySwapMax=0", f"TasksMax={args.tasks}", f"CPUQuota={job['cpu'] * 100}%", "OOMPolicy=continue",
+              f"RuntimeMaxSec={args.max + 60}", f"TimeoutStopSec={GRACE}"]
+    child = subprocess.Popen(
+        ["systemd-run", "--user", "--scope", "--quiet", "--collect", f"--unit={unit}", "--slice=crew-heavy.slice",
+         *(word for limit in limits for word in ("-p", limit)), "--",
+         *([] if job["kind"] != "work" else ["nice", "-n", "10"]),
+         sys.executable, os.path.abspath(__file__), "inside", str(ends), str(tells), str(args.max), scratch or "-", *command],
+        env=env, pass_fds=(ends, tells), start_new_session=True)
+    os.close(ends)
+    os.close(tells)
+    end = None
+    try:
+        with open(hears) as said:
+            first = said.readline()
+            if first:
+                job["cgroup"] = json.loads(first)["cgroup"]
+                with State() as state:
+                    state.write(job)
+                last = said.readline()
+                end = json.loads(last) if last else None
+        child.wait()
+    except Stopped:
+        os.close(alive)
+        alive = None
+        child.wait()
+        raise
+    finally:
+        if alive is not None:
+            os.close(alive)
+        if job["cgroup"] and os.path.exists(job["cgroup"]):
+            try:
+                open(f"{job['cgroup']}/cgroup.kill", "w").write("1")
+            except OSError:
+                pass
+        if scratch:
+            shutil.rmtree(scratch, ignore_errors=True)
+    if not end:
+        say(f"#{job['id']} did not run, or was killed: {child.returncode}")
+        return child.returncode if 0 < child.returncode < 126 else 137
+    took = time.time() - job["started"]
+    say(f"#{job['id']} {end['why'] or 'ended'}: {took:.1f}s after {lasted(job['started'] - job['asked'])} waiting, peak {gigas(end['peak'])} of "
+        f"{gigas(job['mem'])} and {end['tasks']} tasks, {end['cpu'] / took:.1f} threads used, exit {end['code']}")
+    if end["refused"]:
+        say(f"it was refused processes past {args.tasks}: --tasks")
+    return end["code"]
+
+
+def inside(ends, tells, limit, scratch, command):
+    """Runs in the scope: starts the command, watches it, and leaves nobody behind."""
+    ends, tells, limit = int(ends), int(tells), int(limit)
+    cgroup = "/sys/fs/cgroup" + open("/proc/self/cgroup").read().strip().split("::", 1)[1]
+    tell = os.fdopen(tells, "w", buffering=1)
+    tell.write(json.dumps({"cgroup": cgroup}) + "\n")
+    # The kernel, out of memory, ends these before Crew.
+    with open("/proc/self/oom_score_adj", "w") as score:
+        score.write("700")
+    count = lambda file, key: int(dict(line.split() for line in open(f"{cgroup}/{file}"))[key])
+    others = lambda: [pid for pid in map(int, open(f"{cgroup}/cgroup.procs")) if pid != os.getpid()]
+
+    def signal_all(which):
+        for pid in others():
+            try:
+                os.kill(pid, which)
+            except OSError:
+                pass
+
+    began = time.time()
+    peak = tasks = 0
+    why, code = None, None
+    try:
+        child = subprocess.Popen(command)
+    except OSError as error:
+        say(f"{command[0]}: {error.strerror}")
+        why, code = "could not start", 127
+    while code is None:
+        peak = max(peak, used(cgroup))
+        tasks = max(tasks, int(open(f"{cgroup}/pids.current").read()))
+        if count("memory.events", "oom_kill"):
+            why, code = "went over its memory", 137
+        elif time.time() - began > limit:
+            why, code = "ran out of time", 124
+        elif select.select([ends], [], [], 0)[0]:
+            why, code = "stopped", 143
+        else:
+            try:
+                code = child.wait(0.1)
+                code = code if code >= 0 else 128 - code
+            except subprocess.TimeoutExpired:
+                pass
+    # The one that went over may have been the command itself.
+    if not why and count("memory.events", "oom_kill"):
+        why, code = "went over its memory", 137
+    signal_all(signal.SIGTERM)
+    patience = time.time() + (GRACE if why else 1)
+    while others() and time.time() < patience:
+        # The command is ours to bury; what it left behind is not.
+        if why != "could not start":
+            child.poll()
+        time.sleep(0.05)
+    for _ in range(200):
+        if not others():
+            break
+        signal_all(signal.SIGKILL)
+        if why != "could not start":
+            child.poll()
+        time.sleep(0.02)
+    if scratch != "-":
+        shutil.rmtree(scratch, ignore_errors=True)
+    try:
+        tell.write(json.dumps(dict(code=code, why=why, peak=peak, tasks=tasks, cpu=count("cpu.stat", "usage_usec") / 1e6,
+                                   refused=count("pids.events", "max"))) + "\n")
+    except BrokenPipeError:
+        pass
+    os._exit(0)
+
+
+# ---- the other two ----
+
+def status():
+    now = time.time()
+    with State() as state:
+        jobs, starts, waits = look(state, now)
+    holder, behind = older_queue()
+    line = lambda job: f"{os.path.basename(job['cwd'])}: {job['command'][:90]}"
+    mine = lambda job: " (yours)" if job["owner"] and job["owner"] == me() else ""
+    for job in sorted((job for job in jobs if job["started"]), key=lambda job: job["id"]):
+        print(f"runs   #{job['id']}{mine(job)} {lasted(now - job['started'])} of {lasted(job['max'])}, {gigas(job['used'])} of {gigas(job['mem'])}, {job['cpu']} threads  {line(job)}")
+    for job in sorted((job for job in jobs if not job["started"]), key=lambda job: job["id"]):
+        why = "about to start" if job["id"] in starts else f"for {waits[job['id']]}"
+        print(f"waits  #{job['id']}{mine(job)} {lasted(now - job['asked'])}, {gigas(job['mem'])}, {why}  {line(job)}")
+    if holder and holder not in [job["pid"] for job in jobs]:
+        try:
+            what = open(f"/proc/{holder}/cmdline").read().replace("\0", " ")[:110]
+        except OSError:
+            what = "gone, and something it started holds it"
+        print(f"older queue: {what}, {behind} behind")
+    print(f"free: {gigas(memory('MemAvailable'))}, and {gigas(FLOOR)} of it stays free")
+
+
+def stop(number):
+    with State() as state:
+        job = next((job for job in state.jobs() if job["id"] == number), None)
+    if not job:
+        sys.exit(f"heavy: there is no #{number}")
+    if me() and job["owner"] != me():
+        sys.exit(f"heavy: #{number} is not yours: it was started in {job['cwd']}")
+    if born(job["pid"]) == job["born"]:
+        os.kill(job["pid"], signal.SIGTERM)
+    say(f"stopping #{number}")
+
+
+def main():
+    if sys.argv[1:2] == ["inside"]:
+        return inside(*sys.argv[2:6], sys.argv[6:])
+    if sys.argv[1:] == ["status"]:
+        return status()
+    if sys.argv[1:2] == ["stop"] and len(sys.argv) == 3 and sys.argv[2].lstrip("#").isdigit():
+        return stop(int(sys.argv[2].lstrip("#")))
+    parser = argparse.ArgumentParser(prog="heavy", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--mem", type=size, required=True)
+    parser.add_argument("--max", type=span, default=600)
+    parser.add_argument("--cpu", type=int)
+    parser.add_argument("--tasks", type=int, default=1024)
+    parser.add_argument("--tmp", choices=["disk", "ram"], help="where TMPDIR is; on disk, but for an e2e and --alone")
+    parser.add_argument("--e2e", action="store_true")
+    parser.add_argument("--alone", action="store_true")
+    if "--" not in sys.argv:
+        parser.parse_args()
+        parser.error("the command goes after --")
+    at = sys.argv.index("--")
+    args = parser.parse_args(sys.argv[1:at])
+    args.command = sys.argv[at + 1:]
+    if not args.command:
+        parser.error("the command goes after --")
+    sys.exit(run(args))
+
+
+if __name__ == "__main__":
+    main()
