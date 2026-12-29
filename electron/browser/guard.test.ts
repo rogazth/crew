@@ -4,7 +4,7 @@ import type { BrowserCall } from "./agent-tools";
 import { BARRED, createGuard, DECLINED, NO_ANSWER, NO_SITE, NOBODY, STOP_MS, UNKNOWN } from "./guard";
 import { LEAVE_MS, type Who } from "./leaves";
 import type { Left } from "./scripts";
-import { IN_CONTROL } from "./holds";
+import { IN_CONTROL, QUIET_MS } from "./holds";
 
 beforeEach(() => void vi.useFakeTimers({ now: 1_800_000_000_000 }));
 afterEach(() => void vi.useRealTimers());
@@ -27,7 +27,7 @@ function setup() {
     isNear: async (host) => /localhost$|^127\.|^192\.168\./.test(host),
     end: () => {},
     tell: async (machine, method) => void told.push(`${machine} ${method}`),
-    scripts: () => ({ note: (tab: string, left: Left) => noted.set(tab, left), clean: (tab: string) => (noted.delete(tab), cleaned.push(tab)), running: () => [...noted], has: (tab: string) => noted.has(tab), tabs: () => [...noted.keys()], tabsOf: () => [], answer: () => {}, list: () => [] }) as never,
+    scripts: () => ({ note: (tab: string, left: Left) => noted.set(tab, left), clean: (tab: string) => (noted.delete(tab), cleaned.push(tab)), running: () => [...noted], has: (tab: string) => noted.has(tab), tabs: () => [...noted.keys()], of: (tab: string) => noted.get(tab), tabsOf: () => [], answer: () => {}, list: () => [] }) as never,
     onHolds: () => {},
     changed: () => {},
   });
@@ -339,6 +339,7 @@ describe("a script an agent left", () => {
   it("ends with the leave it ran by, to the moment, and by whatever way that ends", async () => {
     for (const how of ["time", "gone"] as const) {
       const { guard, asked, send, cleaned } = setup();
+      guard.leases("local", [{ tab: TAB, holder: "S1", sessionId: "s1" }]);
       await asked("allow", "browser_evaluate");
       vi.advanceTimersByTime(LEAVE_MS - 1000);
       expect(await send("browser_snapshot")).toBe("runs");
@@ -350,11 +351,39 @@ describe("a script an agent left", () => {
     }
   });
 
-  it("takes the page nowhere once the agent let go of it", async () => {
-    const { guard, asked } = setup();
+  it("ends when the agent lets go of the page, at the end of its turn or before, and with its machine", async () => {
+    for (const how of ["leases", "quiet", "lost"] as const) {
+      const { guard, asked, send, cleaned } = setup();
+      if (how === "leases") guard.leases("local", [{ tab: TAB, holder: "S1", sessionId: "s1" }]);
+      await asked("allow", "browser_evaluate");
+      expect(await send("browser_snapshot")).toBe("runs");
+      expect(cleaned).toEqual([]);
+      if (how === "leases") guard.leases("local", []);
+      else if (how === "lost") guard.lost("local");
+      else vi.advanceTimersByTime(QUIET_MS + 1000);
+      expect(cleaned, how).toEqual([TAB]);
+    }
+  });
+
+  it("is ended too when it got into the page that came up as the agent let go", async () => {
+    const { guard, asked, cleaned, noted } = setup();
+    await asked("allow", "browser_evaluate");
+    const call = { callId: 1, tab: TAB, tool: "browser_evaluate", args: {}, caller: caller("s1") } as BrowserCall;
+    guard.ended("local", call);
+    expect(cleaned, "the page is still the agent's").toEqual([]);
+    guard.lost("local");
+    guard.ended("local", call);
+    expect([cleaned, noted.size]).toEqual([[TAB, TAB], 0]);
+  });
+
+  it("takes the page nowhere while the person leaves it there", async () => {
+    const { guard, asked, noted } = setup();
     await asked("allow", "browser_evaluate");
     expect(guard.strays(TAB, "https://bank.example/")).toBe(false);
+    const left = noted.get(TAB)!;
     guard.lost("local");
+    // "Not now".
+    noted.set(TAB, left);
     expect([guard.strays(TAB, "https://bank.example/"), guard.strays(TAB, "https://mail.example/2")]).toEqual([true, false]);
   });
 });

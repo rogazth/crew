@@ -1,5 +1,5 @@
 // A script an agent left in a page of the person's hears nothing they do there once they took it back: the page starts again, or they are asked when something
-// is written in it. So it is with Take control, with Stop, and with taking its leave back, whatever the page or the script do to keep it.
+// is written in it. So it is with Take control, with Stop, at the end of its turn, and with taking its leave back, whatever the page or the script do to keep it.
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 import { agentAtWork, allowAll, holdBar, type Agent } from "./agents.ts";
@@ -142,12 +142,30 @@ test("a script that holds the page, and one in a window it opened, do not outliv
   await agent.again();
 });
 
-test("taking its leave back ends the call that runs, and cleans every page it left one in, held or not", async () => {
+test("nothing of it is left when its turn ends, and with something written in it they are asked", async () => {
   await eval_(PLANT);
-  // Its turn ends, and the page is the person's again, with that still in it.
   await agent.again();
+  await waitFor(async () => (await planted()) === false, { message: "the page is another" });
   await holdBar(crew).waitFor({ state: "detached" });
-  assert.equal(await planted(), true);
+  heard.length = 0;
+  await write("after-its-turn");
+  await holdsFor(500, () => heard.length === 0, `it sent ${heard.join()}`);
+
+  const planting = eval_(PLANT);
+  await crew.window.getByRole("group", { name: "Planter wants to use the page you are on" }).getByRole("button", { name: "Allow" }).click();
+  await planting;
+  await agent.again();
+  await holdBar(crew).getByText("Reload to be sure nothing of Planter’s keeps running").waitFor();
+  await button("Not now").click();
+  await holdBar(crew).getByText("A script of Planter’s may still read what you write here").waitFor();
+  assert.equal(await inPage(crew, at("/login"), "pass.value"), "after-its-turn");
+  await button("Reload").click();
+  await waitFor(async () => (await planted()) === false, { message: "the page is another" });
+  await holdBar(crew).waitFor({ state: "detached" });
+});
+
+test("taking its leave back ends the call that runs, and cleans the page it left one in", async () => {
+  await eval_(PLANT);
   const other = await agent.open(at("/other"));
   const running = agent.crew("tabs", "eval", "--tab", other, "new Promise((done) => setTimeout(() => { document.title = 'After'; done(1); }, 2500))");
   await holdsFor(400, () => true, "");

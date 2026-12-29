@@ -77,7 +77,8 @@ export function createScripts({ guestOf, isTyped, wasPosted, hasPopups, closePop
       guest.once("destroyed", () => gone(guest, true));
     },
     has: (tab: string): boolean => ran.has(tab),
-    /** The person took a tab back, or the leave it ran by is over: its page starts again, or they are asked. */
+    of: (tab: string): Left | undefined => ran.get(tab),
+    /** The person took a tab back, its agent let go of it, or the leave it ran by is over: its page starts again, or they are asked. */
     clean: (tab: string) => {
       const one = ran.get(tab);
       if (!one || one.guest !== guestOf(tab) || one.state === "asks" || one.state === "loads") return;

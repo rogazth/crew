@@ -157,7 +157,7 @@ export function startMachineHosts(options: Options) {
       onLeases: (leases) => guard.leases(machine, leases),
       onLost: () => guard.lost(machine),
       onEnd: (call) => {
-        guard.ended(call);
+        guard.ended(machine, call);
         void options.look();
       },
       gate: async (call, asking, signal) => {

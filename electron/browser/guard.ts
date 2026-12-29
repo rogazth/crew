@@ -95,9 +95,12 @@ export function createGuard({ now = Date.now, whereIs, usedAt, aliasOf, isNear, 
     usedAt,
     end,
     onChange: (list) => {
+      const gone = last.filter(({ tab }) => !list.some((hold) => hold.tab === tab));
       last = list;
       for (const [tab, waits] of going) if (!isLocked(tab)) for (const wait of waits) wait.abort();
       onHolds(list);
+      // Whoever let go of a page leaves nothing running in it. What the person said of one stands.
+      for (const [tab] of scripts.running()) if (gone.some((hold) => hold.tab === tab)) scripts.clean(tab);
       changed();
     },
   });
@@ -216,6 +219,7 @@ export function createGuard({ now = Date.now, whereIs, usedAt, aliasOf, isNear, 
     const kin = { sessionId: who.sessionId, parents: who.parents };
     return {
       ...asPlaced(machine, call),
+      caller: { sessionId: who.sessionId, parents: [...who.parents], name: who.name, turnMs: who.turnMs ?? 0 },
       // Where the page is as each step runs, and not where it was when the call came.
       may: (place) => mayBe(machine, kin, workspaceId, place),
     };
@@ -227,7 +231,7 @@ export function createGuard({ now = Date.now, whereIs, usedAt, aliasOf, isNear, 
     return site !== null && leaves.has(machine, who, { workspaceId, site, near: isNearByName(machine, addressOfPage(place)) });
   };
 
-  const noteScript = (tab: string, machine: string, who: Who) => {
+  const noteScript = (tab: string, machine: string, who: Pick<Who, "sessionId" | "name" | "parents">) => {
     const page = whereIs(tab);
     scripts.note(tab, { machine, name: who.name, sessions: new Set(kinOf(who)), workspaceId: workspaces.get(tab) ?? "", site: page && siteOfPage(page) });
   };
@@ -303,11 +307,13 @@ export function createGuard({ now = Date.now, whereIs, usedAt, aliasOf, isNear, 
     check,
     /** The session that has a tab, if one does. */
     sessionOn: (tab: string): string | null => holds.driveOf(tab)?.who.sessionId ?? null,
-    /** A call that ran is over. A script may have been let go in a page that came up meanwhile. */
-    ended: (call: BrowserCall) => {
+    /** A call that ran is over. A script may have been let go in a page that came up meanwhile, also when the agent has it no more. */
+    ended: (machine: string, call: BrowserCall) => {
       holds.ended(call.tab);
-      const drive = call.tool === "browser_evaluate" && holds.driveOf(call.tab);
-      if (drive) noteScript(call.tab, drive.machine, drive.who);
+      const who = call.tool === "browser_evaluate" && callerOf(call);
+      if (!who) return;
+      noteScript(call.tab, machine, who);
+      if (!isLocked(call.tab)) scripts.clean(call.tab);
     },
     leases: (machine: string, leases: readonly Lease[]) => {
       const before = new Set(asks.list().filter((ask) => ask.machine === machine && holds.hasLeases(machine, ask.sessionId)).map((ask) => ask.sessionId));
@@ -332,7 +338,7 @@ export function createGuard({ now = Date.now, whereIs, usedAt, aliasOf, isNear, 
     },
     /** A page with a script an agent left goes elsewhere with nobody pressing in it. The agent has no more say there. */
     strays: (tab: string, url: string): boolean => {
-      const left = isLocked(tab) ? undefined : scripts.running().find(([of]) => of === tab)?.[1];
+      const left = isLocked(tab) ? undefined : scripts.of(tab);
       return left !== undefined && siteOf(url) !== left.site;
     },
     hasScript: scripts.has,
