@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import type { Page } from "playwright-core";
 import type { Session } from "../src/lib/types.ts";
-import { launchCrew, waitFor, type Crew } from "./harness.ts";
+import { launchCrew, messageField, waitFor, wordsOf, type Crew } from "./harness.ts";
 import { openPhone, type Phone } from "./phone.ts";
 
 let crew: Crew;
@@ -70,4 +70,41 @@ for (const width of [390, 320])
 test("the permission is one word", async () => {
   await phone.setViewportSize({ width: 390, height: 844 });
   assert.equal(await phone.getByRole("button", { name: "Permissions: Full", exact: true }).innerText(), "Full");
+});
+
+test("Enter goes on with a list and leaves it from an empty item, by its key or by a keyboard that says none", async () => {
+  const field = messageField(phone.locator(".win-main"));
+  await waitFor(() => field.evaluate((element) => element.tagName !== "TEXTAREA"), { message: "the field draws what is written" });
+  /** Which of the ways is being tried, for what fails to say. */
+  const reads = async (text: string) => {
+    await waitFor(async () => (await wordsOf(field)) === text, { timeout: 5000 }).catch(() => {});
+    assert.equal(await wordsOf(field), text, `the ${way}. way`);
+  };
+  let way = 0;
+  const type = (words: string) => phone.keyboard.type(words);
+  const key = () => phone.keyboard.press("Enter");
+  /** What a phone's own keyboard may do instead: the page is told of the line with no key. */
+  const native = (what: "insertParagraph" | "insertLineBreak") => () => field.evaluate((_, what) => void document.execCommand(what), what);
+  for (const enter of [key, () => phone.keyboard.press("Shift+Enter"), native("insertParagraph"), native("insertLineBreak")]) {
+    way++;
+    await field.fill("");
+    await field.tap();
+    await type("- tea");
+    await enter();
+    await type("milk");
+    await reads("- tea\n- milk");
+    await enter();
+    await enter();
+    await type("1. bread");
+    await reads("- tea\n- milk\n1. bread");
+    await enter();
+    await type("jam");
+    await reads("- tea\n- milk\n1. bread\n2. jam");
+    await enter();
+    await enter();
+    await type("done");
+    await reads("- tea\n- milk\n1. bread\n2. jam\ndone");
+  }
+  assert.equal(await phone.locator(".win-main .talk-row").count(), 0, "none of it was sent");
+  await field.fill("");
 });

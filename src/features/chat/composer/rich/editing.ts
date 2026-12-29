@@ -1,6 +1,6 @@
 import { history, insertNewline, insertNewlineKeepIndent, redo, standardKeymap, undo } from "@codemirror/commands";
 import { Annotation, EditorState, Transaction, type ChangeSpec, type Extension, type Text } from "@codemirror/state";
-import { keymap, type Command, type EditorView } from "@codemirror/view";
+import { EditorView, keymap, type Command } from "@codemirror/view";
 import { continueList, indentList, listStart, removeListMarker, renumber, type TextEdit } from "../../../../lib/lists";
 import { cutOf } from "../../../../lib/marks";
 import { inCode, itemAt, layout, linkAt, marksAround } from "./looks";
@@ -26,6 +26,10 @@ const newLine: Command = (view) => {
   if (itemAt(state, from) && apply(view, continueList(...chosen(view)))) return true;
   return inCode(state, from) ? insertNewlineKeepIndent(view) : insertNewline(view);
 };
+
+/** A new line that the page put in by itself, as some keyboards of a phone do with no key to hear: in a list it is a new item too. At the end of the
+ *  words the browser may put in two, so that the empty one is seen. */
+const typedLine = EditorView.inputHandler.of((view, from, to, text) => (text === "\n" || text === "\n\n") && apply(view, continueList(view.state.doc.toString(), from, to)));
 
 /** In a list Tab nests, and in code it is room. Anywhere else it leaves the field, and so it does after Escape. */
 const nest =
@@ -180,8 +184,10 @@ export const writes: Extension = [
   history(),
   wholeLinks,
   counting,
+  typedLine,
   keymap.of([
-    { key: "Shift-Enter", run: newLine },
+    // A phone has no other Enter, and on a desktop the plain one sends before it gets here.
+    { key: "Enter", run: newLine, shift: newLine },
     { key: "Tab", run: nest(1), shift: nest(-1) },
     { key: "Backspace", run: back },
     { key: "Escape", run: letTabOut },
