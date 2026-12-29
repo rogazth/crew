@@ -47,7 +47,7 @@ export function Folders({ scope, loading = false }: { scope: Scope; loading?: bo
       <PartLabel
         name="Folders"
         beside={
-          both && (
+          inside !== null ? undefined : both && (
             // Where they do not fit, they scroll. The room around them is for the ring of the keys.
             <div className="sides -my-1 p-1" data-by-scroll>
               <div className="w-max">

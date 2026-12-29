@@ -16,7 +16,7 @@ export function LibraryShapes({ workspaceId }: { workspaceId: string }) {
       <PageHead title="Library" />
       <div className="mt-7 flex flex-1 flex-col gap-4">
         <section className="flex flex-col gap-3">
-          <PartLabel name="Folders" />
+          <PartLabel name="Folders" beside={null} />
           <FolderShapes />
         </section>
         <section className="mt-5 flex flex-col gap-3">
