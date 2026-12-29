@@ -262,7 +262,7 @@ test("a row of Files and how its search matches take a thumb", async () => {
   // What was open over it is still leaving.
   await waitFor(async () => (await phone.getByRole("dialog").count()) === 0, { message: "nothing over the list" });
   await add.tap();
-  await phone.getByRole("menuitem", { name: "New session" }).tap();
+  await phone.getByRole("menuitem", { name: "New tab" }).tap();
   await phone.getByRole("toolbar", { name: "Open" }).getByRole("button", { name: "Files" }).tap();
   const row = phone.getByRole("treeitem").first();
   await row.waitFor();

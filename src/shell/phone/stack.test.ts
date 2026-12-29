@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Tab } from "../../state/tabs";
-import { fateOf, LIST, moveTo, same, type Screen, type Step } from "./stack";
+import { fateOf, LIST, moveTo, nameOf, same, tookPlace, type Screen, type Step } from "./stack";
 
 const page = (key: string, inside: string | null = null, workspaceId = "w"): Screen => ({ on: "page", workspaceId, tab: { key } as Tab, inside: inside === null ? null : { id: inside, within: null } });
 const settings = (section: string | null, inside: string | null = null, workspace: string | null = null, path: string[] = []): Screen => ({ on: "settings", workspace, section, inside, path, errand: null });
@@ -54,6 +54,10 @@ describe("the way", () => {
   });
   it("puts what something became in its place", () => {
     expect(moveTo(way(LIST, page("place:services", "new")), page("place:services", "a"), "became")).toEqual({ to: "place" });
+    expect(moveTo(way(LIST, page("new")), page("files"), "became")).toEqual({ to: "place" });
+  });
+  it("goes back when what a new tab became is already the screen under it", () => {
+    expect(moveTo(way(LIST, page("files"), page("new")), page("files"), "became")).toEqual({ to: "back", step: 1 });
   });
 });
 
@@ -66,5 +70,21 @@ describe("a tab", () => {
   });
   it("is gone when only a new one is left", () => {
     expect(fateOf("a", tabs("a"), tabs("new"))).toEqual({ fate: "gone" });
+  });
+  it("names a new tab for the files, page or terminal that were already open and took its place", () => {
+    const before = [
+      { key: "files", kind: "files" },
+      { key: "terminal:old", kind: "terminal" },
+      { key: "new", kind: "new" },
+    ];
+    const now = [
+      { key: "terminal:old", kind: "terminal" },
+      { key: "files", kind: "files" },
+    ];
+    expect(nameOf("new", before, now, "files")).toBe("files");
+    expect(nameOf("terminal:old", before, now, "files")).toBeNull();
+    expect(tookPlace("new", "files", false)).toBe(true);
+    expect(tookPlace("new", "session", false)).toBe(false);
+    expect(tookPlace("new", "files", true)).toBe(false);
   });
 });

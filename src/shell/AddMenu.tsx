@@ -3,7 +3,6 @@ import { openNewWorkspace } from "../features/workspace/new/open";
 import { Icon } from "../kit/Icon";
 import { MenuItem, MenuLine, MenuPopup } from "../kit/Menu";
 import { Thing } from "../kit/Thing";
-import { useMedia } from "../kit/useMedia";
 import { matches, PHONE } from "../lib/media";
 import { endPeek } from "../state/frame";
 import { useCanMakeWorkspace } from "../state/machineCan";
@@ -21,7 +20,6 @@ function open(make: (workspaceId: string) => void) {
 /** What is made new most: a routine or a service is asked for from its own list. */
 export function AddMenu() {
   const makes = useCanMakeWorkspace();
-  const phone = useMedia(PHONE);
   return (
     <Menu.Root modal={false}>
       <Menu.Trigger
@@ -33,7 +31,7 @@ export function AddMenu() {
       </Menu.Trigger>
       <MenuPopup align="end">
         <MenuItem picture={<Thing name="chats" size={16} />} onClick={() => open(newSession)}>
-          {phone ? "New session" : "New tab"}
+          New tab
         </MenuItem>
         <MenuItem picture={<Thing name="bot" size={16} />} onClick={() => open(newBot)}>
           New bot

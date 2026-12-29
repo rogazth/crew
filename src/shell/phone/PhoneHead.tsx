@@ -8,7 +8,7 @@ import { openProfile } from "../../state/profiles";
 import { useSessions } from "../../state/sessions";
 import { activeTab, stripOf, useTabs } from "../../state/tabs";
 import { TabLead } from "../TabLead";
-import { newName, useTabNames } from "../tabNames";
+import { NEW_NAME, useTabNames } from "../tabNames";
 
 /** The row over what is open on a phone: the way back has its place in it (PhoneBack), and a page's title is under it. Only a chat has its name here. */
 export function PhoneHead({ workspaceId }: { workspaceId: string }) {
@@ -16,7 +16,7 @@ export function PhoneHead({ workspaceId }: { workspaceId: string }) {
   const [name] = useTabNames([tab]);
   return (
     <header className="win-strip phone-head">
-      {tab.kind === "new" && <span className="phone-title">{newName()}</span>}
+      {tab.kind === "new" && <span className="phone-title">{NEW_NAME}</span>}
       {tab.kind === "session" && (
         <>
           <ChatTitle workspaceId={workspaceId} sessionId={tab.sessionId} name={name!}>
@@ -25,7 +25,7 @@ export function PhoneHead({ workspaceId }: { workspaceId: string }) {
             </span>
             <span className="min-w-0 truncate">{name}</span>
           </ChatTitle>
-          <button type="button" aria-label="New session" className="phone-new" onClick={() => newSession(workspaceId)}>
+          <button type="button" aria-label="New tab" className="phone-new" onClick={() => newSession(workspaceId)}>
             <Icon name="plus" size={20} />
           </button>
         </>

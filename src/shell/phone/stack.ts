@@ -52,3 +52,22 @@ export function fateOf(key: string, before: readonly { key: string }[], now: rea
   const took = at >= 0 && now.length === before.length && there && there.key !== "new" && !before.some((tab) => tab.key === there.key);
   return took ? { fate: "became", as: there.key } : { fate: "gone" };
 }
+
+const TOOK_NEW = new Set(["files", "browser", "terminal"]);
+
+/** Files, a page or a terminal take a new tab's step once that tab is gone. */
+export function tookPlace(fromKey: string, toKind: string, newIsOpen: boolean): boolean {
+  return fromKey === "new" && !newIsOpen && TOOK_NEW.has(toKind);
+}
+
+/**
+ * What a tab is called after this change, when it became another. A new tab that files, a page or a terminal
+ * already open took the place of goes by that one: the strip is shorter, so `fateOf` does not see a swap.
+ */
+export function nameOf(key: string, before: readonly { key: string }[], now: readonly { key: string; kind?: string }[], active: string): string | null {
+  const { as } = fateOf(key, before, now);
+  if (as) return as;
+  if (!tookPlace(key, now.find((tab) => tab.key === active)?.kind ?? "", now.some((tab) => tab.key === "new"))) return null;
+  const open = now.find((tab) => tab.key === active);
+  return open && before.some((tab) => tab.key === open.key) ? open.key : null;
+}

@@ -35,7 +35,7 @@ const make = (id: string, thing: ThingName, short: string, does: Does, also = ""
 function made(id: string): Item[] {
   return [
     // What one is for is a chat, which is what its picture says.
-    make("tab", "chats", matches(PHONE) ? "Session" : "Tab", { go: (side) => goToNewTab(id, side) }, "new start session chat agent"),
+    make("tab", "chats", "Tab", { go: (side) => goToNewTab(id, side) }, "new start session chat agent"),
     make("bot", "bot", "Bot", { go: () => newBot(id) }, "agent assistant helper"),
     ...(matches(PHONE)
       ? []

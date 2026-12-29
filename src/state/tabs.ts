@@ -99,10 +99,23 @@ export function passed<T extends Keyed>(strip: Strip<T>, tab: T): Strip<T> {
   return { tabs, active: tab.key, trail: way.filter((key) => tabs.some((held) => held.key === key)) };
 }
 
-/** On a phone each is a screen over the last one, which stays as it was: nothing takes the place of another. */
+/** On a phone each is a screen over the last one, which stays as it was. Files, a page or a terminal opened from a new tab take that screen. */
 function stacked(strip: Strip, tab: Tab): Strip {
+  const open = openTabOf(strip);
+  if (open?.kind === "new" && (tab.kind === "files" || tab.kind === "browser" || tab.kind === "terminal")) {
+    // One that is open already is gone to, and the new tab is not left under it.
+    if (strip.tabs.some(({ key }) => key === tab.key)) return inPlace(strip, open, tab);
+    return opened(strip, tab);
+  }
   if (strip.tabs.some(({ key }) => key === tab.key)) return wentTo(strip, tab.key);
   return kept({ tabs: [...strip.tabs, tab], active: tab.key, trail: [...(strip.trail ?? []), strip.active] }, tab.key);
+}
+
+/** The new tab's place, for one of these that was already open somewhere in the pile. */
+function inPlace(strip: Strip, open: Tab, tab: Tab): Strip {
+  const rest = strip.tabs.filter((held) => held !== open && held.key !== tab.key);
+  const tabs = rest.toSpliced(Math.min(strip.tabs.indexOf(open), rest.length), 0, tab);
+  return { tabs, active: tab.key, trail: (strip.trail ?? []).filter((key) => tabs.some((held) => held.key === key)) };
 }
 
 /** The strip with that tab there to stay. */

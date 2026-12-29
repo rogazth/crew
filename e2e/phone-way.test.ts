@@ -87,7 +87,7 @@ test("a page whose code is still coming has its title", async () => {
     });
     await other.goto(phone.url());
     await other.getByRole("complementary", { name: "Sidebar" }).getByRole("button", { name: "New", exact: true }).tap();
-    await other.getByRole("menuitem", { name: "New session" }).tap();
+    await other.getByRole("menuitem", { name: "New tab" }).tap();
     await other.getByRole("toolbar", { name: "Open" }).getByRole("button", { name: "Files" }).tap();
     await other.getByRole("heading", { name: "Files", level: 1 }).waitFor();
     assert.ok(asked, "its code was asked for");
@@ -100,17 +100,15 @@ test("a page whose code is still coming has its title", async () => {
   }
 });
 
-test("a page takes the step of the drawer it was opened from", async () => {
+test("files take the place of the new tab they were opened from", async () => {
   await inSide("New");
-  await phone.getByRole("menuitem", { name: "New session" }).tap();
+  await phone.getByRole("menuitem", { name: "New tab" }).tap();
   await wayIs("list", "page new");
   await phone.getByRole("toolbar", { name: "Open" }).getByRole("button", { name: "Files" }).tap();
   await phone.getByRole("heading", { name: "Files", level: 1 }).waitFor();
   await phone.waitForTimeout(500);
   await photo("files");
-  assert.equal((await way()).length, 3);
-  await back();
-  await wayIs("list", "page new");
+  await wayIs("list", "page files");
   await back();
   await wayIs("list");
 });
