@@ -103,7 +103,7 @@ const sampled = () =>
     return { tops: [...tops], scrolls: [...scrolls], heights, open: [...open] };
   });
 /** Pressed in the page: a press by the test waits on frames, which a window that is not shown hardly draws. */
-const press = () => line().evaluate((one) => one.click());
+const press = () => line().evaluate((one) => (one as HTMLElement).click());
 const rest = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 test("it opens under its line onto all its steps, in a box of its own that is only a part of the chat, and the line does not move", async () => {
