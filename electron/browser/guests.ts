@@ -216,11 +216,21 @@ export function setMachines(machines: ReadonlyMap<string, Upstream | null>): Pro
   return machinesQueue;
 }
 
-/** The names of the person's other machines, and the addresses they are reached at. */
-let machinesNow: { names: ReadonlySet<string>; hosts: ReadonlySet<string> } = { names: new Set(), hosts: new Set() };
+/** The names of the person's other machines, and which is reached at each address that is not this computer's: over ssh, it is this one's end of the tunnel. */
+let machinesNow: { names: ReadonlySet<string>; hosts: ReadonlyMap<string, string> } = { names: new Set(), hosts: new Map() };
+/** Every name there was: a page of one that is not theirs any more does not become this computer's. */
+const machinesEver = new Set<string>();
+
+/** The other machine a host is. */
+function machineAt(host: string): string | null {
+  const alias = aliasOfHost(host);
+  return alias && machinesEver.has(alias) ? alias : (machinesNow.hosts.get(host) ?? null);
+}
 
 async function applyMachines(machines: ReadonlyMap<string, Upstream | null>): Promise<void> {
-  machinesNow = { names: new Set(machines.keys()), hosts: new Set([...machines.values()].flatMap((at) => (at ? at.host.toLowerCase() : []))) };
+  const hosts = [...machines].flatMap(([alias, at]) => (at && !isPlainLoopback(at.host) ? [[at.host.toLowerCase(), alias] as const] : []));
+  machinesNow = { names: new Set(machines.keys()), hosts: new Map(hosts) };
+  for (const alias of machines.keys()) machinesEver.add(alias);
   hookLogin();
   const sessions = [pageSession(partitionFor()), pageSession(partitionFor(true))];
   if (machines.size === 0) {
@@ -320,8 +330,9 @@ function localNetwork(ses: Session, partition: string): LocalNetwork {
       const { hostname, protocol } = new URL(url);
       // Only a plain-HTTP request for `localhost` tells the relay whose it is.
       const alias = aliasOfHost(hostname) ?? (protocol === "http:" && isPlainLoopback(hostname) ? machineOf(webContentsId) : null);
-      return alias && machinesNow.names.has(alias) ? alias : null;
+      return alias && machinesNow.names.has(alias) ? alias : (machinesNow.hosts.get(hostname) ?? null);
     },
+    machineAt,
     allows: (request, reach) => allowsReach(request, reach, partition),
   });
   networks.set(partition, network);

@@ -5,6 +5,7 @@ import { isNearer, spaceOfAddress, spaceOfHost, type Space } from "../../src/lib
  * A page from the web does not reach what runs on this computer, on the person's other machines or on their network, unless they let it.
  * Chromium's own rule for it is not in Electron, and that a page can't read an answer does not keep it from asking: so every request is
  * looked at before it goes. Going to an address is not reaching it from a page: it shows, and sign-ins come back that way.
+ * A page of another machine is the person's own to that machine alone: to this computer and to the network it is one from the web.
  */
 
 /** How long a name is taken to be where it was found. Chromium holds its addresses for longer, so this rarely asks a server. */
@@ -99,6 +100,8 @@ type Rules = {
   pageUrl: (request: Going) => string | null;
   /** The machine whose `localhost` it means, if not this computer's. */
   machineOf: (request: Going) => string | null;
+  /** The other machine of the person's that a host is, also once it is no longer theirs. */
+  machineAt: (host: string) => string | null;
   /** What the person said, or says now. Null: nobody answered. */
   allows: (request: Going, reach: Reach) => Promise<{ allow: boolean; kept: boolean } | null>;
 };
@@ -109,7 +112,7 @@ export class LocalNetwork {
   /** Refused, this once, until the page goes: some ask again each second. */
   private readonly refused = new Map<number, Set<string>>();
   /** Where main's own requests set out to, as a site's icon, by their id: one that is sent on to somewhere nearer is stopped. */
-  private readonly ours = new Map<number, Promise<Space>>();
+  private readonly ours = new Map<number, { space: Promise<Space>; machine: string | null }>();
 
   private readonly rules: Rules;
 
@@ -130,16 +133,18 @@ export class LocalNetwork {
     const asker = askerOf(request, this.rules.pageUrl(request));
     if (!asker) return request.webContentsId === undefined ? this.mayOurs(request.id, host) : Promise.resolve(false);
     const from = hostOf(asker)!;
-    if (from === host && spaceOfHost(host)) return true;
-    if (spaceOfHost(from) === "own") return true;
+    const theirs = this.rules.machineAt(from);
+    if (!theirs && ((from === host && spaceOfHost(host)) || spaceOfHost(from) === "own")) return true;
     const to = places.of(host);
-    return to === "web" ? true : this.weigh(request, asker, from, to);
+    return to === "web" || (theirs && theirs === this.rules.machineOf(request)) ? true : this.weigh(request, asker, theirs ? null : from, to);
   }
 
   /** Whether what a page names, as its icon, is no nearer than the page. */
   async isWithin(url: string, page: string): Promise<boolean> {
     const [host, from] = [hostOf(url), hostOf(page)];
     if (!host || !from) return !host;
+    const theirs = this.rules.machineAt(from);
+    if (theirs) return this.rules.machineAt(host) === theirs || (await this.rules.places.of(host)) === "web";
     return !isNearer(await this.rules.places.of(host), await this.rules.places.ofPage(from));
   }
 
@@ -149,9 +154,10 @@ export class LocalNetwork {
     this.refused.delete(NO_PAGE);
   }
 
-  private async weigh(request: Going, origin: string, from: string, to: Space | Promise<Space>): Promise<boolean> {
+  /** `from` is null for a page that is as far as one can be. */
+  private async weigh(request: Going, origin: string, from: string | null, to: Space | Promise<Space>): Promise<boolean> {
     const space = await to;
-    if (!isNearer(space, await this.rules.places.ofPage(from))) return true;
+    if (!isNearer(space, from === null ? "web" : await this.rules.places.ofPage(from))) return true;
     const machine = space === "own" ? this.rules.machineOf(request) : null;
     const kind: SitePermission = space === "home" ? "local-network" : machine ? "machine-apps" : "local-apps";
     const page = request.webContentsId ?? NO_PAGE;
@@ -169,9 +175,10 @@ export class LocalNetwork {
   }
 
   private async mayOurs(id: number, host: string): Promise<boolean> {
-    const to = Promise.resolve(this.rules.places.of(host));
+    const to = { space: Promise.resolve(this.rules.places.of(host)), machine: this.rules.machineAt(host) };
     const first = this.ours.get(id);
     if (!first) keep(this.ours, id, to);
-    return !first || !isNearer(await to, await first);
+    if (!first || (first.machine && first.machine === to.machine)) return true;
+    return !isNearer(await to.space, first.machine ? "web" : await first.space);
   }
 }

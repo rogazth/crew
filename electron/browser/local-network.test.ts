@@ -8,6 +8,9 @@ let asked: Reach[];
 let answer: { allow: boolean; kept: boolean } | null;
 let network: LocalNetwork;
 let id = 0;
+/** A tab of a workspace that is on the machine called devbox. */
+const DEVBOX = 8;
+const machineAt = (host: string) => (host === "100.65.1.1" ? "devbox" : (/^(devbox|falcon)\.localhost$/.exec(host)?.[1] ?? null));
 
 beforeEach(() => {
   moved = {};
@@ -17,7 +20,9 @@ beforeEach(() => {
   network = new LocalNetwork({
     places: new Places(async (host) => moved[host] ?? dns[host] ?? [], (host) => host === "100.65.1.1", () => time),
     pageUrl: ({ webContentsId }) => (webContentsId === undefined ? null : "https://shop.com/cart"),
-    machineOf: ({ url }) => (new URL(url).hostname === "devbox.localhost" ? "devbox" : null),
+    // As the relay does: plain HTTP to `localhost` says whose it is, and nothing else does.
+    machineOf: ({ url, webContentsId }) => (webContentsId === DEVBOX && new URL(url).host === "localhost:5000" && url.startsWith("http:") ? "devbox" : machineAt(new URL(url).hostname)),
+    machineAt,
     allows: async (_, reach) => (asked.push(reach), answer),
   });
 });
@@ -84,12 +89,41 @@ describe("a page from the web", () => {
   });
 });
 
-it("lets this computer's own pages, and the person's machines', reach what they want", async () => {
-  for (const page of ["http://localhost:3000", "http://devbox.localhost:5173", "http://127.0.0.1:1", "http://app.test", "http://100.65.1.1:5173"]) {
+it("lets this computer's own pages reach what they want", async () => {
+  for (const page of ["http://localhost:3000", "http://app.localhost:5173", "http://127.0.0.1:1", "http://app.test"]) {
     expect([page, await from(page, "http://localhost:8080/api")]).toEqual([page, true]);
     expect([page, await from(page, "http://192.168.1.1/")]).toEqual([page, true]);
   }
   expect(asked).toEqual([]);
+});
+
+describe("a page of another machine", () => {
+  const pages = ["http://devbox.localhost:5173", "http://100.65.1.1:5173"];
+  it("reaches that machine, by whatever name", async () => {
+    for (const page of pages) for (const url of ["ws://devbox.localhost:5173/", "http://devbox.localhost:8080/api", "http://localhost:5000/api", "http://100.65.1.1/", "https://cdn.net/x.js"]) expect([page, url, await from(page, url, { webContentsId: DEVBOX })]).toEqual([page, url, true]);
+    expect(asked).toEqual([]);
+  });
+
+  it("is asked about for this computer, the network and the other machines, as one from the web", async () => {
+    for (const origin of pages) {
+      asked = [];
+      for (const url of ["ws://localhost:5000/", "ws://127.0.0.1:9000/", "https://localhost:5000/", "http://127.0.0.1.nip.io/", "http://192.168.1.1/", "http://100.70.1.1/", "http://falcon.localhost/"]) expect([url, await from(origin, url, { webContentsId: DEVBOX })]).toEqual([url, false]);
+      const own = { origin, kind: "local-apps", machine: null };
+      const home = { origin, kind: "local-network", machine: null };
+      expect(asked).toEqual([own, own, own, own, home, home, { origin, kind: "machine-apps", machine: "falcon" }]);
+    }
+  });
+
+  it("does not send main there either", async () => {
+    const page = "http://devbox.localhost:5173/";
+    expect(await network.isWithin("http://devbox.localhost:5173/x.png", page)).toBe(true);
+    expect(await network.isWithin("https://cdn.net/x.png", page)).toBe(true);
+    for (const url of ["http://localhost:1/x.png", "http://192.168.1.1/x.png", "http://falcon.localhost/x.png"]) expect(await network.isWithin(url, page)).toBe(false);
+    const ours = { webContentsId: undefined, id: 902 };
+    expect(await from(undefined, "http://devbox.localhost/x", ours)).toBe(true);
+    expect(await from(undefined, "http://devbox.localhost/y", ours)).toBe(true);
+    expect(await from(undefined, "http://localhost:1/x", ours)).toBe(false);
+  });
 });
 
 it("asks for a page of the network that reaches this computer, not for one that stays in it", async () => {

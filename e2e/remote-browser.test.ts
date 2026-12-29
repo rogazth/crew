@@ -72,8 +72,17 @@ test("its pages open the machine's localhost, sockets, code and workers too, and
     await goTo(crew, `localhost:${dev.port}/asks`);
     await stripIs(crew, "[it answered]");
 
-    await remote.stop();
+    // To this computer it is as a page of the web: a socket to `localhost` would come out here, since only plain HTTP says whose it is.
     const asks = `http://devbox.localhost:${dev.port}/asks`;
+    const socket = (host: string) => inPage<string>(crew, asks, `new Promise((done) => { const live = new WebSocket("ws://${host}:${dev.port}/live"); live.onerror = () => done("no"); live.onopen = () => done("yes"); })`);
+    assert.equal(await socket("devbox.localhost"), "yes");
+    const out = socket("localhost");
+    const card = over(crew).getByRole("dialog").filter({ hasText: "wants to reach apps running on this machine" });
+    await card.getByRole("button", { name: "Block" }).click();
+    assert.equal(await out, "no");
+    assert.equal(await socket("127.0.0.1"), "no");
+
+    await remote.stop();
     await inPage(crew, asks, "ask()");
     await stripIs(crew, "[it failed]");
     await goTo(crew, `localhost:${dev.port}/while-gone`);
