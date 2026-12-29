@@ -3,7 +3,9 @@ import { Button } from "../../kit/Button";
 import { Dialog, DialogTitle } from "../../kit/Dialog";
 import { Empty } from "../../kit/Empty";
 import { Icon } from "../../kit/Icon";
+import { useMedia } from "../../kit/useMedia";
 import { Waiting } from "../../kit/Waiting";
+import { PHONE } from "../../lib/media";
 import { isTaken } from "../../lib/newBot";
 import { useUnlistedChat } from "../../state/chatMachine";
 import { wakeMachines } from "../../state/machines";
@@ -32,6 +34,9 @@ export default function BotDialog({ open, profile }: { open: boolean; profile: P
   const { edit, locked } = useFaceEdit(profile);
   const { page, lands } = useFacePage(open, main && profile.facing && !locked);
   const leaveFace = () => changeProfile({ facing: false });
+  const phone = useMedia(PHONE);
+  // On a phone what is inside it has only its own title and the way back.
+  const inside = phone && known !== undefined && at !== "all";
   return (
     <Dialog
       open={open}
@@ -39,7 +44,8 @@ export default function BotDialog({ open, profile }: { open: boolean; profile: P
       width={480}
       tall={580}
       steady
-      head={page ? <FaceHead {...edit} onBack={leaveFace} /> : <DialogTitle>{name.is ?? "Bot"}</DialogTitle>}
+      head={page ? <FaceHead {...edit} onBack={leaveFace} /> : inside ? null : <DialogTitle>{name.is ?? "Bot"}</DialogTitle>}
+      unmarked={inside}
       foot={null}
       onLeave={(escape) => (!escape ? closeProfile() : page ? leaveFace() : stepBack())}
       asks={{ on: profile.asking !== null, question: "Discard changes?", onStay: stayInProfile, onDiscard: discardInProfile }}
