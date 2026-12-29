@@ -27,6 +27,31 @@ const chip = () => page().locator(".deck-chip:not([data-gone])");
 const sheet = () => crew.window.getByRole("dialog", { name: "Subagents" });
 const names = () => sheet().locator("[data-mate]").evaluateAll((rows) => rows.map((row) => (row as HTMLElement).title));
 const says = (words: string) => waitFor(async () => (await chip().count()) === 1 && (await chip().getAttribute("aria-label")) === words, { message: `the tray says "${words}"` });
+/** The words have gone to where they belong. A light three words wide, or a move that did not come back, leaves a word of room before "working". */
+const sits = async () => {
+  await chip().evaluate((one) => Promise.all(one.getAnimations({ subtree: true }).flatMap((move) => (move.effect?.getTiming().iterations === Infinity ? [] : [move.finished.catch(() => {})]))));
+  const got = await chip().locator(".deck-words").evaluate((row) => {
+    const words = [...row.querySelectorAll<HTMLElement>("[data-word]")];
+    const gap = parseFloat(getComputedStyle(row).columnGap || getComputedStyle(row).gap) || 0;
+    return words.map((word, i) => {
+      const light = word.querySelector(".talk-light");
+      const held = light?.querySelector(":scope > span:not(.talk-light-size) > span");
+      const range = document.createRange();
+      range.selectNodeContents(held ?? word);
+      const text = range.getBoundingClientRect();
+      const before = i === 0 ? text.left : words[i - 1]!.getBoundingClientRect().right;
+      return { lead: text.left - before, gap, transform: getComputedStyle(word).transform, box: light ? light.getBoundingClientRect().width : null, wide: held ? text.width : null, shift: held ? text.left - light!.getBoundingClientRect().left : 0 };
+    });
+  });
+  for (const [i, one] of got.entries()) {
+    if (i > 0) assert.ok(Math.abs(one.lead - one.gap) <= 2, `a word stands apart: ${one.lead}, the gap is ${one.gap}`);
+    assert.ok(one.transform === "none" || one.transform === "matrix(1, 0, 0, 1, 0, 0)", `a move is still on a word: ${one.transform}`);
+    if (one.box !== null && one.wide !== null) {
+      assert.ok(Math.abs(one.box - one.wide) <= 1, `the light is the word: ${one.box} and ${one.wide}`);
+      assert.ok(Math.abs(one.shift) <= 1, `the word stays in its box: ${one.shift}`);
+    }
+  }
+};
 const cards = () => chip().locator("[data-card]:not([data-gone])").count();
 const children = async () => (await crew.request<Session[]>("session_list", { workspaceId: crew.workspaces[0]!.id })).filter(({ parentId }) => parentId === boss.session.id);
 const backToBoss = () => crew.window.getByRole("complementary", { name: "Sidebar" }).getByRole("button", { name: "Planner" }).first().click();
@@ -64,17 +89,7 @@ test("one alone is said without its name, and opens as the chat it is", async ()
   await start("The one with a name that would never fit in the middle of a sentence");
   await says("1 agent working");
   assert.equal(await cards(), 1);
-  // The light is the word. A margin in percent would make the box three words wide in WebKit.
-  const light = await chip().locator(".talk-light").evaluate((one) => {
-    const held = one.querySelector(":scope > span > span")!;
-    const range = document.createRange();
-    range.selectNodeContents(held);
-    const word = range.getBoundingClientRect();
-    const box = one.getBoundingClientRect();
-    return { box: box.width, word: word.width, shift: word.left - box.left };
-  });
-  assert.ok(Math.abs(light.box - light.word) <= 1, `the light is the word: ${light.box} and ${light.word}`);
-  assert.ok(Math.abs(light.shift) <= 1, `the word stays in its box: ${light.shift}`);
+  await sits();
   await shot("equipo-1");
   await chip().click();
   await crew.window.getByRole("tab", { name: /^The one with a name/, selected: true }).waitFor();
@@ -86,10 +101,12 @@ test("three cards at most stand for them all, and one that asks waits as quietly
   await start("Two");
   await start("Three");
   await says("3 agents working");
+  await sits();
   await shot("equipo-3");
   await start("Four");
   await tell(await startDone("Asks"), "ask");
   await says("4 working, 1 waiting");
+  await sits();
   assert.equal(await cards(), 3);
   assert.equal(await chip().getByText("Asks").count(), 0);
   await picturesOf(crew, "equipo-5");
@@ -185,6 +202,7 @@ test("one that comes enters the open sheet, one that ends leaves it, and the res
   await waitFor(async () => (await names()).length === before.length, { message: "it left" });
   assert.deepEqual(await names(), [...before.filter((name) => name !== "Two"), "Late"]);
   await says("4 working, 1 waiting");
+  await sits();
 });
 
 test("one that fails says so in the sheet and nowhere else, until it is at work again", async () => {
@@ -207,6 +225,7 @@ test("one that fails says so in the sheet and nowhere else, until it is at work 
 test("twelve: the same three cards, and a list that scrolls", async () => {
   for (let n = 6; n <= 12; n++) await start(`Mate ${n}`);
   await says("11 working, 1 waiting");
+  await sits();
   assert.equal(await cards(), 3);
   assert.equal((await names()).length, 12);
   // Each opens its place as it comes.
@@ -271,6 +290,7 @@ test("pressed, who asks opens as the chat it is, where what it asked of its star
   assert.equal(await page().getByRole("button", { name: /^(Allow|Deny)$/ }).count(), 0);
   await stop((await children()).find(({ name }) => name === "Asks")!);
   await says("11 agents working");
+  await sits();
 });
 
 test("with less motion asked for, it opens and closes at once", async () => {

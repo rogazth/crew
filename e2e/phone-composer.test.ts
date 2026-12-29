@@ -140,14 +140,17 @@ const tray = () =>
       }
     const more = row?.querySelector(".apps-more")?.getBoundingClientRect();
     const lightEl = document.querySelector(".win-main .write-tray .talk-light");
-    let light: { box: number; word: number; shift: number } | null = null;
+    let light: { box: number; word: number; shift: number; lead: number | null; gap: number; move: string } | null = null;
     if (lightEl && getComputedStyle(lightEl).display !== "none" && lightEl.getClientRects().length > 0) {
-      const held = lightEl.querySelector(":scope > span > span")!;
+      const held = lightEl.querySelector(":scope > span:not(.talk-light-size) > span")!;
       const range = document.createRange();
       range.selectNodeContents(held);
       const text = range.getBoundingClientRect();
       const box = lightEl.getBoundingClientRect();
-      light = { box: box.width, word: text.width, shift: text.left - box.left };
+      const line = lightEl.closest("[data-word]");
+      const before = line?.previousElementSibling?.getBoundingClientRect().right;
+      const gap = line ? parseFloat(getComputedStyle(line.parentElement!).columnGap || getComputedStyle(line.parentElement!).gap) || 0 : 0;
+      light = { box: box.width, word: text.width, shift: text.left - box.left, lead: before === undefined ? null : text.left - before, gap, move: line ? getComputedStyle(line).transform : "none" };
     }
     return {
       apps: wordBox.width > 8 && wordBox.left >= chipBox.left - 0.5 && wordBox.right <= chipBox.right + 0.5,
@@ -197,6 +200,7 @@ test("logos sit side by side under the composer, and the light is as wide as wor
     await says(phrase);
     await phone.setViewportSize({ width, height: 844 });
     await chip.waitFor();
+    await phone.locator(".win-main .deck-chip").evaluate((one) => Promise.all(one.getAnimations({ subtree: true }).flatMap((move) => (move.effect?.getTiming().iterations === Infinity ? [] : [move.finished.catch(() => {})]))));
     await waitFor(async () => (await phone.locator(".win-main .apps-logo").count()) >= 2, { message: "the logos are there" });
     const now = await tray();
     assert.equal(now.past, 0, `at ${width}px nothing of the tray is past the composer (${phrase})`);
@@ -210,6 +214,8 @@ test("logos sit side by side under the composer, and the light is as wide as wor
     if (now.light) {
       assert.ok(Math.abs(now.light.box - now.light.word) <= 1, `at ${width}px the light is the word: ${now.light.box} and ${now.light.word} (${phrase})`);
       assert.ok(Math.abs(now.light.shift) <= 1, `at ${width}px the word stays in its box: ${now.light.shift} (${phrase})`);
+      if (now.light.lead !== null) assert.ok(Math.abs(now.light.lead - now.light.gap) <= 2, `at ${width}px working stands apart: ${now.light.lead}, the gap is ${now.light.gap} (${phrase})`);
+      assert.ok(now.light.move === "none" || now.light.move === "matrix(1, 0, 0, 1, 0, 0)", `at ${width}px a move is still on working (${phrase})`);
     }
     if (shots && phrase === "2 agents working" && (width === 393 || width === 1280)) {
       const bar = phone.locator(".win-main .composer");
