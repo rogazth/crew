@@ -1203,6 +1203,7 @@ impl TurnHost {
                 input: Some(ask.input),
                 always: ask.always,
                 remember: ask.remember,
+                subagent: None,
             },
         );
         self.child_asks(session_id, asked);

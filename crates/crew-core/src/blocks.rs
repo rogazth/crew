@@ -62,7 +62,10 @@ pub fn parse_blocks(raw: Option<&str>) -> Vec<Block> {
 pub fn is_open(block: &Block) -> bool {
     match block.role {
         BlockRole::Tool => block.tool.as_ref().is_some_and(|tool| tool.status == ToolStatus::Pending),
-        BlockRole::Approval => block.approval.as_ref().is_some_and(|approval| approval.decided.is_none()),
+        // A subagent's card waits while its chat goes on under it.
+        BlockRole::Approval => {
+            block.approval.as_ref().is_some_and(|approval| approval.decided.is_none() && approval.subagent.is_none())
+        }
         BlockRole::Question => {
             block.question.as_ref().is_some_and(|question| question.answers.is_none() && question.dismissed != Some(true))
         }
@@ -109,7 +112,8 @@ fn settle_turn_in(blocks: &mut [Block], tools: ToolStatus) {
             }
         }
         if let Some(approval) = block.approval.as_mut() {
-            if approval.decided.is_none() {
+            // A subagent's waits past the turn that asked for it.
+            if approval.decided.is_none() && approval.subagent.is_none() {
                 approval.decided = Some(ApprovalDecision::Deny);
             }
         }
@@ -242,10 +246,10 @@ pub fn apply_event_in(blocks: &mut Vec<Block>, event: HarnessEvent) {
                 }
             }
         }
-        HarnessEvent::ApprovalRequested { request_id, name, title, input, always, remember } => {
+        HarnessEvent::ApprovalRequested { request_id, name, title, input, always, remember, subagent } => {
             settle_streaming_in(blocks);
             let mut card = new_block(BlockRole::Approval, title);
-            card.approval = Some(BlockApproval { request_id, name, input, decided: None, always, remember });
+            card.approval = Some(BlockApproval { request_id, name, input, decided: None, always, remember, subagent });
             blocks.push(card);
         }
         HarnessEvent::ApprovalResolved { request_id, decision } => {
@@ -947,6 +951,7 @@ mod tests {
                     input: Some(json!({ "command": "npm run lint" })),
                     always: Some(false),
                     remember: None,
+                    subagent: None,
                 },
                 HarnessEvent::ApprovalResolved { request_id: 1, decision: ApprovalResolution::Always },
                 HarnessEvent::ToolStarted {
@@ -963,6 +968,29 @@ mod tests {
         assert_eq!(blocks[0].approval.as_ref().and_then(|row| row.decided.clone()), Some(ApprovalDecision::Always));
     }
 
+    /// A subagent's card in the chat above it waits past that chat's turn.
+    #[test]
+    fn a_subagents_card_outlives_the_turn() {
+        let card = |request_id, subagent| HarnessEvent::ApprovalRequested {
+            request_id,
+            name: "Bash".into(),
+            title: "npm run lint".into(),
+            input: None,
+            always: None,
+            remember: None,
+            subagent,
+        };
+        let who = crew_protocol::SubagentRef { id: "s1".into(), name: "Helper".into() };
+        let mut blocks = run(vec![card(1, None), card(2, Some(who)), HarnessEvent::TurnCompleted { usage: None }], vec![]);
+        let decided = |blocks: &[Block]| -> Vec<_> {
+            blocks.iter().filter_map(|block| block.approval.as_ref()).map(|card| card.decided.clone()).collect()
+        };
+        assert_eq!(decided(&blocks), [Some(ApprovalDecision::Deny), None]);
+        assert!(!blocks.iter().any(is_open), "it held the chat's transcript open");
+        blocks = run(vec![HarnessEvent::ApprovalResolved { request_id: 2, decision: ApprovalResolution::Allow }], blocks);
+        assert_eq!(decided(&blocks), [Some(ApprovalDecision::Deny), Some(ApprovalDecision::Allow)]);
+    }
+
     #[test]
     fn denied_approval_stays_its_own_row() {
         let blocks = run(
@@ -974,6 +1002,7 @@ mod tests {
                     input: None,
                     always: None,
                     remember: None,
+                    subagent: None,
                 },
                 HarnessEvent::ApprovalResolved { request_id: 1, decision: ApprovalResolution::Deny },
                 HarnessEvent::ToolStarted {
@@ -1210,6 +1239,7 @@ mod tests {
                 input: None,
                 always: None,
                 remember: None,
+                subagent: None,
             },
             HarnessEvent::ApprovalResolved { request_id: 7, decision: ApprovalResolution::Allow },
             HarnessEvent::QuestionRequested { request_id: 8, questions: Vec::new() },
@@ -1308,6 +1338,7 @@ mod id_reuse_review {
                 input: None,
                 always: None,
                 remember: None,
+                subagent: None,
             },
             HarnessEvent::ApprovalResolved { request_id: 1, decision: ApprovalResolution::Deny },
             HarnessEvent::TurnCompleted { usage: None },
@@ -1319,6 +1350,7 @@ mod id_reuse_review {
                 input: None,
                 always: None,
                 remember: None,
+                subagent: None,
             },
             HarnessEvent::ApprovalResolved { request_id: 1, decision: ApprovalResolution::Allow },
         ];

@@ -6348,6 +6348,7 @@ impl TurnHost {
                 input: Some(Value::Object(control.input.clone())),
                 always: always.is_empty().then_some(false),
                 remember: remembered(&always),
+                subagent: None,
             },
         );
         self.child_asks(&session_id, asked);

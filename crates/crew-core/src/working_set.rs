@@ -836,6 +836,7 @@ mod tests {
             decided: Some(ApprovalDecision::Deny),
             always: None,
             remember: None,
+            subagent: None,
         });
         let long = vec![
             named("Bash", ToolStatus::Completed),

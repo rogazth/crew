@@ -318,7 +318,12 @@ always?: boolean,
 /**
  * What "Always" would allow; absent when that is not known.
  */
-remember?: ApprovalRemember, };
+remember?: ApprovalRemember, 
+/**
+ * The subagent it is for: the chat at its top asks the user, on a card in
+ * that chat. It outlives the chat's turn, and is answered once.
+ */
+subagent?: SubagentRef, };
 
 /**
  * A card in the chat: a change the agent asks the user to confirm. The
@@ -1196,7 +1201,11 @@ output?: string, background?: boolean, } | { "type": "approval.requested", reque
 /**
  * `false` when there is no rule to remember, so the card offers no "Always allow".
  */
-always?: boolean, remember?: ApprovalRemember, } | { "type": "approval.resolved", requestId: number, decision: ApprovalResolution, } | { "type": "question.requested", requestId: number, questions: Array<Question>, } | { "type": "question.resolved", requestId: number, answers: { [key in string]: string } | null, } | { "type": "context.updated", used: number, window?: number, autoCompactAt?: number, 
+always?: boolean, remember?: ApprovalRemember, 
+/**
+ * See `BlockApproval`.
+ */
+subagent?: SubagentRef, } | { "type": "approval.resolved", requestId: number, decision: ApprovalResolution, } | { "type": "question.requested", requestId: number, questions: Array<Question>, } | { "type": "question.resolved", requestId: number, answers: { [key in string]: string } | null, } | { "type": "context.updated", used: number, window?: number, autoCompactAt?: number, 
 /**
  * See [`ContextReading::stale`].
  */
@@ -2716,6 +2725,11 @@ export type SignIn = { state: string, authUrl: string, redirectUri: string, acco
  * The window gave up on a sign-in (the tab was closed).
  */
 export type SignInCancel = { state: string, };
+
+/**
+ * A subagent, by the id that opens its conversation.
+ */
+export type SubagentRef = { id: string, name: string, };
 
 /**
  * Where a subagent is. A background one outlives the call that started it,

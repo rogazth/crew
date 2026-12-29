@@ -638,6 +638,20 @@ pub struct BlockApproval {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub remember: Option<ApprovalRemember>,
+    /// The subagent it is for: the chat at its top asks the user, on a card in
+    /// that chat. It outlives the chat's turn, and is answered once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub subagent: Option<SubagentRef>,
+}
+
+/// A subagent, by the id that opens its conversation.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct SubagentRef {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
@@ -1035,6 +1049,10 @@ pub enum HarnessEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         remember: Option<ApprovalRemember>,
+        /// See `BlockApproval`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        subagent: Option<SubagentRef>,
     },
     #[serde(rename = "approval.resolved")]
     #[ts(rename = "approval.resolved")]

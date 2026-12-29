@@ -84,6 +84,7 @@ fn step(rng: &mut StdRng, n: usize) -> HarnessEvent {
             input: serde_json::from_value(serde_json::json!({"x": 1})).unwrap(),
             always: None,
             remember: None,
+            subagent: None,
         },
         13 => HarnessEvent::ApprovalResolved { request_id: n as u64 % 4, decision: ApprovalResolution::Allow },
         14 => HarnessEvent::SessionNote { message: format!("n{n}"), kind: Some(NoteKind::Note) },

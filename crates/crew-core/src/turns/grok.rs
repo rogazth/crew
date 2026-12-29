@@ -767,7 +767,15 @@ impl TurnHost {
         });
         self.transcripts.apply(
             session_id,
-            HarnessEvent::ApprovalRequested { request_id: ui_id, name, title, input: Some(input.clone()), always, remember },
+            HarnessEvent::ApprovalRequested {
+                request_id: ui_id,
+                name,
+                title,
+                input: Some(input.clone()),
+                always,
+                remember,
+                subagent: None,
+            },
         );
         self.child_asks(session_id, asked);
         let decision = rx.recv().unwrap_or(ApprovalResolution::Cancelled);

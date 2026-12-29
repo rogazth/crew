@@ -1078,7 +1078,15 @@ impl TurnHost {
         let remember = (always.is_none()).then(|| remembered(kind, &params, &input)).flatten();
         self.transcripts.apply(
             session_id,
-            HarnessEvent::ApprovalRequested { request_id: ui_id, name, title, input: Some(input), always, remember },
+            HarnessEvent::ApprovalRequested {
+                request_id: ui_id,
+                name,
+                title,
+                input: Some(input),
+                always,
+                remember,
+                subagent: None,
+            },
         );
         self.child_asks(session_id, asked);
         let decision = rx.recv().unwrap_or(ApprovalResolution::Cancelled);
