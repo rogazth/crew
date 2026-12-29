@@ -55,7 +55,7 @@ export default function Notifications() {
                     options={SOUNDS}
                     value={kind.sound}
                     disabled={!enabled || !kind.enabled}
-                    className="w-42 in-data-phone:w-28"
+                    className="w-42 in-data-phone:w-32"
                     onChange={(sound) => {
                       chooseKind(id, { sound });
                       playSound(sound, volume);
