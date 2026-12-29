@@ -1,10 +1,13 @@
 import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { useShallow } from "zustand/shallow";
 import { sayWordsShown } from "../../kit/ahead";
 import { IconButton } from "../../kit/IconButton";
 import { MarkdownWeb } from "../../kit/markdownWeb";
 import { useTap } from "../../kit/useTap";
 import { matches, PHONE } from "../../lib/media";
+import { askersOf, passesOn } from "../../state/arrange";
 import { useAccess } from "../../state/browserAccess";
+import { useMateAnswers } from "../../state/mateAsks";
 import { useSessions } from "../../state/sessions";
 import { chatOf, keepPlace, loadNewer, loadOlder, placeOf, showEnd, useChat } from "../../state/transcripts";
 import { AskSelected } from "./AskSelected";
@@ -18,6 +21,10 @@ import { Working } from "./Working";
 /** Leave to use the person's browser is not in the transcript, and comes with the first that is asked for. */
 const BrowserAsks = lazy(() => import("./ask/BrowserAsks"));
 const BrowserEnds = lazy(() => import("./ask/BrowserAsks").then(({ BrowserEnds }) => ({ default: BrowserEnds })));
+
+/** So does what its subagents need of the person. */
+const MateAsks = lazy(() => import("./ask/MateAsks"));
+const MateEnds = lazy(() => import("./ask/MateAsks").then(({ MateEnds }) => ({ default: MateEnds })));
 
 /**
  * The talk itself, in the place that scrolls. It draws a stretch of the rows, that gets longer as the reader comes near an end of it, and
@@ -41,6 +48,8 @@ function Stretch({ sessionId, visit }: { sessionId: string; visit: number }) {
   const bot = useSessions((state) => state.rows[sessionId]?.kind === "bot");
   const asked = useAccess((state) => state.asks.some(({ chats }) => chats.includes(sessionId)));
   const ends = useAccess((state) => state.ends[sessionId]);
+  const mates = useSessions(useShallow((state) => askersOf(state.rows, sessionId).filter((id) => id !== sessionId && passesOn(state.rows[id]!))));
+  const answered = useMateAnswers((state) => state[sessionId]);
   const [range, setRange] = useState(() => opening(rows, placeOf(sessionId)?.row ?? null, later));
   const [away, setAway] = useState(false);
   // With older ones to come over them, few words are at the foot, where they will be then. A chat that is all here starts at the top.
@@ -120,6 +129,11 @@ function Stretch({ sessionId, visit }: { sessionId: string; visit: number }) {
                   <BrowserEnds sessionId={sessionId} row={id} />
                 </Suspense>
               )}
+              {answered?.some(({ after }) => after === id) && (
+                <Suspense>
+                  <MateEnds sessionId={sessionId} row={id} />
+                </Suspense>
+              )}
             </TalkRow>
           ))}
           {atEnd && (
@@ -130,6 +144,11 @@ function Stretch({ sessionId, visit }: { sessionId: string; visit: number }) {
                 </Suspense>
               ) : (
                 <Working sessionId={sessionId} />
+              )}
+              {mates.length > 0 && (
+                <Suspense>
+                  <MateAsks sessionId={sessionId} ids={mates} />
+                </Suspense>
               )}
             </Outbox>
           )}

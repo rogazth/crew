@@ -4,7 +4,7 @@ import { browserHost } from "../lib/host";
 
 /**
  * An agent that waits for leave to use the person's browser. `envId`: the machine it is on. `by`: who asks, and hears the answer: main, which
- * keeps what the person allowed, or a crewd, whose session has not tried yet. `chats`: those it is shown in.
+ * keeps what the person allowed, or a crewd, whose session has not tried yet. `chats`: the one it is asked in, that of the session or of whoever is at the head of its line.
  */
 export type AccessAsk = {
   id: string;
@@ -26,6 +26,8 @@ export type AccessAsk = {
   /** It brings its own sign-in to the site. */
   signsIn: boolean;
   createdAt: number;
+  /** The chat its crewd says the person is in. */
+  askedIn?: string | undefined;
   chats: readonly string[];
 };
 export type AccessAnswer = "allow" | "any" | "deny";

@@ -1,5 +1,5 @@
 import { createStore, useStore, type StoreApi } from "zustand";
-import { applyEvent, awaitsUser, timeCall, type Block } from "../lib/blocks";
+import { applyEvent, awaitsUser, mateOf, timeCall, type Block } from "../lib/blocks";
 import { client } from "../lib/client";
 import { envOfSession, onConnected } from "../lib/client/registry";
 import type { MessagePage, SessionStatusEvent, TranscriptApply } from "../lib/protocol";
@@ -526,8 +526,12 @@ function hear({ sessionId, seq, event }: TranscriptApply) {
     entry.cards = entry.cards.filter((card) => card.confirm?.id !== event.confirmId);
     if (entry.apart) entry.apart = { ...entry.apart, blocks: applyEvent(entry.apart.blocks, event) };
   }
+  if (event.type === "approval.resolved") entry.cards = entry.cards.filter((card) => card.approval?.requestId !== event.requestId);
   schedule(entry);
 }
+
+/** A card heard as it came has another id than the page gives it. */
+const isSameCard = (a: Block, b: Block) => (b.confirm ? a.confirm?.id === b.confirm.id : a.approval?.requestId === b.approval?.requestId && mateOf(a)?.id === mateOf(b)?.id);
 
 /** At most one draw a frame: a turn sends a line a word. */
 function schedule(entry: Entry) {
@@ -545,7 +549,7 @@ function publish(entry: Entry) {
   const kind = useSessions.getState().rows[id]?.kind;
   // What goes on is at the end, which is not here. A row that may go on past what is here is not whole yet.
   const working = entry.working && !later;
-  const outside = later ? [] : entry.cards.filter((card) => !held.some((block) => block.confirm?.id === card.confirm?.id));
+  const outside = later ? [] : entry.cards.filter((card) => !held.some((block) => isSameCard(block, card)));
   const foot = later ? cleanFoot(held, kind === "bot") : held.length;
   const blocks = foot < held.length ? held.slice(0, foot) : outside.length ? [...held, ...outside] : held;
   const key = `${kind} ${working} ${later}`;
@@ -583,7 +587,11 @@ function isSilent(rows: readonly string[], row: ReadonlyMap<string, Row>, blocks
   if (last === undefined) return true;
   const block = blocks.get(last)!;
   // What was answered says nothing of what goes on, unless something else still waits.
-  if (row.get(last)!.kind === "ask") return !rows.slice(-WAITS_WITHIN).some((id) => awaitsUser(blocks.get(id)!));
+  if (row.get(last)!.kind === "ask") return !rows.slice(-WAITS_WITHIN).some((id) => {
+      const ask = blocks.get(id)!;
+      // It goes on while one of its subagents waits.
+      return awaitsUser(ask) && !mateOf(ask);
+    });
   return row.get(last)!.kind === "said" && (block.role === "user" || !block.streaming);
 }
 

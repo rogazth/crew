@@ -118,11 +118,18 @@ test("the person's own pages: it hears how many there are and no more, until it 
   await agent.end();
 });
 
-test("one that was started by another is asked in both chats, and answered in either", async () => {
+test("one that was started by another is asked for in that one's chat, and not in its own", async () => {
   const lead = await agentAtWork(crew, { name: "Lead", autonomy: "auto" });
   const started = await lead.crew("sessions", "delegate", "--model", "claude-sonnet-5-5", "--effort", "low", "--name", "Helper", "--", `!sh '${lead.script("tabs", "open", at("/helper"), "--browser", "user")}'`);
   assert.ok(started.ok, started.text);
   await askOf(crew, "Helper").getByText("Lead", { exact: true }).waitFor();
+  const tab = (name: string) => crew.window.getByRole("tablist", { name: "Tabs", exact: true }).getByRole("tab", { name, exact: true });
+  await crew.window.locator(".deck-chip:not([data-gone])").click();
+  await tab("Helper").and(crew.window.locator("[aria-selected=true]")).waitFor();
+  await log().waitFor();
+  assert.equal(await askOf(crew, "Helper").count(), 0, "a subagent asks nothing of the person");
+  await tab("Lead").click();
+  await askOf(crew, "Helper").waitFor();
   // Its own too, at the same time.
   const own = lead.crew("tabs", "open", at("/lead"), "--browser", "user");
   await askOf(crew, "Lead").waitFor();

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button } from "../../../kit/Button";
 import { Checkbox } from "../../../kit/Checkbox";
 import { LEAVE_LASTS } from "../../../lib/browser/bridge";
@@ -13,6 +13,7 @@ import { toWriter } from "../toWriter";
 import { Answered } from "./Answered";
 import { AskBody } from "./AskBody";
 import { AskCard } from "./AskCard";
+import { useEarly } from "./useEarly";
 import "./ask.css";
 
 /** At the end of a chat: whoever in it waits to use the person's browser, their tabs and what they are signed in to. Several can at once. */
@@ -33,17 +34,6 @@ export default function BrowserAsks({ sessionId }: { sessionId: string }) {
         )}
       </div>
     ));
-}
-
-/** A press meant for what was there before the card, or for the card above it that has just gone, is no answer. */
-const EARLY_MS = 500;
-function useEarly(place: number): boolean {
-  const [ready, setReady] = useState<number | null>(null);
-  useEffect(() => {
-    const timer = setTimeout(() => setReady(place), EARLY_MS);
-    return () => clearTimeout(timer);
-  }, [place]);
-  return ready !== place;
 }
 
 /** What it was asked for: a site, whose pages it uses as the person, or to act on the page they are on. */

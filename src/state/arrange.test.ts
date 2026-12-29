@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Session } from "../lib/types";
-import { arrange, holdOrder, lightOf, lineOf, putAfter, sameList, trimList } from "./arrange";
+import { arrange, askersOf, holdOrder, lightOf, lineOf, putAfter, sameList, trimList } from "./arrange";
 
 const row = (id: string, over: Partial<Session> = {}) =>
   ({ id, workspaceId: "w", kind: "terminal", name: id, status: "idle", updatedAt: 0, ...over }) as Session;
@@ -9,6 +9,15 @@ describe("lightOf", () => {
   it("asks for the person before anything else", () => {
     expect(lightOf(row("a", { status: "working", pendingConfirms: 1 }))).toBe("asks");
     expect(lightOf(row("a", { status: "needs-input" }))).toBe("asks");
+  });
+
+  it("is at work while a subagent waits for whoever started it, and asks only for what that one may not decide", () => {
+    const child = (over: Partial<Session>) => lightOf(row("a", { kind: "child", parentId: "chat", ...over }));
+    const asked = (asksOf?: "user" | "parent") => ({ status: "needs-input" as const, lastEvent: { kind: "approval" as const, at: 1, cursor: 1, ...(asksOf && { asksOf }) } });
+    expect([child(asked()), child(asked("parent")), child(asked("user"))]).toEqual(["working", "working", "asks"]);
+    expect([child({ pendingConfirms: 1 }), child({ status: "working", asksBrowser: true })]).toEqual(["asks", "asks"]);
+    // One that was handed to the person is a chat of theirs.
+    expect(child({ ...asked("parent"), launchedBy: "chat" })).toBe("asks");
   });
 
   it("is unread past what the person saw, and quiet once they saw it", () => {
@@ -25,18 +34,36 @@ describe("arrange", () => {
     expect(sessions).toEqual(["s2", "s1"]);
   });
 
-  it("lights a chat for its subagents, however deep, and gives them no row", () => {
-    const { sessions, lights } = arrange([
-      row("chat", { status: "working" }),
-      row("child", { kind: "child", parentId: "chat" }),
-      row("grandchild", { kind: "child", parentId: "child", status: "needs-input" }),
-    ]);
+  const asking = (asksOf: "user" | "parent"): Partial<Session> => ({ status: "needs-input", lastEvent: { kind: "approval", at: 1, cursor: 1, asksOf } });
+  const line = (asksOf: "user" | "parent") => [row("chat", { status: "working" }), row("child", { kind: "child", parentId: "chat" }), row("grandchild", { kind: "child", parentId: "child", ...asking(asksOf) })];
+
+  it("lights a chat for what its subagents need of the person, however deep, and gives them no row", () => {
+    const { sessions, lights } = arrange(line("user"));
     expect(sessions).toEqual(["chat"]);
     expect(lights).toEqual({ chat: "asks" });
+    expect(arrange(line("parent")).lights).toEqual({ chat: "working" });
   });
 
-  it("does not call a chat unread for a subagent's news", () => {
-    expect(arrange([row("chat"), row("child", { kind: "child", parentId: "chat", status: "done" })]).lights).toEqual({});
+  it("knows who asks the person in a chat: itself first, and then who waits the longest", () => {
+    const byId = (...rows: Session[]) => Object.fromEntries(rows.map((one) => [one.id, one]));
+    expect(askersOf(byId(...line("user")), "chat")).toEqual(["grandchild"]);
+    expect(askersOf(byId(...line("user")), "child")).toEqual([]);
+    expect(askersOf(byId(...line("parent")), "chat")).toEqual([]);
+    const child = (id: string, updatedAt: number) => row(id, { kind: "child", parentId: "chat", updatedAt, ...asking("user") });
+    expect(askersOf(byId(child("late", 9), child("early", 2), row("chat", { status: "needs-input", updatedAt: 20 })), "chat")).toEqual(["chat", "early", "late"]);
+  });
+
+  it("leaves with its own light a subagent whose starter is gone: nobody else can answer it", () => {
+    const orphan = row("orphan", { kind: "child", parentId: "gone", ...asking("parent") });
+    expect(arrange([orphan]).lights).toEqual({ orphan: "asks" });
+    expect(askersOf({ orphan }, "orphan")).toEqual(["orphan"]);
+  });
+
+  it("does not call a chat unread for a subagent's news, nor stopped because one failed", () => {
+    const child = (status: Session["status"]) => row(`child ${status}`, { kind: "child", parentId: "chat", status });
+    expect(arrange([row("chat"), child("done"), child("error")]).lights).toEqual({});
+    expect(arrange([row("chat", { status: "working" }), child("error")]).lights).toEqual({ chat: "working" });
+    expect(arrange([row("chat", { status: "error" }), child("working")]).lights).toEqual({ chat: "stopped" });
   });
 
   it("lists a session handed to the person, and a subagent whose starter is gone", () => {

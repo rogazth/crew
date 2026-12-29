@@ -52,9 +52,10 @@ function useComing(workspaceId: string, now: number): string[] {
 /** What there is to say now, and of which cards nobody knows yet. */
 function useCards(workspaceId: string, now: number): { cards: Cards; unknown: readonly Kind[] } {
   const waiting = useSessions(
-    useShallow(({ rows }) =>
+    useShallow(({ rows, lights }) =>
       Object.values(rows)
-        .filter((row) => row.workspaceId === workspaceId && lightOf(row) === "asks" && !isHidden(row.id))
+        // Only the chats at the head of a line have a light: what a subagent needs of the person is asked there.
+        .filter((row) => row.workspaceId === workspaceId && lights[row.id] === "asks" && !isHidden(row.id))
         .toSorted((a, b) => a.updatedAt - b.updatedAt)
         .map(({ id }) => id),
     ),

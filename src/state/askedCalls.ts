@@ -1,4 +1,4 @@
-import type { Block } from "../lib/blocks";
+import { mateOf, type Block } from "../lib/blocks";
 
 /**
  * The call each permission was asked for, by the permission's id, where the call came first: Claude writes it out, and then it is asked
@@ -9,7 +9,7 @@ export function askedCalls(blocks: readonly Block[], alone: (call: Block) => boo
   const calls = new Map<string, Block>();
   const taken = new Set<string>();
   blocks.forEach((ask, at) => {
-    if (ask.role !== "approval") return;
+    if (ask.role !== "approval" || mateOf(ask)) return;
     // Several calls written at once are asked for one by one, so there may be others in between.
     for (let back = at - 1; back >= 0; back -= 1) {
       const block = blocks[back]!;

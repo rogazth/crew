@@ -1,4 +1,4 @@
-import { awaitsUser, type Block } from "../lib/blocks";
+import { awaitsUser, mateOf, type Block } from "../lib/blocks";
 import { couldBecomeNoReply, isNoReply } from "../lib/noReply";
 import { isQuietNote } from "../lib/quietNotes";
 import { isPerson } from "../lib/steps";
@@ -61,9 +61,9 @@ export type RowsOf = {
 const SHARE_TOOL = "SendUserFile";
 export const isShared = (block: Block) => block.tool?.name === SHARE_TOOL && (block.files?.length ?? 0) > 0;
 
-/** What waits, or waited, for the person. A permission that was given goes on as the call it was for, which keeps it. */
+/** What waits, or waited, for the person. A permission that was given goes on as the call it was for, which keeps it: that of a subagent is in its own chat. */
 const isAsk = (block: Block) => block.role === "question" || block.confirm !== undefined || block.approval !== undefined;
-const isGiven = (block: Block) => block.approval?.decided !== undefined && block.approval.decided !== "deny";
+const isGiven = (block: Block) => !mateOf(block) && block.approval?.decided !== undefined && block.approval.decided !== "deny";
 
 /** A call that has a line of its own: a letter that went, an agent that was started, something done to another session. */
 function isBeat(block: Block): boolean {

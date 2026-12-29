@@ -7,11 +7,11 @@ import { ASK_ICONS } from "./icons";
 import type { AskProps } from "./Permission";
 
 /** A change an agent asked for, that is made only if the person says so. */
-export function Change({ sessionId, block, problem, onReply }: AskProps & { sessionId: string }) {
+export function Change({ sessionId, block, problem, onReply, card }: AskProps & { sessionId: string }) {
   const confirm = block.confirm!;
   const { kind, title, line, body, facts, prose, keep, make } = changeView(confirm);
   return (
-    <AskCard icon={ASK_ICONS[kind]} title={title} line={line} problem={problem} no={{ word: keep, act: () => onReply({ apply: false }) }} yes={{ word: make, act: () => onReply({ apply: true }) }}>
+    <AskCard {...card} icon={ASK_ICONS[kind]} title={title} line={line} problem={problem} no={{ word: keep, act: () => onReply({ apply: false }) }} yes={{ word: make, act: () => onReply({ apply: true }) }}>
       {confirm.image ? <Picture sessionId={sessionId} path={confirm.image} /> : <AskBody kind={kind} body={body} facts={facts} prose={prose} />}
     </AskCard>
   );

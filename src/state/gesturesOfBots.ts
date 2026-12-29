@@ -122,12 +122,12 @@ function followOpening() {
 function followAccess() {
   const since = Date.now();
   useAccess.subscribe(({ asks, ends }, before) => {
-    if (asks !== before.asks) for (const ask of asks) if (ask.createdAt >= since && !before.asks.some(({ id }) => id === ask.id)) tell(ask.sessionId, "asks");
+    if (asks !== before.asks) for (const ask of asks) if (ask.createdAt >= since && !before.asks.some(({ id }) => id === ask.id)) tell(ask.chats[0]!, "asks");
     if (ends === before.ends) return;
     for (const ask of before.asks) {
       if (asks.some(({ id }) => id === ask.id)) continue;
       const end = Object.values(ends).flat().find((one) => one.ask.id === ask.id);
-      if (end && end.said !== "gone") tell(ask.sessionId, end.said === "deny" ? "refused" : "answered");
+      if (end && end.said !== "gone") tell(ask.chats[0]!, end.said === "deny" ? "refused" : "answered");
     }
   });
 }

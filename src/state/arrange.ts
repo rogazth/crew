@@ -7,8 +7,18 @@ export type Light = "asks" | "stopped" | "working" | "unread";
 
 const LOUDEST: readonly Light[] = ["asks", "stopped", "working", "unread"];
 
-export function lightOf(session: Session): Light | null {
-  if (session.status === "needs-input" || (session.pendingConfirms ?? 0) > 0 || session.asksBrowser) return "asks";
+/** Whether it waits for an answer, whoever is to give it. */
+export const waits = (session: Session): boolean => session.status === "needs-input" || (session.pendingConfirms ?? 0) > 0 || Boolean(session.asksBrowser);
+
+/**
+ * Whether what a subagent asks in words is the person's to answer. It asks whoever started it, who answers: what is left is only what that one
+ * may not decide. The person is asked for it in the chat at the head of its line.
+ */
+export const passesOn = (session: Session): boolean => (session.pendingConfirms ?? 0) > 0 || (session.status === "needs-input" && session.lastEvent?.asksOf === "user");
+
+/** `own`: it is the chat the person talks to, and not one that works for another. */
+export function lightOf(session: Session, own = !isSubagent(session)): Light | null {
+  if (waits(session)) return own || session.asksBrowser || passesOn(session) ? "asks" : "working";
   if (session.status === "error") return "stopped";
   if (session.status === "working" || session.status === "starting") return "working";
   if (session.status === "done" || (session.cursor ?? 0) > (session.userSeen ?? 0)) return "unread";
@@ -36,9 +46,10 @@ export function arrange(rows: readonly Session[]): Arranged {
   const sessions: Session[] = [];
 
   for (const row of rows) {
-    const shownIn = rowOf(row, byId);
-    const light = lightOf(row);
-    if (light && !(row !== shownIn && light === "unread")) {
+    const shownIn = headOf(row, (id) => byId.get(id));
+    const light = lightOf(row, shownIn === row);
+    // What a subagent finished, and that it failed, is for whoever started it.
+    if (light && (row === shownIn || light === "asks" || light === "working")) {
       const held = lights[shownIn.id];
       if (!held || LOUDEST.indexOf(light) < LOUDEST.indexOf(held)) lights[shownIn.id] = light;
     }
@@ -50,17 +61,25 @@ export function arrange(rows: readonly Session[]): Arranged {
   return { bots, sessions: sessions.map((row) => row.id), lights };
 }
 
-/** The row a session is shown in: its own, or for a subagent that of the chat at the head of its line, while there is one. */
-function rowOf(session: Session, byId: ReadonlyMap<string, Session>): Session {
+/** The chat a session answers in: its own, or for a subagent the one at the head of its line, while there is one. */
+export function headOf(session: Session, find: (id: string) => Session | undefined): Session {
   const seen = new Set<string>();
   let row = session;
   while (isSubagent(row) && !seen.has(row.id)) {
     seen.add(row.id);
-    const parent = byId.get(row.parentId!);
+    const parent = find(row.parentId!);
     if (!parent) break;
     row = parent;
   }
   return row;
+}
+
+/** Whoever asks the person something in a chat: the chat itself first, and then the subagents under it, from the one that waits the longest. */
+export function askersOf(rows: Readonly<Record<string, Session>>, chat: string): string[] {
+  return Object.values(rows)
+    .filter((row) => waits(row) && headOf(row, (id) => rows[id]).id === chat && lightOf(row, row.id === chat) === "asks")
+    .sort((a, b) => Number(b.id === chat) - Number(a.id === chat) || a.updatedAt - b.updatedAt || a.id.localeCompare(b.id))
+    .map(({ id }) => id);
 }
 
 /** `next`, or `held` when both say the same, so whoever reads it does not draw again. */

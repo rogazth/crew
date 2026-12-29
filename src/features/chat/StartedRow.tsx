@@ -58,4 +58,4 @@ function Came({ id }: { id: string }) {
     </button>
   );
 }
-const CAME = { asks: "text-info", stopped: "text-bad", working: "text-t3", done: "text-t3" };
+const CAME = { stopped: "text-bad", working: "text-t3", waiting: "text-t3", done: "text-t3" };

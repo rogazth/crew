@@ -1,7 +1,7 @@
 import { changeEnd, changeView } from "../../../lib/asks";
-import { answerSummary, type Block } from "../../../lib/blocks";
+import { answerSummary, mateOf, type Block } from "../../../lib/blocks";
 import { permissionView } from "../../../lib/permission";
-import { seen } from "../../../lib/seen";
+import { seen, seenInLine } from "../../../lib/seen";
 import type { Reply } from "../../../state/asks";
 
 /** How something that was asked ended. `ok`: it was allowed, answered or made. */
@@ -16,7 +16,9 @@ export function endOf(block: Block, mine: { reply: Reply; at: number } | null): 
   const at = mine?.at ?? block.at;
   if (approval) {
     const decision = approval.decided ?? (reply && "decision" in reply ? reply.decision : undefined);
-    return decision ? { what: permissionView(block).was, said: DECIDED[decision], ok: decision !== "deny", at } : null;
+    const mate = mateOf(block);
+    const { was } = permissionView(block);
+    return decision ? { what: mate ? `${seenInLine(mate.name)}: ${was}` : was, said: DECIDED[decision], ok: decision !== "deny", at } : null;
   }
   if (question) {
     const answers = question.answers ?? (reply && "answers" in reply ? reply.answers : undefined);

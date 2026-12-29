@@ -2,7 +2,7 @@ import { Suspense, useEffect, useEffectEvent, useLayoutEffect, useRef, useState,
 import { ahead, useAhead } from "../../../kit/ahead";
 import { canName, type Asked } from "../../../lib/composing";
 import { envOfSession } from "../../../lib/client/registry";
-import { lightOf } from "../../../state/arrange";
+import { askersOf } from "../../../state/arrange";
 import { useChatMachine } from "../../../state/chatMachine";
 import { lastSent, openChatDraft, watchLetters } from "../../../state/composer";
 import { attachFiles, attachPath } from "../../../state/draftFiles";
@@ -29,8 +29,8 @@ const SHEET = ahead(() => import("./Sheet"));
 const PARTS = ahead(getRich);
 
 function useHint(sessionId: string, fresh: boolean): string {
-  // Not for one of its subagents: that is asked in a chat of its own.
-  const asks = useSessions((state) => state.rows[sessionId] !== undefined && lightOf(state.rows[sessionId]) === "asks");
+  // Also for one of its subagents. A subagent's own chat asks the person nothing.
+  const asks = useSessions((state) => askersOf(state.rows, sessionId).length > 0);
   return fresh ? "Ask anything" : asks ? "Answer above, or write here" : "Write a message";
 }
 

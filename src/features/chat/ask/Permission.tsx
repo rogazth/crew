@@ -5,17 +5,18 @@ import { permissionView } from "../../../lib/permission";
 import { alwaysText } from "../../../lib/remember";
 import type { Reply } from "../../../state/asks";
 import { AskBody } from "./AskBody";
-import { AskCard } from "./AskCard";
+import { AskCard, type AskCardProps } from "./AskCard";
 import { ASK_ICONS } from "./icons";
 
-export type AskProps = { block: Block; problem: string | undefined; onReply: (reply: Reply) => void };
+export type AskProps = { block: Block; problem: string | undefined; onReply: (reply: Reply) => void; card?: Pick<AskCardProps, "from" | "early"> };
 
 /** Leave to do something. */
-export function Permission({ block, problem, onReply }: AskProps) {
+export function Permission({ block, problem, onReply, card }: AskProps) {
   const [always, setAlways] = useState(false);
   const { kind, title, line, body, facts, prose } = permissionView(block);
   return (
     <AskCard
+      {...card}
       icon={ASK_ICONS[kind]}
       title={title}
       line={line}

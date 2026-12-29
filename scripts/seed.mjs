@@ -368,6 +368,7 @@ const flake = await child(leadBot, "Flake hunter", { provider: "codex", model: "
 const notes = await child(leadBot, "Release notes", { provider: "opencode", description: "Draft the 0.4 release notes", status: "needs-input", ago: 2 * MIN });
 const port = await child(leadBot, "Linux port", { provider: "grok", description: "Port the keymap tests to Linux", status: "error", ago: 6 * MIN });
 const spike = await child(leadBot, "Bundle spike", { model: "claude-haiku-5-5", description: "Try splitting the chat bundle", status: "exited", ago: 20 * MIN });
+const bumps = await child(leadBot, "Dependency bumps", { model: "claude-sonnet-5-5", description: "Bump the four safe dependencies", status: "needs-input", ago: 3 * MIN });
 const checklist = await session("crew", "terminal", "Release checklist", { description: "Walk through the release by hand", ago: 15 * MIN });
 checklist.launchedBy = leadBot.id;
 
@@ -1025,7 +1026,7 @@ function settle(s, blocks, kind, outcome, { report = "", request = null, out = s
 
 // ---------- orchestration: Lead, its subagents and its background work ----------
 
-for (const c of [scout, flake, notes, port, spike, schemaCheck, backfill]) {
+for (const c of [scout, flake, notes, port, spike, bumps, schemaCheck, backfill]) {
   sql.push(`UPDATE sessions SET kind = 'child', parent_id = ${q(c.parentId)} WHERE id = ${q(c.id)};`);
 }
 sql.push(`UPDATE sessions SET launched_by = ${q(leadBot.id)} WHERE id = ${q(checklist.id)};`);
@@ -1036,6 +1037,7 @@ const JOBS = {
   notes: "Draft the 0.4 release notes from the commits since v0.3.13. Group them by what a user notices.",
   port: "Make src/lib/keymap.test.ts pass on Linux. Run it in the ubuntu:24.04 container.",
   spike: "Try splitting the chat bundle so streamdown loads on first use. Measure before and after.",
+  bumps: "Bump the four safe dependencies from Scout's table, one commit each. Run the unit tests after every one.",
   checklist: "Walk the user through the 0.4 release by hand: version bump, tag, notarize, upload.",
 };
 const delegated = {};
@@ -1138,6 +1140,7 @@ const leadBotBlocks = [
     letterKind: "report",
     fromKind: "session",
   }),
+  ...delegate(bumps, JOBS.bumps, 9 * MIN),
 ];
 // A peer bot in the same transcript as the subagents, a letter each way: the two kinds of party read differently.
 {
@@ -1218,7 +1221,7 @@ const notesBlocks = [
   },
 ];
 transcript(notes.id, notesBlocks);
-settle(notes, notesBlocks, "needs-input", "", { request: { kind: "question", questions: [{ question: "Which change leads the 0.4 notes?" }] } });
+settle(notes, notesBlocks, "needs-input", "", { request: { kind: "question", asks_of: "parent", questions: [{ question: "Which change leads the 0.4 notes?" }] } });
 
 const portBlocks = [
   started(port, 34 * MIN),
@@ -1237,6 +1240,26 @@ const spikeBlocks = [
 ];
 transcript(spike.id, spikeBlocks);
 settle(spike, spikeBlocks, "exited", "stopped by Lead");
+
+// What Lead, in Auto, may not allow: Lead's chat asks the person for it, and says for which subagent.
+const bumpsBlocks = [
+  started(bumps, 9 * MIN),
+  tool("Read", "Read package.json", { kind: "file", path: "package.json" }),
+  tool("Bash", "Run npm test", { kind: "command", command: "npm test", exitCode: 0, output: "Test Files  277 passed (277)" }),
+  { role: "assistant", text: "The tests pass before I touch anything. Installing the four now.", ...usage(96, 24_100, 640, 0.07) },
+  {
+    role: "approval",
+    text: "Run npm install",
+    approval: {
+      requestId: 21,
+      name: "Bash",
+      always: false,
+      input: { command: "npm install vite@6.4.1 @base-ui/react@1.0.0 lucide-react@0.548.0 streamdown@1.6.2", description: "Install the four safe bumps" },
+    },
+  },
+];
+transcript(bumps.id, bumpsBlocks);
+settle(bumps, bumpsBlocks, "needs-input", "", { request: { kind: "approval", asks_of: "user", request_id: 21, title: "Run npm install" } });
 
 const CHECKLIST = "Here's the order, one step at a time:\n\n1. `npm version minor`\n2. `git push --follow-tags`\n3. Wait for the notarize job\n4. Upload the DMG\n\nTell me when step 1 is done.";
 const checklistBlocks = [received(leadBot, JOBS.checklist, checklistLaunch, 32 * MIN, { letterKind: "started" }), { role: "assistant", text: CHECKLIST }];
@@ -1635,7 +1658,7 @@ const roundingBlocks = [
   }, 4 * MIN),
 ];
 transcript(rw.rounding.id, roundingBlocks);
-settle(rw.rounding, roundingBlocks, "needs-input", "", { request: { kind: "question", questions: [{ question: "How should transfers keep their cents?" }] } });
+settle(rw.rounding, roundingBlocks, "needs-input", "", { request: { kind: "question", asks_of: "parent", questions: [{ question: "How should transfers keep their cents?" }] } });
 
 transcript(rw.ui.id, [
   hand.ui.first,

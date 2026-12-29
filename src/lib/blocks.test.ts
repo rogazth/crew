@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyEvent, choicePicks, isOpen, newBlock, settleTurn, timeCall, type Block, type HarnessEvent, type Question } from "./blocks";
+import { applyEvent, choicePicks, isOpen, mateOf, newBlock, settleTurn, timeCall, type Block, type HarnessEvent, type Question } from "./blocks";
 
 const QUESTIONS: Question[] = [
   { question: "Pick a color", header: "Color", multiSelect: false, options: [{ label: "Red" }, { label: "Blue" }] },
@@ -81,6 +81,16 @@ describe("approvals", () => {
       { type: "tool.started", callId: "t1", name: "Bash", title: "rm -rf dist" },
     ]);
     expect(blocks.map((b) => b.role)).toEqual(["approval", "tool"]);
+  });
+
+  it("keeps what is asked for a subagent as its own row, open past the end of the turn", () => {
+    const subagent = { id: "s1", name: "Linux port" };
+    const asks = { type: "approval.requested", requestId: 7, name: "Bash", title: "npm publish", always: false, subagent } as HarnessEvent;
+    const open = run([asks, { type: "turn.completed" }, { type: "session.ended" }]);
+    expect(mateOf(open[0]!)).toEqual(subagent);
+    expect(isOpen(open[0]!)).toBe(true);
+    const given = run([{ type: "approval.resolved", requestId: 7, decision: "allow" }, { type: "tool.started", callId: "t1", name: "Bash", title: "npm publish" }], open);
+    expect(given.map((b) => [b.role, b.approval?.decided])).toEqual([["approval", "allow"], ["tool", undefined]]);
   });
 });
 

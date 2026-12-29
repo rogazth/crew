@@ -5,6 +5,7 @@ import { getLinks, machineOfSession, onConnected } from "../lib/client/registry"
 import { answerOf, askOf, failureOf, lineSaid } from "../lib/lastSaid";
 import type { SessionStatusEvent, SessionUpdated, TranscriptApply, UserAsked } from "../lib/protocol";
 import type { Session, SessionStatus } from "../lib/types";
+import { isSubagent } from "./arrange";
 import { countWaiting } from "./badge";
 import { useAccess } from "./browserAccess";
 import { settle, tell, type News } from "./notices";
@@ -80,6 +81,7 @@ function hear(id: string, env: string, status: SessionStatus) {
   if (status === "needs-input") return void asks(id, env);
   // At work again, that it failed is old. What it said last is not, until it is read.
   settle(chatWord(id), status === "working" ? [...ASKS, "error"] : ASKS);
+  if (!forMates.has(id)) settle(mateWord(id), ASKS);
   if (status === "done" || status === "error") return void ended(id, env, status);
   countWaiting({ id }, false);
   if (busy(status)) return;
@@ -88,12 +90,31 @@ function hear(id: string, env: string, status: SessionStatus) {
   sent.delete(id);
 }
 
-/** A subagent's question goes out under the name of the chat the person is in, and opens its own. */
+/** What a chat asks for one of its subagents, as one word: the chat may have news of its own meanwhile. */
+const mateWord = (subagentId: string) => `asks:${subagentId}`;
+/** Chats with a permission of their own to ask for a subagent. It waits though the chat goes on, or ends its turn. */
+const forMates = new Set<string>();
+
+/** What a subagent needs of the person is asked by the chat they are in, where it is answered. */
 async function subagentAsks({ sessionId, subagentId, kind, text }: UserAsked, env: string) {
   const parent = await chatOf(sessionId, env);
   if (!parent) return;
-  working.set(subagentId, { env, status: "needs-input" });
-  tellOf(parent, { kind: kind === "question" ? "needs-input" : "approval", text: lineSaid(text), about: chatWord(subagentId), target: { workspaceId: parent.workspaceId, sessionId: subagentId } });
+  if (subagentId === sessionId) forMates.add(sessionId);
+  else working.set(subagentId, { env, status: "needs-input" });
+  tellOf(parent, { kind: kind === "question" ? "needs-input" : "approval", text: lineSaid(text), about: mateWord(subagentId), alsoOn: [chatWord(sessionId)] });
+}
+
+/** The chat the person is in: its own, or for a subagent the one at the head of its line. */
+async function headChat(id: string, env: string): Promise<Session | null> {
+  const seen = new Set<string>();
+  let chat = await chatOf(id, env);
+  while (chat && isSubagent(chat) && !seen.has(chat.id)) {
+    seen.add(chat.id);
+    const parent = await chatOf(chat.parentId!, env);
+    if (!parent) break;
+    chat = parent;
+  }
+  return chat;
 }
 
 /** An agent that asks to use the person's browser waits for them too, though its machine only knows that it works. */
@@ -101,17 +122,20 @@ function followAccess() {
   const since = Date.now();
   const told = new Set<string>();
   useAccess.subscribe(({ asks }, before) => {
-    for (const { id, sessionId, sessionName, workspaceId, envId, site, chats, createdAt } of asks) {
+    for (const { id, sessionId, sessionName, workspaceId, envId, site, createdAt } of asks) {
       if (told.has(id)) continue;
       told.add(id);
       if (createdAt < since) continue;
-      void chatOf(sessionId, envId).then((chat) => {
-        const text = `Asks to use your browser on ${site}`;
-        const lead = chat?.kind === "bot" ? { bot: sessionId } : { provider: chat?.provider ?? "" };
-        if (chat?.notifications !== false) void tell({ kind: "approval", about: chatWord(sessionId), alsoOn: chats.map(chatWord), same: id, title: sessionName, text, lead, target: { workspaceId, sessionId } });
+      void headChat(sessionId, envId).then((chat) => {
+        const head = chat?.id ?? sessionId;
+        const own = head === sessionId;
+        const text = own ? `Asks to use your browser on ${site}` : `${sessionName} asks to use your browser on ${site}`;
+        const lead = chat?.kind === "bot" ? { bot: head } : { provider: chat?.provider ?? "" };
+        const about = own ? chatWord(sessionId) : mateWord(sessionId);
+        if (chat?.notifications !== false) void tell({ kind: "approval", about, alsoOn: [chatWord(head)], same: id, title: chat?.name ?? sessionName, text, lead, target: { workspaceId, sessionId: head } });
       });
     }
-    for (const { id, sessionId } of before.asks) if (!asks.some((ask) => ask.id === id)) settle(chatWord(sessionId), ["approval"]);
+    for (const { id, sessionId } of before.asks) if (!asks.some((ask) => ask.id === id)) for (const about of [chatWord(sessionId), mateWord(sessionId)]) settle(about, ["approval"]);
   });
 }
 
@@ -132,7 +156,8 @@ export function followChats() {
   });
   // Read somewhere else, in another window of theirs.
   client.on("session-updated", (payload) => {
-    const { id, status } = (payload as SessionUpdated).session;
+    const { id, status, pendingConfirms } = (payload as SessionUpdated).session;
+    if (!pendingConfirms && forMates.delete(id)) settle(mateWord(id), ASKS);
     if (status !== "idle" || working.has(id)) return;
     settle(chatWord(id));
     countWaiting({ id }, false);

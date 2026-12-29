@@ -72,7 +72,7 @@ function Mate({ id, gone }: { id: string; gone: boolean }) {
       <span className="mate-line">
         <span className="mate-name">{name}</span>
         {at === "working" && <Doing id={id} gone={gone} />}
-        {at === "asks" && <span className="mate-at text-info">Needs you</span>}
+        {at === "waiting" && <span className="mate-at text-t2">Waiting</span>}
         {at === "stopped" && <span className="mate-at text-bad">Stopped</span>}
       </span>
       <span className="mate-line mate-under">

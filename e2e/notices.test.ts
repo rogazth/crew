@@ -158,9 +158,10 @@ test("a bot's word on the way is news, and a subagent only when it asks: under t
   await write(ask, helper, app().path, "ask");
   await waitFor(async () => (await toasts(crew))[0] === "Planner: Helper wants to run: touch asked", { message: "the subagent's question is said" });
   await toast(crew, "Planner").first().click();
-  await openTab("Helper").waitFor();
-  await middle().getByRole("group", { name: "Run a command" }).getByRole("button", { name: "Allow", exact: true }).click();
-  await middle().getByText("ask allowed").waitFor();
+  // Planner, in Auto, may not allow it. The person does, in Planner's chat.
+  await chatOpen("Planner");
+  await middle().getByRole("group", { name: "Run a command, for Helper" }).getByRole("button", { name: "Allow", exact: true }).and(crew.window.locator(":enabled")).click();
+  await waitFor(async () => (await ask<Session[]>("session_list", { workspaceId: app().id })).find(({ id }) => id === helper.id)!.status !== "needs-input", { message: "the subagent goes on" });
   await sidebar("Library").click();
   await clear();
   await silent(await systemEver(crew));

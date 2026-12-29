@@ -60,6 +60,12 @@ describe("a session", () => {
     expect(drawn([asks("d", "deny"), given("g"), asks("p"), question])).toEqual(["ask:d", "ask:g", "ask:p", "ask:q"]);
   });
 
+  it("keeps what was allowed to a subagent as a row, with none of the chat's own calls", () => {
+    const call = tool("c");
+    const forMate = block("approval", "m", { text: call.tool!.title, approval: { requestId: 9, name: "Bash", decided: "allow", subagent: { id: "s", name: "Scout" } } as NonNullable<Block["approval"]> });
+    expect(drawn([me("a"), call, forMate, says("b")])).toEqual(["me:a", "1 steps", "ask:m", "agent:b"]);
+  });
+
   it("leaves out the call a question came by", () => {
     const question = block("question", "q", { question: { requestId: 4, questions: [] } });
     const call = tool("c", undefined, { tool: { callId: "c", name: "question", title: "Question", status: "pending" } });

@@ -7,8 +7,8 @@ const team = (...rows: Session[]) => teamOf(Object.fromEntries(rows.map((row) =>
 const said = (...at: At[]) => wordsOf(at).map(({ text }) => text).join(" ");
 
 describe("who works for a chat", () => {
-  it("puts who needs the person first, then who stopped, then the others as they were started", () => {
-    expect(team(child("late", "working", { createdAt: 3 }), child("early", "working"), child("failed", "error"), child("asks", "needs-input", { createdAt: 9 }))).toEqual(["asks", "failed", "early", "late"]);
+  it("goes as they were started, who waits too, and last who stopped", () => {
+    expect(team(child("late", "working", { createdAt: 3 }), child("early", "working"), child("failed", "error"), child("waits", "needs-input", { createdAt: 2 }))).toEqual(["early", "waits", "late", "failed"]);
   });
   it("leaves out who finished, and who works for another chat", () => {
     expect(team(child("done", "idle"), child("other", "working", { parentId: "another" }))).toEqual([]);
@@ -33,13 +33,16 @@ describe("what is said of them", () => {
   it.each<[At[], string]>([
     [["working"], "1 agent working"],
     [["working", "working"], "2 agents working"],
-    [["asks", "working", "working"], "2 working, 1 needs you"],
-    [["asks", "asks"], "2 need you"],
-    [["asks", "stopped", "working"], "1 working, 1 stopped, 1 needs you"],
+    [["waiting", "working", "working"], "2 working, 1 waiting"],
+    [["waiting", "waiting"], "2 agents waiting"],
+    [["working", "stopped"], "1 agent working"],
+    [["stopped"], "1 agent"],
+    [["stopped", "stopped"], "2 agents"],
+    [["waiting", "stopped", "working"], "1 working, 1 waiting"],
   ])("%j is %s", (at, words) => expect(said(...at)).toBe(words));
 
   it("gives each word a key of its own", () => {
-    const keys = wordsOf(["asks", "stopped", "working"]).map(({ key }) => key);
+    const keys = wordsOf(["waiting", "stopped", "working"]).map(({ key }) => key);
     expect(new Set(keys).size).toBe(keys.length);
   });
 });

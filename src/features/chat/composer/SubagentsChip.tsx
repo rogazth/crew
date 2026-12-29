@@ -46,7 +46,6 @@ export function SubagentsChip({ sessionId }: { sessionId: string }) {
   useMoves(place, `${said(words)} ${ids.join(" ")} ${count}`);
 
   const alone = ids.length === 1 && !open;
-  const loud = words.some(({ of }) => of !== "working");
   return (
     <span ref={place} className="contents">
       {count > 0 && (
@@ -70,9 +69,9 @@ export function SubagentsChip({ sessionId }: { sessionId: string }) {
               />
             }
           >
-            <span aria-hidden className={`deck-words ${loud ? "" : "@max-[420px]/chat:hidden"}`}>
+            <span aria-hidden className="deck-words @max-[420px]/chat:hidden">
               {words.map(({ key, text, of }) => (
-                <span key={key} data-word className={`${WORDS[of]} ${loud && of === "working" ? "@max-[520px]/chat:hidden" : ""}`}>
+                <span key={key} data-word>
                   {of === "working" && key.endsWith(" at") ? <Lit text={text} /> : text}
                 </span>
               ))}
@@ -93,7 +92,6 @@ export function SubagentsChip({ sessionId }: { sessionId: string }) {
 }
 
 const said = (words: readonly Word[]) => words.map(({ text }) => text).join(" ");
-const WORDS = { asks: "text-info", stopped: "text-bad", working: "" };
 
 /** A light goes over the word, and not over the comma after it. */
 const Lit = ({ text }: { text: string }) => (

@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentType, type MouseEvent, type ReactNode } from "react";
 import { Button } from "../../kit/Button";
 import { Icon } from "../../kit/Icon";
-import type { Block } from "../../lib/blocks";
+import { mateOf, type Block } from "../../lib/blocks";
 import { quickAsk, type QuickAsk } from "../../lib/quickAsk";
 import { seenInLine } from "../../lib/seen";
-import { lightOf } from "../../state/arrange";
+import { askersOf, passesOn } from "../../state/arrange";
 import { reply, replyKey, useReplies } from "../../state/asks";
 import { useAccess, type AccessAsk } from "../../state/browserAccess";
 import { useWaitsFor, watchEnd } from "../../state/chatEnds";
@@ -16,22 +16,25 @@ export type ChatMark = ComponentType<{ id: string; size: number }>;
 
 type AskProps = { id: string; workspaceId: string; Mark: ChatMark; /** The button that was pressed with the keys goes away. */ onGone: (from: HTMLElement) => void };
 
-/** What a chat waits for, answered here when a press is enough. */
+/** What a chat waits for, itself or for one of its subagents, answered here when a press is enough. */
 export function Ask({ id, workspaceId, Mark, onGone }: AskProps) {
-  useEffect(() => watchEnd(id), [id]);
-  const block = useWaitsFor(id);
+  // The one that asks in words. The browser is asked for apart.
+  const from = useSessions(({ rows }) => askersOf(rows, id).find((one) => one === id || passesOn(rows[one]!)) ?? id);
+  useEffect(() => watchEnd(from), [from]);
+  const block = useWaitsFor(from);
+  const fromName = useSessions(({ rows }) => (from === id ? undefined : rows[from]?.name));
   const browser = useAccess((state) => state.asks.find(({ chats }) => chats.includes(id)));
-  const waits = useSessions((state) => state.rows[id] !== undefined && lightOf(state.rows[id]) === "asks");
+  const waits = useSessions((state) => state.lights[id] === "asks");
   // The word stays while the card is used, and goes with the row.
   const [said, setSaid] = useState<string | null>(null);
-  const [now, setNow] = useState<{ of: Block | AccessAsk; what: What } | null>(null);
+  const [now, setNow] = useState<{ of: Block | AccessAsk; mate: string | undefined; what: What } | null>(null);
   const problem = useReplies((state) => {
-    const held = block && state[replyKey(id, block.id)];
+    const held = block && state[replyKey(from, block.id)];
     return held && "problem" in held ? held.problem : undefined;
   });
   const of = block ?? (waits ? browser : undefined);
   // What was asked is still said once it is answered.
-  if (of && of !== now?.of) setNow({ of, what: "role" in of ? whatOf(id, of) : browserWhat(of) });
+  if (of && of !== now?.of) setNow({ of, mate: "role" in of ? (mateOf(of)?.name ?? fromName) : of.sessionId === id ? undefined : of.sessionName, what: "role" in of ? whatOf(from, of) : browserWhat(of) });
   if (of && said !== null) setSaid(null);
   const open = () => openSession(workspaceId, id);
   const answer = ({ word, act }: Answer) => (event: MouseEvent<HTMLElement>) => {
@@ -45,6 +48,7 @@ export function Ask({ id, workspaceId, Mark, onGone }: AskProps) {
     <AskLine
       key={now ? now.of.id : ""}
       id={id}
+      mate={now ? now.mate : fromName}
       Mark={Mark}
       what={now?.what ?? (block === null && waits ? UNSAID : null)}
       problem={problem}
@@ -83,6 +87,8 @@ const Said = ({ word }: { word: string }) => (
 
 type LineProps = {
   id: string;
+  /** The subagent it is for, if it is for one. */
+  mate: string | undefined;
   Mark: ChatMark;
   what: What | null;
   problem: string | undefined;
@@ -95,8 +101,8 @@ type LineProps = {
  * Its two lines, and its answers at the end of one of them: a question has the first whole, and what would be done has the second. They are there
  * only while all of it can be read: one that is cut is opened.
  */
-function AskLine({ id, Mark, what, problem, end, onAnswer, onOpen }: LineProps) {
-  const name = useSessions((state) => state.rows[id]?.name ?? "");
+function AskLine({ id, mate, Mark, what, problem, end, onAnswer, onOpen }: LineProps) {
+  const name = useSessions(({ rows }) => `${rows[id]?.name ?? ""}${mate ? `, for ${seenInLine(mate)}` : ""}`);
   const [cut, row] = useCut();
   const answers = cut ? [] : (what?.answers ?? []);
   const detail = what?.detail;

@@ -459,6 +459,15 @@ describe("a confirmation from before the page", () => {
     await settle();
     expect(chat().rows).toEqual(["last"]);
   });
+
+  it("is drawn once with what was asked for a subagent, whatever its id", async () => {
+    const forMate = (id: string, requestId: number) => said("Run it", { id, role: "approval", approval: { requestId, name: "Bash", subagent: { id: "k", name: "Scout" } } as never });
+    await open(page([said("go", { role: "user" }), forMate("here", 8), said("last")], 9, { fromPos: 300, waiting: [forMate("page", 8), forMate("older", 7)] }));
+    expect(chat().rows).toEqual(["go", "here", "last", "older"]);
+    hear(10, { type: "approval.resolved", requestId: 7, decision: "allow" });
+    await settle();
+    expect(chat().rows).toEqual(["go", "here", "last"]);
+  });
 });
 
 describe("a machine that goes and comes back", () => {

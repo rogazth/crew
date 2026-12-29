@@ -11,7 +11,7 @@ import { useAccess, type AccessAnswer, type AccessAsk, type AccessEnd } from "./
 import { aliasOf } from "./browserMachines";
 import { hearNos, isRefused, refuse } from "./browserNos";
 import { usePages } from "./browserPages";
-import { onKin, withChats } from "./chatsOf";
+import { onKin, withHead } from "./chatsOf";
 import { machineFeed } from "./machineFeed";
 import { onSessionsGone, setAsking, useSessions, watchSessions } from "./sessions";
 import { chatOf } from "./transcripts";
@@ -40,10 +40,10 @@ function isNear(envId: string, url: string): boolean {
 }
 
 /** What a crewd asks, with what this window knows of it: a tab of the person's is what it is here, whatever is said of it. */
-function fromCrewd(envId: string, { id, sessionId, sessionName, workspaceId, tab, title, url, signsIn, createdAt }: BrowserAccessRequest): AccessAsk {
+function fromCrewd(envId: string, { id, sessionId, sessionName, workspaceId, tab, title, url, signsIn, createdAt, askedIn }: BrowserAccessRequest & { askedIn?: string }): AccessAsk {
   const page = tab === undefined ? undefined : usePages.getState()[tab.slice(tab.indexOf(":") + 1)];
   const at = page?.url ?? onMachine(url, aliasOf(envId) ?? null);
-  return withChats({ id, by: "crewd", envId, sessionId, sessionName, workspaceId, tab: tab ?? null, title: page?.title ?? title, url: at, site: siteOf(at) ?? at, why: "site", near: isNear(envId, at), signsIn: signsIn === true, createdAt, chats: [] });
+  return withHead({ id, by: "crewd", envId, sessionId, sessionName, workspaceId, tab: tab ?? null, title: page?.title ?? title, url: at, site: siteOf(at) ?? at, why: "site", near: isNear(envId, at), signsIn: signsIn === true, createdAt, askedIn, chats: [] });
 }
 
 function settle() {
@@ -69,7 +69,7 @@ function show(asks: readonly AccessAsk[]) {
 export function hearLeave(asks: readonly LeaveAsk[], nos: readonly LeaveNo[], leaves: readonly AgentLeave[]) {
   hearNos(nos);
   const held = new Map(ofMain.map((ask) => [ask.id, ask]));
-  ofMain = asks.map(({ machine, ...ask }) => held.get(ask.id) ?? withChats({ ...ask, by: "main", envId: machine, chats: [] }));
+  ofMain = asks.map(({ machine, ...ask }) => held.get(ask.id) ?? withHead({ ...ask, by: "main", envId: machine, chats: [] }));
   for (const { id, sessionId, workspaceId } of ofMain) {
     if (held.has(id) || useSessions.getState().rows[sessionId]) continue;
     // Its workspace may not have been looked at yet.
@@ -132,7 +132,7 @@ export function startAccess() {
     settle();
   });
   onKin(() => {
-    const now = (asks: readonly AccessAsk[]) => asks.map(withChats);
+    const now = (asks: readonly AccessAsk[]) => asks.map(withHead);
     [ofCrewds, ofMain] = [now(ofCrewds), now(ofMain)];
     const { asks } = useAccess.getState();
     const next = now(asks);

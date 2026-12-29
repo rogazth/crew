@@ -3,6 +3,7 @@ import type {
   ApprovalDecision,
   AttachedFile,
   Block,
+  BlockApproval,
   BlockConfirm,
   BlockRole,
   ConfirmState,
@@ -59,6 +60,12 @@ export function awaitsUser(block: Block): boolean {
   return (block.role === "approval" || block.role === "question") && isOpen(block);
 }
 
+/** The subagent a chat asks a permission for. An agent chose its name. */
+export type Mate = { id: string; name: string };
+
+/** Whoever started it may not decide it, so the chat the person is in asks them. An older crewd does not write it there. */
+export const mateOf = (block: Block): Mate | undefined => (block.approval as (BlockApproval & { subagent?: Mate }) | undefined)?.subagent;
+
 export function settleStreaming(blocks: Block[]): Block[] {
   return blocks.map((block) => (block.streaming ? { ...block, streaming: false } : block));
 }
@@ -66,7 +73,8 @@ export function settleStreaming(blocks: Block[]): Block[] {
 /**
  * Nothing may stay open once the turn is over: a pending tool has either run
  * (`completed`) or its process died (`interrupted`); an unanswered approval
- * was never granted; an unanswered question was dismissed.
+ * was never granted; an unanswered question was dismissed. One that is for a
+ * subagent goes on waiting: that one did not end.
  */
 export function settleTurn(blocks: Block[], tools: "completed" | "interrupted"): Block[] {
   return settleStreaming(blocks).map((block) => {
@@ -85,7 +93,7 @@ export function settleTurn(blocks: Block[], tools: "completed" | "interrupted"):
       }
     }
     if (block.tool?.status === "pending") return { ...block, tool: { ...block.tool, status: tools } };
-    if (block.approval && !block.approval.decided) {
+    if (block.approval && !block.approval.decided && !mateOf(block)) {
       return { ...block, approval: { ...block.approval, decided: "deny" } };
     }
     if (block.question && !block.question.answers && !block.question.dismissed) {
@@ -171,7 +179,7 @@ export function applyEvent(blocks: Block[], event: HarnessEvent): Block[] {
         },
       };
       const last = settled.at(-1);
-      if (last?.approval && last.approval.decided !== "deny" && last.text === event.title) {
+      if (last?.approval && !mateOf(last) && last.approval.decided !== "deny" && last.text === event.title) {
         return [...settled.slice(0, -1), { ...tool, id: last.id, approval: last.approval }];
       }
       return [...settled, tool];
@@ -236,6 +244,7 @@ export function applyEvent(blocks: Block[], event: HarnessEvent): Block[] {
             ...(event.input ? { input: event.input } : {}),
             ...(event.always === undefined ? {} : { always: event.always }),
             ...(event.remember && { remember: event.remember }),
+            ...("subagent" in event && { subagent: event.subagent }),
           },
         },
       ];

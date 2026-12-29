@@ -11,7 +11,7 @@ import { Option, OPTION, OptionMark } from "./Option";
 import type { AskProps } from "./Permission";
 
 /** What an agent asks, one question at a time. Each takes a choice, or some, or an answer in words. */
-export function Questions({ id, block, problem, onReply }: AskProps & { id: string }) {
+export function Questions({ id, block, problem, onReply, card }: AskProps & { id: string }) {
   const { step, said } = useAnswers(id);
   const questions = block.question?.questions ?? [];
   const question = questions[step];
@@ -22,6 +22,7 @@ export function Questions({ id, block, problem, onReply }: AskProps & { id: stri
   const go = (by: 1 | -1) => changeAnswers(id, (held) => ({ step: held.step + by }));
   return (
     <AskCard
+      {...card}
       title={seen(question.question)}
       problem={problem}
       aside={

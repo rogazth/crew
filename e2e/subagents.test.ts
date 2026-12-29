@@ -71,17 +71,15 @@ test("one alone is said without its name, and opens as the chat it is", async ()
   await backToBoss();
 });
 
-test("three cards at most stand for them all, and who needs the person is one of the three", async () => {
+test("three cards at most stand for them all, and one that asks waits as quietly as the rest work", async () => {
   await start("Two");
   await start("Three");
   await says("3 agents working");
   await shot("equipo-3");
   await start("Four");
   await tell(await startDone("Asks"), "ask");
-  await says("4 working, 1 needs you");
+  await says("4 working, 1 waiting");
   assert.equal(await cards(), 3);
-  const asks = (await children()).find(({ name }) => name === "Asks")!;
-  assert.equal(await chip().locator(`[data-card="${asks.id}"]`).count(), 1);
   assert.equal(await chip().getByText("Asks").count(), 0);
   await picturesOf(crew, "equipo-5");
 });
@@ -89,9 +87,10 @@ test("three cards at most stand for them all, and who needs the person is one of
 test("the deck opens into all of them, and closes with Escape, a press outside and another on it", async () => {
   await chip().click();
   await sheet().waitFor();
-  assert.equal((await names())[0], "Asks");
-  assert.equal((await names()).length, 5);
-  await sheet().getByRole("button", { name: /^Asks Needs you/ }).waitFor();
+  const [first, ...rest] = await names();
+  assert.match(first!, /^The one with a name/);
+  assert.deepEqual(rest, ["Two", "Three", "Four", "Asks"]);
+  await sheet().getByRole("button", { name: /^Asks Waiting/ }).waitFor();
   await picturesOf(crew, "equipo-5-abierto");
   await crew.window.keyboard.press("Escape");
   await sheet().waitFor({ state: "detached" });
@@ -143,8 +142,8 @@ test("each has its lines on the same two edges, however long its name is, and sa
   assert.ok(edges.every(({ model }) => model === "Sonnet 5.5"), JSON.stringify(edges));
   await crew.window.keyboard.press("Escape");
   await sheet().waitFor({ state: "detached" });
-  // Only the first one, "Asks", has ended a turn: the rest have nothing to say yet, and say no zero.
-  assert.deepEqual(edges.map(({ spent }) => spent), ["20k tokens", "", "", "", ""]);
+  // Only the last one, "Asks", has ended a turn: the rest have nothing to say yet, and say no zero.
+  assert.deepEqual(edges.map(({ spent }) => spent), ["", "", "", "", "20k tokens"]);
 });
 
 test("pressed many times in a row, the last press rules", async () => {
@@ -168,25 +167,29 @@ test("one that comes enters the open sheet, one that ends leaves it, and the res
   await stop((await children()).find(({ name }) => name === "Two")!);
   await waitFor(async () => (await names()).length === before.length, { message: "it left" });
   assert.deepEqual(await names(), [...before.filter((name) => name !== "Two"), "Late"]);
-  await says("4 working, 1 needs you");
+  await says("4 working, 1 waiting");
 });
 
-test("one that fails says so in the deck and in the sheet, until it is at work again", async () => {
+test("one that fails says so in the sheet and nowhere else, until it is at work again", async () => {
   const row = await startDone("Fails");
   const limited = path.join(crew.home, "fake-claude-limited");
   await writeFile(limited, String(Math.floor(Date.now() / 1000) + 3600));
   await tell(row, "hello");
-  await says("4 working, 1 stopped, 1 needs you");
+  await sheet().getByRole("button", { name: /^Fails Stopped/ }).waitFor();
+  assert.equal((await names()).at(-1), "Fails");
   await rm(limited);
+  await says("4 working, 1 waiting");
+  assert.equal(await crew.window.getByRole("complementary", { name: "Sidebar" }).getByRole("img", { name: "Stopped" }).count(), 0);
   assert.equal(await cards(), 3);
   await shot("equipo-falla-abierto");
   await tell(row, "hello");
-  await says("4 working, 1 needs you");
+  await waitFor(async () => !(await names()).includes("Fails"), { message: "it is done, and leaves" });
+  await says("4 working, 1 waiting");
 });
 
 test("twelve: the same three cards, and a list that scrolls", async () => {
   for (let n = 6; n <= 12; n++) await start(`Mate ${n}`);
-  await says("11 working, 1 needs you");
+  await says("11 working, 1 waiting");
   assert.equal(await cards(), 3);
   assert.equal((await names()).length, 12);
   // Each opens its place as it comes.
@@ -241,12 +244,15 @@ test("each says the step it is at, and another step moves nothing and draws only
   await sheet().waitFor({ state: "detached" });
 });
 
-test("pressed, who asks opens as the chat it is", async () => {
+test("pressed, who asks opens as the chat it is, where what it asked of its starter is told and not put to the person", async () => {
   await chip().click();
   await sheet().getByRole("button", { name: /Asks/ }).click();
   await crew.window.getByRole("tab", { name: "Asks", selected: true }).waitFor();
-  await page().getByRole("button", { name: "Allow", exact: true }).click();
+  await page().getByText("Asked Planner").waitFor();
+  assert.equal(await page().getByRole("button", { name: /^(Allow|Deny)$/ }).count(), 0);
   await backToBoss();
+  assert.equal(await page().getByRole("button", { name: /^(Allow|Deny)$/ }).count(), 0);
+  await stop((await children()).find(({ name }) => name === "Asks")!);
   await says("11 agents working");
 });
 
