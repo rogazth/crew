@@ -585,16 +585,29 @@ button.chat-line {
   color: var(--t3);
   font-variant-numeric: tabular-nums;
 }
-/* What the line of its work opens: all the steps, over the chat. They scroll in it, and where it is a drawer, with it. */
+/* What the line of its work opens: all the steps, under it, in the chat. It is only a part of the chat tall, and they scroll in it. */
 .work-panel {
-  width: 480px;
+  max-width: 540px;
 }
 .work-steps {
-  min-height: 0;
-  flex: 1;
+  /* Inside what opens, so that it takes no more room than the line when it is shut. */
+  margin-block: 6px 2px;
+  max-height: var(--steps-most, 280px);
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 2px 8px;
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+/* Its bar is the window's thin one (kit/scrollbars), kept clear of the rounded corners; the standard scrollbar-width would put the system's back. */
+[data-bars] .work-steps::-webkit-scrollbar-track {
+  margin-block: 8px;
+}
+/* With a finger the bar is the system's, over the edge: none is drawn, and it scrolls as any list does. */
+@media (pointer: coarse) {
+  .work-steps {
+    scrollbar-width: none;
+  }
 }
 /* What it holds is read there, not scrolled sideways: a line that is too long goes on in the next. */
 .work-panel .talk-output pre {

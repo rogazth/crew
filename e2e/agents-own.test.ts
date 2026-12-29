@@ -37,8 +37,8 @@ after(async () => {
 });
 
 const at = (path: string) => web.origin + path;
-const chip = () => crew.window.getByRole("button", { name: "Pages in its own browser" });
-const list = () => crew.window.getByRole("dialog", { name: "Pages in its own browser" });
+const chip = () => crew.window.getByRole("button", { name: "Pages it has open" });
+const list = () => crew.window.getByRole("dialog", { name: "Pages it has open" });
 const pages = async () => (await crew.request<AgentBrowserTabs>("agent_browser_tabs")).tabs;
 const opens = async (url: string) => {
   const { ok, text } = await agent.crew("tabs", "open", url);
@@ -51,7 +51,7 @@ test("the tray has its pages while there are any, and a picture of one only whil
   await opens(at("/one"));
   await chip().getByText("One").waitFor();
   await opens(at("/two"));
-  await chip().getByText("Its pages").waitFor();
+  await chip().getByText("+1").waitFor();
   await stripIs(crew, "[New tab]");
 
   const asked = async () => (await crew.app.evaluate(() => 0), frames.filter((frame) => frame.includes("agent_browser_preview")).length);
@@ -63,6 +63,18 @@ test("the tray has its pages while there are any, and a picture of one only whil
   assert.equal(await asked(), 0, "none is taken before one is asked for");
   await list().getByRole("button", { name: /^One/ }).click();
   await list().getByRole("img", { name: "One, now" }).waitFor();
+  // Close and Open in my browser are on the picture, and are there only while a mouse is over it.
+  const onPicture = async () => (await list().getByRole("button", { name: "Close", exact: true }).evaluate((one) => getComputedStyle(one.parentElement!).opacity)) === "1";
+  const picture = (await list().getByRole("img", { name: "One, now" }).boundingBox())!;
+  await crew.window.mouse.move(picture.x + picture.width / 2, picture.y + picture.height / 2);
+  await waitFor(onPicture, { message: "they come when the mouse is over the picture" });
+  const [shut, open] = await Promise.all(["Close", "Open in my browser"].map((name) => list().getByRole("button", { name, exact: true }).boundingBox()));
+  assert.ok(shut!.x >= picture.x && shut!.y >= picture.y && open!.x + open!.width <= picture.x + picture.width && open!.y + open!.height <= picture.y + picture.height, "they are on it");
+  const size = (await list().boundingBox())!.height;
+  const row = (await list().getByRole("button", { name: /^Two/ }).boundingBox())!;
+  await crew.window.mouse.move(row.x + row.width / 2, row.y + row.height / 2);
+  await waitFor(async () => !(await onPicture()), { message: "they go when it leaves" });
+  assert.equal((await list().boundingBox())!.height, size, "nothing changes size as they come and go");
   await waitFor(async () => (await asked()) >= 3, { message: "it goes on while it is on screen" });
   await crew.window.keyboard.press("Escape");
   await list().waitFor({ state: "detached" });

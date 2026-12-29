@@ -1,5 +1,5 @@
 // What an agent does between two things it says: one line that changes while it works, in the same place and as high however many steps it takes,
-// and that stays at the last one. It opens onto all of them, each as the line was, and what one ran is one more step in.
+// and that stays at the last one. It opens under itself onto all of them, each as the line was, in a box that is a part of the chat, and what one ran is one more step in.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import type { Session } from "../src/lib/types.ts";
@@ -18,7 +18,6 @@ after(async () => {
 const page = () => crew.window.getByRole("tabpanel", { name: "Open tab", exact: true });
 const line = () => page().locator("button.talk-work");
 const said = async () => (await line().innerText()).replace(/\s+/g, " ").trim();
-const steps = () => page().locator(".talk-steps > [data-block]");
 
 /** A chat of its own on screen, that works on that. */
 async function works(name: string, text: string) {
@@ -57,30 +56,184 @@ test("sixty steps are one line, which never moves while they go by", async () =>
   assert.equal(await line().locator(".step-ended").count(), 0);
 });
 
-test("it opens onto its steps as they came, the last ones first seen, and each onto what it ran", async () => {
+const panel = () => page().locator(".work-panel");
+const inner = () => panel().locator(".work-steps");
+const items = () => inner().locator(".talk-steps > li");
+const talk = () => page().locator(".talk-view");
+const top = () => line().evaluate((one) => one.getBoundingClientRect().top);
+
+/** The top of the line, and how far the chat is scrolled, at every frame from now until `ms` have gone. Read with `sampled`. */
+async function sampling(ms: number) {
+  await line().evaluate((one, long) => {
+    const view = one.closest(".talk-view")!;
+    const seen = {
+      tops: new Set<number>(),
+      scrolls: new Set<number>(),
+      heights: [] as number[],
+      open: new Set<string>(),
+    };
+    Object.assign(window, { sampled: seen });
+    const until = performance.now() + long;
+    const look = () => {
+      if (!one.isConnected) return;
+      seen.tops.add(Math.round(one.getBoundingClientRect().top * 10) / 10);
+      seen.scrolls.add(view.scrollTop);
+      seen.heights.push(Math.round(one.nextElementSibling?.getBoundingClientRect().height ?? 0));
+      seen.open.add(String(one.getAttribute("aria-expanded")));
+      if (performance.now() < until) requestAnimationFrame(look);
+    };
+    look();
+  }, ms);
+}
+const sampled = () =>
+  crew.window.evaluate(() => {
+    const { tops, scrolls, heights, open } = (
+      window as unknown as {
+        sampled: {
+          tops: Set<number>;
+          scrolls: Set<number>;
+          heights: number[];
+          open: Set<string>;
+        };
+      }
+    ).sampled;
+    return { tops: [...tops], scrolls: [...scrolls], heights, open: [...open] };
+  });
+const rest = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test("it opens under its line onto all its steps, in a box of its own that is only a part of the chat, and the line does not move", async () => {
+  await line().scrollIntoViewIfNeeded();
+  await sampling(500);
   await line().click();
+  await panel().waitFor();
+  await rest(550);
+  const seen = await sampled();
+  assert.equal(seen.tops.length, 1, `the line moved: ${seen.tops}`);
+  assert.equal(seen.scrolls.length, 1, `the chat jumped: ${seen.scrolls}`);
+  assert.equal(seen.heights[0], 0, "it grows from nothing");
+  assert.ok(
+    seen.heights.some((height) => height > 0 && height < seen.heights.at(-1)!),
+    "it grows, it does not appear",
+  );
+  assert.equal(await line().getAttribute("aria-expanded"), "true");
   assert.match(await said(), /^60 steps/, "the step is among the others now");
-  assert.equal(await line().locator(".step-title").count(), 0);
-  assert.equal(await steps().count(), 12);
-  assert.equal(await steps().last().locator(".step-title").innerText(), "Committed the changes");
-  await page().getByRole("button", { name: "48 earlier" }).click();
-  assert.equal(await steps().count(), 60);
-  const texts = async (at: number) => [await steps().nth(at).locator(".step-title").innerText(), await steps().nth(at).locator(".step-detail").innerText()];
+  assert.equal(await items().count(), 60, "all of them, with no earlier ones to ask for");
+  const { shown, held, view } = await inner().evaluate((box) => ({
+    shown: box.clientHeight,
+    held: box.scrollHeight,
+    view: box.closest(".talk-view")!.clientHeight,
+  }));
+  assert.ok(shown <= 280 && shown <= view * 0.4 + 1, `${shown} of ${view}`);
+  assert.ok(held > shown, "what is too much scrolls inside");
+  assert.equal(await items().last().locator(".step-title").innerText(), "Committed the changes");
+  const texts = async (at: number) => [await items().nth(at).locator(".step-title").innerText(), await items().nth(at).locator(".step-detail").innerText()];
   const [read, where] = await texts(0);
   assert.equal(read, "Read invoice.ts");
   assert.match(where!, /(?:^|\/)src$/, "the folder it is in");
   assert.deepEqual(await texts(1), ["Searched the project", "total1"]);
-  assert.equal(await steps().nth(5).locator(".step-ended").innerText(), "Failed");
-  assert.equal(await steps().locator(".step-ended").count(), 1);
-  const third = steps().nth(3);
+  assert.equal(await items().nth(5).locator(".step-ended").innerText(), "Failed");
+  assert.equal(await items().locator(".step-ended").count(), 1);
+});
+
+test("a step opens onto what it ran inside the same box, and its wheel is its own", async () => {
+  const third = items().nth(3);
   await third.getByRole("button").click();
   await third.getByText("40 total").waitFor();
   await third.getByRole("button").first().click();
   await third.getByText("40 total").waitFor({ state: "detached" });
-  await page().getByRole("button", { name: "Show fewer" }).click();
-  assert.equal(await steps().count(), 12);
+  const before = await talk().evaluate((view) => view.scrollTop);
+  const box = (await inner().boundingBox())!;
+  await crew.window.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await crew.window.mouse.wheel(0, 120);
+  await waitFor(async () => (await inner().evaluate((one) => one.scrollTop)) > 0, { message: "it scrolls inside" });
+  await rest(250);
+  assert.equal(await line().getAttribute("aria-expanded"), "true", "scrolling inside it shuts nothing");
+  assert.equal(await talk().evaluate((view) => view.scrollTop), before, "and the chat does not go with it");
+});
+
+test("it shuts on the chat being scrolled, on Escape, on a press elsewhere and on its own line, each by its height and without the line moving", async () => {
+  const shuts = async (how: () => Promise<unknown>) => {
+    await line().scrollIntoViewIfNeeded();
+    const at = await top();
+    await sampling(500);
+    await how();
+    await panel().waitFor({ state: "detached" });
+    await rest(300);
+    const seen = await sampled();
+    assert.equal(await line().getAttribute("aria-expanded"), "false");
+    assert.deepEqual(seen.tops, [at], `the line moved: ${seen.tops}`);
+    assert.ok(
+      seen.heights.some((height) => height > 0),
+      "it was seen going",
+    );
+    assert.equal(seen.heights.at(-1), 0);
+  };
+  const opens = async () => {
+    await line().scrollIntoViewIfNeeded();
+    await line().click();
+    await panel().waitFor();
+    await waitFor(async () => (await inner().evaluate((one) => one.clientHeight)) > 100, { message: "it is open" });
+  };
+  await shuts(() => crew.window.keyboard.press("Escape"));
+  await opens();
+  await shuts(() => line().click());
+  await opens();
+  await shuts(() => talk().click({ position: { x: 6, y: 6 } }));
+  await opens();
+  const view = (await talk().boundingBox())!;
+  // The chat, not the box, is under the wheel.
+  await crew.window.mouse.move(view.x + 6, view.y + view.height / 2);
+  await crew.window.mouse.wheel(0, -40);
+  await panel().waitFor({ state: "detached" });
+});
+
+test("it is open as the agent writes, and neither shuts nor moves where it was pressed", async () => {
+  await works("Writing", "steps 10 700");
+  await line().waitFor();
+  await line().scrollIntoViewIfNeeded();
+  await sampling(250);
   await line().click();
-  assert.equal(await steps().count(), 0);
+  await panel().waitFor();
+  await rest(300);
+  const seen = await sampled();
+  assert.equal(seen.tops.length, 1, `the line moved: ${seen.tops}`);
+  assert.equal(seen.scrolls.length, 1, `the chat jumped: ${seen.scrolls}`);
+  const count = await items().count();
+  await answers("The totals add up.");
+  assert.equal(await line().getAttribute("aria-expanded"), "true", "nothing it wrote shut it");
+  assert.ok((await items().count()) > count, "what it went on to do is in it");
+  assert.equal(await panel().count(), 1);
+});
+
+test("a few steps are all it holds, and as tall as they are", async () => {
+  await works("Few", "steps 3 20");
+  await answers("The totals add up.");
+  await line().click();
+  await panel().waitFor();
+  await waitFor(async () => (await items().count()) === 3, {
+    message: "its three",
+  });
+  await waitFor(async () => (await inner().evaluate((one) => one.scrollHeight - one.clientHeight)) <= 1, { message: "nothing to scroll" });
+  assert.ok((await inner().evaluate((one) => one.clientHeight)) < 200);
+  await line().click();
+  await panel().waitFor({ state: "detached" });
+});
+
+test("with the motion turned down it is there, and gone, at once", async () => {
+  await crew.window.emulateMedia({ reducedMotion: "reduce" });
+  await line().scrollIntoViewIfNeeded();
+  await sampling(400);
+  await line().click();
+  await panel().waitFor();
+  await rest(450);
+  const seen = await sampled();
+  assert.deepEqual([...new Set(seen.heights.filter((height) => height > 0))].length, 1, `it grew by steps: ${seen.heights}`);
+  await sampling(400);
+  await line().click();
+  await panel().waitFor({ state: "detached", timeout: 300 });
+  const gone = await sampled();
+  assert.equal(gone.tops.length, 1);
+  await crew.window.emulateMedia({ reducedMotion: null });
 });
 
 test("one that ends failing says so, there and on its own line", async () => {
@@ -89,7 +242,7 @@ test("one that ends failing says so, there and on its own line", async () => {
   await waitFor(async () => (await line().locator(".step-ended").count()) === 1, { message: "it says so" });
   assert.match(await said(), /^Ran the tests Failed npm test 6 steps/);
   await line().click();
-  assert.equal(await steps().last().locator(".step-ended").innerText(), "Failed");
+  assert.equal(await items().last().locator(".step-ended").innerText(), "Failed");
 });
 
 test("one that is stopped says at what", async () => {
@@ -103,7 +256,7 @@ test("a single step opens straight onto what it ran", async () => {
   await works("Single", "!echo hello");
   await waitFor(async () => (await said()).startsWith("Ran a command echo hello"), { message: "it ran" });
   await line().click();
-  await page().locator(".chat-opened").getByText("echo hello", { exact: true }).waitFor();
-  assert.equal(await steps().count(), 0);
+  await panel().getByText("echo hello", { exact: true }).waitFor();
+  assert.equal(await items().count(), 0, "a list of one is not drawn");
   assert.deepEqual(errors, []);
 });
