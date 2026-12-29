@@ -199,7 +199,8 @@ test("one that is alone goes nowhere, and says no number", async () => {
   await isOn("Two");
   await phone.emulateMedia({ reducedMotion: "reduce" });
   await drag([[300, 400]], [[200, 400]]);
-  assert.equal(await phone.evaluate(() => document.getAnimations().length), 0);
+  // The chat behind it has its own: what fades its ends goes with the scroll.
+  assert.equal(await viewer().evaluate((all) => all.getAnimations({ subtree: true }).length), 0);
   await rests();
   await drag([[200, 300]], [[200, 600]]);
   await isGone();
