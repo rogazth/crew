@@ -1,4 +1,5 @@
 // Cuts a release from any machine: `npm run release -- <patch|minor|major|X.Y.Z>`.
+// Stops when development added more than one migration since the last release.
 // Pushes master and waits for Audit to pass on it (scripts/release-audit.mjs), then
 // bumps the version everywhere it lives, commits, tags and pushes master and the
 // tag together. The tag starts .github/workflows/release.yml, which builds the app
@@ -8,9 +9,11 @@ import { spawn } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { auditCommit, canAskAudit } from "./release-audit.mjs";
+import { lastRelease, newMigrations } from "./release/migrations.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const BRANCH = "master";
+const STORE = "crates/crew-core/src/store.rs";
 // The workspace crates whose version Cargo.lock records.
 const CRATES = ["crew-cli", "crew-core", "crew-protocol", "crewd"];
 
@@ -85,6 +88,16 @@ await run("git", ["fetch", "origin", BRANCH, "--tags"]);
 const behind = await run("git", ["rev-list", "--count", `HEAD..origin/${BRANCH}`], { capture: true });
 if (behind !== "0") fail(`${BRANCH} is ${behind} commits behind origin. Pull first.`);
 if (await run("git", ["tag", "--list", tag], { capture: true })) fail(`${tag} already exists.`);
+
+// Before anything is pushed: a release carries one change of the schema, however many development made.
+const released = lastRelease((await run("git", ["tag", "--merged", "HEAD"], { capture: true })).split("\n"));
+if (released) {
+  const count = newMigrations(
+    await run("git", ["show", `${released}:${STORE}`], { capture: true }),
+    await run("git", ["show", `HEAD:${STORE}`], { capture: true }),
+  );
+  if (count > 1) fail(`There are ${count} migrations since ${released}, and a release carries one. Join them first: .claude/skills/release/SKILL.md.`);
+}
 
 // The Release workflow refuses to publish while Audit fails, so a tag on a commit Audit
 // rejects only burns the version. Audit is asked about this very commit before it is
