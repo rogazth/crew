@@ -632,7 +632,7 @@ export const UPLOAD_STREAM = 0;
  * its waiter), u64 offset in the file, u8 length of the upload id, the id in
  * ASCII, then the piece's bytes to the end of the frame.
  */
-export function uploadFrame(requestId: number, upload: string, offset: number, bytes: Uint8Array): Uint8Array {
+export function uploadFrame(requestId: number, upload: string, offset: number, bytes: Uint8Array): Uint8Array<ArrayBuffer> {
   const name = new TextEncoder().encode(upload);
   if (name.byteLength > 255) throw new Error("Upload id is too long");
   const head = 17 + name.byteLength;

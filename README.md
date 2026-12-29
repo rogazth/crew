@@ -86,6 +86,7 @@ For a checkout, `scripts/crew-dev dev` runs the app from source, `scripts/crew-d
 
 ```bash
 npm run check                       # eslint + tsc + vitest + react-doctor
+npm run check:quick                 # the same rules by oxlint and TypeScript 7, in seconds: for while you edit, `check` decides
 cargo test --workspace
 
 node scripts/drive.mjs              # two bots and a message between them, headless

@@ -1,0 +1,8 @@
+{
+  "name": "typescript-7",
+  "private": true,
+  "description": "TypeScript 7 for npm run types:quick, in a package of its own: an alias next to typescript takes over node_modules/.bin/tsc.",
+  "dependencies": {
+    "typescript": "7.1.2"
+  }
+}
