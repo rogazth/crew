@@ -1075,7 +1075,7 @@ pub fn serve_on(mut config: Config, listen: Listen) -> Result<Handle, String> {
     let tools_dir = data_dir.as_ref().map(|dir| dir.join("bin"));
     let tailscale_dir = match &data_dir {
         Some(dir) => dir.join("tailscale-download"),
-        None => std::env::temp_dir().join(format!("crew-tailscale-{}", std::process::id())),
+        None => crew_core::paths::tmp("tailscale-download"),
     };
     let app = app_watch::AppWatch::new(data_dir.as_deref());
     let vault: Arc<dyn connectors::vault::VaultStore> = match config.vault.take() {
