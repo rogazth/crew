@@ -24,9 +24,11 @@ function findSpot(spot: Spot, page: Element): HTMLElement | undefined {
 
 function lookAt(page: Element, keys: Element | null, scrolled: ReadonlySet<Element>): PageLeft {
   const fields = [...page.querySelectorAll<Field>(FIELDS)].flatMap((field): FieldLeft[] => {
-    const { value, selectionStart: from, selectionEnd: to, selectionDirection, scrollTop: down, scrollLeft: over, inSight } = field;
-    // A box to check has none.
-    if (!value || from === null || to === null) return [];
+    // A box to check has none. How far down one with no words is, is not asked: the page would be laid out for it as it goes.
+    const { value } = field;
+    if (!value) return [];
+    const { selectionStart: from, selectionEnd: to, selectionDirection, scrollTop: down, scrollLeft: over, inSight } = field;
+    if (from === null || to === null) return [];
     return [{ spot: spotOf(field, page), words: value, from, to, way: selectionDirection ?? "none", down, over, inSight }];
   });
   const boxes = [...scrolled].filter((box) => page.contains(box) && box.closest("[data-row]")).map((box) => ({ spot: spotOf(box, page), down: box.scrollTop, over: box.scrollLeft }));

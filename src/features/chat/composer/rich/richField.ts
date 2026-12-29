@@ -48,8 +48,8 @@ function takeUp(start: EditorState, { steps, from, to }: Left): EditorState {
   return state.update({ selection: { anchor: from, head: to } }).state;
 }
 
-/** Ties a field that draws lists, links and tags to a chat's draft. Its text is the draft's, as it is sent. */
-export function richField(place: HTMLElement, chat: Chat, onAsked: (asked: Asked | null) => void, left?: Left): RichField {
+/** Ties a field that draws lists, links and tags to a chat's draft. Its text is the draft's, as it is sent. `hint`: what it says while it is empty. */
+export function richField(place: HTMLElement, chat: Chat, onAsked: (asked: Asked | null) => void, hint: string, left?: Left): RichField {
   const ask = asker(chat, onAsked);
   const places = new Places();
   const links = new Links();
@@ -84,7 +84,7 @@ export function richField(place: HTMLElement, chat: Chat, onAsked: (asked: Asked
       EditorView.domEventHandlers({ drop: (event) => Boolean(event.dataTransfer?.files.length) }),
       dropCursor(),
       EditorView.lineWrapping,
-      hinted.of([]),
+      hinted.of(placeholder(hint)),
       EditorView.contentAttributes.of({ "aria-label": "Message", "data-write": "", spellcheck: "true", autocorrect: "on", autocapitalize: "sentences", writingsuggestions: "true" }),
       EditorView.updateListener.of((update) => {
         const { view, state, docChanged, selectionSet, focusChanged, transactions } = update;
@@ -100,11 +100,12 @@ export function richField(place: HTMLElement, chat: Chat, onAsked: (asked: Asked
       }),
     ],
   });
+  // It is made out of the page: in it, each thing it sets on itself would have all of a chat that has just come styled once more.
   const view = new EditorView({
     state: left ? takeUp(start, left) : start.update({ selection: { anchor: draft.text.length }, effects: setTags.of(draft.named.map(mentionTag)) }).state,
-    parent: place,
   });
   view.dom.dataset.field = "";
+  place.append(view.dom);
   // Whoever asks a field for its words, or for its caret, asks this one as any other.
   Object.defineProperties(view.contentDOM, {
     value: { get: () => view.state.doc.toString() },

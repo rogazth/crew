@@ -56,16 +56,16 @@ export function openField(place: HTMLElement, sessionId: string, hint: string, h
     place.style.height = `${field.element.closest<HTMLElement>("[data-field]")!.offsetHeight}px`;
   });
   const plain = rich ? null : plainField(place, chat, heard.asked);
+  plain?.hint(said);
   let field: Field = plain ?? openRich();
   watch();
 
   function openRich(left?: Left): Field {
-    const made = rich!.richField(place, chat, heard.asked, left);
+    const made = rich!.richField(place, chat, heard.asked, said, left);
     heard.rich(made);
     return made;
   }
   function watch() {
-    field.hint(said);
     grew.disconnect();
     grew.observe(field.element.closest("[data-field]")!);
   }
@@ -99,6 +99,7 @@ export function openField(place: HTMLElement, sessionId: string, hint: string, h
     hold: now((field, extras: readonly Extra[], words?: string) => field.hold(extras, words)),
     leave: now((field) => field.leave()),
     hint: (hint) => {
+      if (hint === said) return;
       said = hint;
       field.hint(hint);
     },
