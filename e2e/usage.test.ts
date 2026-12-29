@@ -85,7 +85,7 @@ test("on a phone it is a pill over the list with each provider's number, one wit
     assert.equal(await pill.getAttribute("aria-label"), "Usage. Claude, 5 hours: 90% used. Grok, Weekly: 32% used");
     assert.equal(await pill.innerText().then((said) => said.replace(/\s+/g, " ")), "90% 32%");
     // It is the only one, in the middle of the screen's foot, and the list ends over it.
-    assert.equal(await page.locator("#root").getByRole("button", { name: /^Usage/ }).count(), 1);
+    assert.equal(await page.locator("#root").getByRole("button", { name: /^Usage\./ }).count(), 1);
     const at = (await pill.boundingBox())!;
     assert.ok(Math.abs(at.x + at.width / 2 - 195) < 1 && at.y + at.height <= 844 - 12, JSON.stringify(at));
     const ends = await page.locator("#root .win-list").evaluate((list) => {
