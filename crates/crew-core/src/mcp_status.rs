@@ -136,6 +136,11 @@ impl McpHost {
         false
     }
 
+    #[cfg(test)]
+    pub fn is_reading(&self, session_id: &str) -> bool {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).get(session_id).is_some_and(|held| held.reading)
+    }
+
     /// The session is gone.
     pub fn forget(&self, session_id: &str) {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).remove(session_id);

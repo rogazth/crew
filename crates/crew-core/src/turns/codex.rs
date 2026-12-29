@@ -237,6 +237,13 @@ impl CodexLive {
     /// Everything waiting on the process, let go: it is gone, or about to be.
     pub(super) fn release(&mut self) {
         self.calls.clear();
+        self.turn_over();
+    }
+
+    /// What waits on the user for the turn, let go. What was asked of the
+    /// process itself (its skills, its servers) waits on: a kept one still
+    /// answers, and one that goes takes its calls with it.
+    fn turn_over(&mut self) {
         for (_, pending) in self.approvals.drain() {
             let _ = pending.tx.send(ApprovalResolution::Cancelled);
         }
@@ -338,7 +345,7 @@ impl TurnHost {
         // vouches for.
         let (unread, closed) = match self.lock().get_mut(&session_id) {
             Some(Live::Codex(live)) => {
-                live.release();
+                live.turn_over();
                 (std::mem::take(&mut live.steers), !live.cancelled)
             }
             _ => (Vec::new(), false),
@@ -1772,7 +1779,7 @@ pub(super) fn subagent_updated(
 /// protocol Crew uses: the handshake, `thread/start` and `thread/resume`,
 /// `turn/start`, `turn/steer`, `turn/interrupt`, `skills/list` (one enabled
 /// skill and one disabled; a file named like the log plus `.no-skills` makes
-/// it fail), `config/mcpServer/reload`, the commands Crew maps to methods
+/// it fail, and one plus `.late-skills` has it wait until that is gone), `config/mcpServer/reload`, the commands Crew maps to methods
 /// (`thread/compact/start` and `review/start`, which run as turns of their
 /// own; `thread/goal/set|get|clear` and `mcpServerStatus/list`, which answer
 /// at once), and the server's own approval and question requests. Every request it gets is appended to the log as `{method,
@@ -2004,6 +2011,12 @@ def side_turn():
     turn = {"id": str(uuid.uuid4()), "inbox": [], "interrupted": threading.Event(), "stubborn": False}
     state["turn"] = turn
     return turn
+def skills(rid, params):
+    # One enabled skill and one the user turned off, as the schema shapes them.
+    cwd = (params.get("cwds") or [os.getcwd()])[0]
+    skill = {"name": "review-pr", "description": "Reviews a pull request in depth.", "shortDescription": None, "enabled": True, "interface": {"shortDescription": "Review a pull request"}, "path": cwd + "/.agents/skills/review-pr/SKILL.md", "scope": "repo", "pluginId": None, "dependencies": None}
+    off = dict(skill, name="old-notes", enabled=False, path=cwd + "/.agents/skills/old-notes/SKILL.md")
+    out({"id": rid, "result": {"data": [{"cwd": cwd, "errors": [], "skills": [skill, off]}]}})
 for line in sys.stdin:
     try: m = json.loads(line)
     except Exception: continue
@@ -2103,12 +2116,13 @@ for line in sys.stdin:
             out({"method": "mcpServer/startupStatus/updated", "params": {"name": "sentry", "status": "ready"}})
     elif method == "skills/list" and os.path.exists(LOG + ".no-skills"):
         out({"id": rid, "error": {"code": -32603, "message": "the skill folders cannot be read"}})
+    elif method == "skills/list" and os.path.exists(LOG + ".late-skills"):
+        def late(rid=rid, params=params):
+            while os.path.exists(LOG + ".late-skills"): time.sleep(0.02)
+            skills(rid, params)
+        threading.Thread(target=late, daemon=True).start()
     elif method == "skills/list":
-        # One enabled skill and one the user turned off, as the schema shapes them.
-        cwd = (params.get("cwds") or [os.getcwd()])[0]
-        skill = {"name": "review-pr", "description": "Reviews a pull request in depth.", "shortDescription": None, "enabled": True, "interface": {"shortDescription": "Review a pull request"}, "path": cwd + "/.agents/skills/review-pr/SKILL.md", "scope": "repo", "pluginId": None, "dependencies": None}
-        off = dict(skill, name="old-notes", enabled=False, path=cwd + "/.agents/skills/old-notes/SKILL.md")
-        out({"id": rid, "result": {"data": [{"cwd": cwd, "errors": [], "skills": [skill, off]}]}})
+        skills(rid, params)
     else:
         out({"id": rid, "error": {"code": -32601, "message": "unknown " + str(method)}})
 "#;
@@ -2454,7 +2468,8 @@ mod catalog_tests {
         let (host, session, log, _) = started("hello");
         wait_for(|| mcp_state_of(&host, &session, "sentry") == Some(NeedsAuth));
         // The reads the thread's opening asked for are over, or they would replace the error.
-        wait_for(|| !host.is_running(&session) && !sent(&log, "mcpServerStatus/list").is_empty());
+        wait_for(|| !host.is_running(&session) && !host.mcp_status.is_reading(&session));
+        assert!(!sent(&log, "mcpServerStatus/list").is_empty());
         host.codex_mcp_notice(
             &session,
             "mcpServer/oauthLogin/completed",
@@ -2499,6 +2514,23 @@ mod catalog_tests {
         assert!(entries.iter().any(|entry| entry.name == "review-pr" && entry.kind == "skill"), "{entries:?}");
         assert!(entries.iter().all(|entry| entry.kind == "crew" || entry.kind == "skill"), "{entries:?}");
         assert!(!entries.iter().any(|entry| entry.name == "reload"), "a bot has no reload");
+    }
+
+    /// A turn that ends before Codex said its skills leaves them to come: the
+    /// process is kept, and nothing would ask it for them again.
+    #[test]
+    fn skills_that_come_after_a_short_turn_are_in_the_menu() {
+        let late = std::cell::RefCell::new(std::path::PathBuf::new());
+        let (host, session, log, cwd) = started_prepared("bot", "hello", None, None, Vec::new(), |log| {
+            *late.borrow_mut() = format!("{}.late-skills", log.display()).into();
+            std::fs::write(&*late.borrow(), "").expect("flag");
+        });
+        wait_for(|| sent(&log, "skills/list").len() == 1);
+        wait_for(|| !host.is_running(&session));
+        std::fs::remove_file(&*late.borrow()).expect("flag");
+        wait_for(|| host.commands().holds("codex", &cwd));
+        let entries = host.commands_list(&session).expect("menu").entries;
+        assert!(entries.iter().any(|entry| entry.name == "review-pr" && entry.kind == "skill"), "{entries:?}");
     }
 
     /// With no catalog for its folder, a Codex session's menu is Crew's
