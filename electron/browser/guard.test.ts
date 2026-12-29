@@ -25,7 +25,7 @@ function setup() {
     whereIs: (tab) => (tab === TAB ? page : null),
     usedAt: () => state.used,
     aliasOf: (machine) => ({ local: null, devbox: "devbox" })[machine],
-    isNear: async (host) => /localhost$|^127\.|^192\.168\./.test(host),
+    isNear: async (host) => /localhost$|^127\.|^192\.168\.|^nas\.example$/.test(host),
     end: (tab) => void ended.push(tab),
     closePopups: () => void cleaned.push("windows"),
     tell: async (machine, method) => void told.push(`${machine} ${method}`),
@@ -223,6 +223,16 @@ describe("a yes", () => {
     for (const url of ["http://localhost:3000/", "http://0.0.0.0:3000/", "http://[::1]:3000/", "http://127.8.8.8:3000/", "http://devbox.localhost:3000/"]) expect(await to(url), url).toBe("runs");
     void to("http://192.168.1.1/");
     await vi.waitFor(() => expect(asks()).toMatchObject([{ site: "192.168.1.1", near: true }]));
+  });
+
+  it("for any site is not for a name that was found to lead to the person's network, at each step either", async () => {
+    const { guard, asked, send, asks } = setup();
+    await asked("any", "browser_snapshot", { machine: "devbox" });
+    void send("browser_navigate", { machine: "devbox", args: { url: "https://nas.example/" } });
+    await vi.waitFor(() => expect(asks()).toMatchObject([{ site: "nas.example", near: true }]));
+    const { may } = (await guard.check("devbox", { callId: 1, tab: TAB, tool: "browser_wait_for", args: {}, caller: caller("s1") }, "w1", () => false, () => {}, new AbortController().signal)) as BrowserCall;
+    const at = (host: string) => may!({ url: `https://${host}/`, origin: "null" });
+    expect([at("nas.example"), at("bank.example")]).toEqual([false, true]);
   });
 
   it("covers the page as it is at each step", async () => {

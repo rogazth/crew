@@ -86,6 +86,8 @@ export function createGuard({ now = Date.now, whereIs, usedAt, aliasOf, isNear, 
   const brings = new Set<string>();
   /** The pages the person asked for themself, from an agent's own browser, by machine and site. */
   const coming = new Map<string, number>();
+  /** The names that lead to this computer or its network, which they do not say themselves. */
+  const foundNear = new Set<string>();
   let last: BrowserHold[] = [];
   /** The workspace each tab in use is in. */
   const workspaces = new Map<string, string>();
@@ -169,9 +171,15 @@ export function createGuard({ now = Date.now, whereIs, usedAt, aliasOf, isNear, 
   /** A session of another machine has its own `localhost`, which is none of this computer. */
   const isItsOwn = (machine: string, url: string) => machine === LOCAL || (aliasOf(machine) ?? null) === (aliasOfHost(hostOf(url)) ?? undefined);
   /** Whether a page is on this computer or its network, for one that is not. */
-  const nearOf = async (machine: string, url: string) => !isItsOwn(machine, url) && (await isNear(hostOf(url)));
-  /** The same as far as the address itself says. */
-  const isNearByName = (machine: string, url: string) => !isItsOwn(machine, url) && !["web", null].includes(spaceOfHost(hostOf(url)));
+  const nearOf = async (machine: string, url: string) => {
+    if (isItsOwn(machine, url)) return false;
+    const near = await isNear(hostOf(url));
+    if (near) foundNear.add(hostOf(url));
+    else foundNear.delete(hostOf(url));
+    return near;
+  };
+  /** The same as far as the address itself says, or was found of its name when the call, or the page, asked to go there. */
+  const isNearByName = (machine: string, url: string) => !isItsOwn(machine, url) && (foundNear.has(hostOf(url)) || !["web", null].includes(spaceOfHost(hostOf(url))));
 
   /**
    * The call, if it may run: with what it may read, and asked for if need be. Else why not, in words for the agent. `asking` says that the
