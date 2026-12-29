@@ -795,21 +795,20 @@
     min-width: 36px;
     height: 36px;
     border-radius: 14px;
+    --reach: -4px 0;
 
     &::after {
       content: "";
       position: absolute;
-      inset: -4px 0;
+      inset: var(--reach);
     }
   }
   .write-tools > .write-add {
     width: 36px;
-    margin-right: 2px;
+    margin-right: 4px;
     color: var(--t2);
+    --reach: -4px;
 
-    &::after {
-      inset: -4px -2px -4px -6px;
-    }
     > svg {
       width: 22px;
       height: 22px;
@@ -832,10 +831,8 @@
   .write-tools > .write-send {
     width: 36px;
     margin-left: 8px;
+    --reach: -4px;
 
-    &::after {
-      inset: -4px;
-    }
     > svg {
       scale: 1.2;
     }
@@ -872,10 +869,7 @@
     > button {
       width: 30px;
       min-width: 0;
-
-      &::after {
-        inset-inline: -7px;
-      }
+      --reach: -4px -7px;
     }
   }
   .write-file :is(.write-remove, .write-retry) {
