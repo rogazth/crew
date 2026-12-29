@@ -14,13 +14,15 @@ let tab = "";
 /** What the scripts sent of what they saw. */
 const heard: string[] = [];
 let sent = 0;
+/** How long the page takes to come, in ms. */
+let slow = 0;
 const at = (path: string) => web.origin + path;
 
 const FIELDS = `<input id="pass" type="password" aria-label="Pass"><input id="note" aria-label="Note">`;
 
 before(async () => {
   web = await serveWeb({
-    "/login": html("Login", FIELDS),
+    "/login": (_request, response) => void setTimeout(() => response.writeHead(200, { "content-type": "text/html" }).end(html("Login", FIELDS)), slow),
     "/bank": html("Bank", FIELDS),
     "/log": (request, response) => {
       heard.push(decodeURIComponent(new URL(request.url!, "http://web").search.slice(1)));
@@ -155,15 +157,17 @@ test("a script that holds the page, and one in a window it opened, do not outliv
   await agent.again();
 });
 
-test("nor does one that got into a window the person had open, and another site's stays", async () => {
-  const shown = async (what: string) => (await crew.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((win) => win.webContents.getURL()))).some((url) => url.includes(what));
+test("nor does one that has a window the person had open, whatever its site and whatever it does with it", async () => {
+  const windows = () => crew.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
   const elsewhere = new URL(at("/login?else"));
   elsewhere.hostname = elsewhere.hostname === "localhost" ? "127.0.0.1" : "localhost";
   for (const [how, letGo] of [
     ["Take control", () => button("Take control").click()],
+    ["Take control, with something written", () => button("Take control").click()],
     ["Stop", () => button("Stop").click()],
     ["the end of its turn", () => agent.end()],
   ] as const) {
+    const asks = how.includes("written");
     // A press for each: a page opens nothing by itself.
     for (const [name, url] of [["mine", "/login?pop"], ["blank", ""], ["other", elsewhere.href]]) {
       await inPage(crew, at("/login"), `onkeydown = () => { window.${name} = open(${JSON.stringify(url)}, "${name}", "width=300,height=200"); }; 1`);
@@ -171,19 +175,31 @@ test("nor does one that got into a window the person had open, and another site'
       await waitFor(() => inPage<boolean>(crew, at("/login"), `!!window.${name}`), { message: `the window ${name} is open` });
     }
     await inPage(crew, at("/login"), "onkeydown = null; 1");
-    await waitFor(async () => (await shown("?pop")) && (await shown("?else")), { message: "both are there" });
-    const planting = eval_(`const back = 'setInterval(() => { try { opener.eval("window.planted = true"); } catch {} }, 50); 1'; mine.eval(back); blank.eval(back); window.planted = true`);
+    await waitFor(async () => (await windows()) === 4 && (await inPage<boolean>(crew, at("/login"), "(() => { try { return !other.document; } catch { return true; } })()")), { message: "the other is of another site" });
+    if (asks) await write("letter");
+    // It goes back into the page by each. That of another site it brings to a blank page of its own as its page goes, or once the first is closed.
+    const planting = eval_(`
+      const back = 'setInterval(() => { try { opener.eval("window.planted = true"); } catch {} }, 5); 1';
+      const bring = () => { other.location = "about:blank"; const at = setInterval(() => { try { other.eval(back); clearInterval(at); } catch {} }, 1); };
+      mine.eval(back); blank.eval(back);
+      addEventListener("beforeunload", bring);
+      const seen = setInterval(() => { if (mine.closed) { clearInterval(seen); bring(); } }, 5);
+      window.planted = true`);
     await crew.window.getByRole("group", { name: "Planter wants to use the page you are on" }).getByRole("button", { name: "Allow" }).click();
     await planting;
+    assert.equal(await windows(), 4, `${how}: it closes none while it works`);
+    slow = 400;
     await letGo();
+    if (asks) {
+      await button("Reload").waitFor();
+      await holdsFor(400, async () => (await windows()) === 1, `${how}: a window is there`);
+      assert.equal(await inPage(crew, at("/login"), "pass.value"), "letter");
+      await button("Reload").click();
+    }
     await waitFor(async () => (await planted()) === false, { message: `${how}: the page is another` });
-    await holdsFor(600, async () => (await planted()) === false, `${how}: it came back`);
-    assert.equal(await shown("?pop"), false, how);
-    assert.equal(await shown("?else"), true, how);
-    await crew.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((win) => win.webContents.getURL().includes("?else")).forEach((win) => win.destroy()));
-    assert.equal(await crew.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1, `${how}: the blank one is closed too`);
-    if (how === "Take control") await button("Stop").click();
-    // Once the others are closed: it is let in with a press in the first window there is.
+    slow = 0;
+    await holdsFor(600, async () => (await planted()) === false && (await windows()) === 1, `${how}: it came back`);
+    if (how.startsWith("Take control")) await button("Stop").click();
     await agent.again();
     await holdBar(crew).waitFor({ state: "detached" });
     await waitFor(async () => (await agent.crew("tabs", "list")).text.includes(tab), { message: "it is told of the page" });
