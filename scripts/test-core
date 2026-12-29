@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""The tests of crew-core in little memory: `scripts/test-core [--threads 12] [--parts 4] [filter…]`.
+
+Many of them leave their stand-in agents (a fake opencode, a fake codex) running until the test process
+ends, so what the whole suite uses grows with every test, whatever the threads: 4 GB and 3,400 tasks by the end.
+Here they run in parts, each its own process under `scripts/heavy`, which lets in as many at once as there is room for
+and clears all that each left.
+A filter is cargo's: with one, only what matches runs, in as few parts as it needs.
+"""
+import argparse, os, subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CARGO = ["cargo", "test", "-q", "-p", "crew-core"]
+A_PART = 100  # below this many tests, another part costs more than it saves
+
+
+def heavy(options, command, **kwargs):
+    env = {**os.environ, "RUST_TEST_THREADS": str(args.threads)}
+    return subprocess.run([f"{ROOT}/scripts/heavy", *options, "--", *command], cwd=ROOT, env=env, **kwargs)
+
+
+parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+parser.add_argument("--threads", type=int, default=12)
+parser.add_argument("--parts", type=int, default=4)
+parser.add_argument("filters", nargs="*")
+args = parser.parse_args()
+
+built = heavy(["--mem", "3G", "--max", "15m"], [*CARGO, "--no-run"])
+if built.returncode:
+    sys.exit(built.returncode)
+listed = heavy(["--mem", "1G", "--max", "2m"], [*CARGO, "--lib", "--", "--list", "--format", "terse", *args.filters], stdout=subprocess.PIPE, text=True)
+if listed.returncode:
+    sys.exit(listed.returncode)
+tests = [line[: -len(": test")] for line in listed.stdout.splitlines() if line.endswith(": test")]
+parts = max(1, min(args.parts, -(-len(tests) // A_PART)))
+print(f"test-core: {len(tests)} tests in {parts} part{'s' * (parts > 1)}, {args.threads} at once", flush=True)
+
+failed = []
+
+
+def run(part):
+    # Dealt one by one: the slow ones of a module are neighbours, and would all land in one part.
+    command = [*CARGO, "--lib", "--", "--exact", *tests[part::parts]]
+    ran = heavy(["--mem", "2G", "--cpu", "6", "--tasks", "3000", "--max", "5m"], command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    print(f"test-core: part {part + 1} of {parts}\n{ran.stdout}", flush=True)
+    if ran.returncode:
+        failed.append(f"part {part + 1} (exit {ran.returncode})")
+
+
+with ThreadPoolExecutor(parts) as pool:
+    list(pool.map(run, range(parts if tests else 0)))
+rest = heavy(["--mem", "1G", "--max", "5m"], [*CARGO, "--test", "*", "--", *args.filters])
+if rest.returncode:
+    failed.append(f"tests/ (exit {rest.returncode})")
+print("test-core: " + ("failed in " + ", ".join(failed) if failed else "all passed"), flush=True)
+sys.exit(1 if failed else 0)

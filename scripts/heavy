@@ -31,7 +31,7 @@ CARGO_CPUS = 4
 PATIENCE = 5 * 60
 LOOK = 0.5
 GRACE = 5
-#: For a cargo test: twenty at once are slower to fail by the clock, and no faster to end.
+#: For a cargo test: those of crew-core mostly wait, and twelve at once end about as soon as twenty.
 TEST_THREADS = "12"
 
 #: Not the word alone: a folder is called that too.

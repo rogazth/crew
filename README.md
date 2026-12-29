@@ -88,6 +88,7 @@ For a checkout, `scripts/crew-dev dev` runs the app from source, `scripts/crew-d
 npm run check                       # eslint + tsc + vitest + react-doctor
 npm run check:quick                 # the same rules by oxlint and TypeScript 7, in seconds: for while you edit, `check` decides
 cargo test --workspace
+scripts/test-core                   # those of crew-core in parts of 1.4 GB, where the whole takes over 4
 
 node scripts/drive.mjs              # two bots and a message between them, headless
 SCENARIO=code node scripts/drive.mjs
