@@ -118,17 +118,8 @@ test("a line is lit only while it is pressed", async () => {
   const { x, y } = (await model.boundingBox())!;
   const finger = await phone.context().newCDPSession(phone);
   const touch = (type: "touchStart" | "touchMove" | "touchEnd", at?: number) => finger.send("Input.dispatchTouchEvent", { type, touchPoints: at === undefined ? [] : [{ x: x + 60, y: at }] });
-  // Chromium does not say `:active` for a touch that is acted out: it is told to.
-  await finger.send("DOM.enable");
-  await finger.send("CSS.enable");
-  const { root } = await finger.send("DOM.getDocument");
-  await model.evaluate((row) => row.setAttribute("data-pressed-here", ""));
-  const { nodeId } = await finger.send("DOM.querySelector", { nodeId: root.nodeId, selector: "[data-pressed-here]" });
-  const pressed = (is: boolean) => finger.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: is ? ["active"] : [] });
-  await pressed(true);
-  assert.notEqual(await ground(), "rgba(0, 0, 0, 0)", "it is lit under the finger");
-  await pressed(false);
   await touch("touchStart", y + 12);
+  await waitFor(async () => (await ground()) !== "rgba(0, 0, 0, 0)", { message: "it is lit under the finger" });
   // Up: the list's scroll, and not the drawer's way down.
   for (const by of [10, 20, 30, 40]) await touch("touchMove", y + 12 - by);
   await touch("touchEnd");

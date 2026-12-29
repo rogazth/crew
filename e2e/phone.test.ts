@@ -31,8 +31,9 @@ const chat = () => phone.getByRole("tabpanel", { name: "Page", exact: true });
 const field = () => messageField(chat());
 const send = () => chat().getByRole("button", { name: "Send", exact: true });
 const said = (text: string) => chat().locator(".talk").getByText(text, { exact: true });
+/** That of the screen in front: as one goes and the other comes, both are seen. */
 const back = async () => {
-  await phone.getByRole("button", { name: "Back", exact: true }).tap();
+  await phone.locator("button.phone-back:not([inert] *)").filter({ visible: true }).tap();
   await row("Trips").waitFor();
 };
 

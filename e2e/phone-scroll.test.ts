@@ -108,15 +108,16 @@ const going = () =>
 
 /** Presses the button while the chat does go: a busy machine may be late for it, and throws it again. */
 async function pressAsItGoes(press: (x: number, y: number) => Promise<unknown>) {
-  await phone.locator(".talk-end").waitFor({ state: "attached" });
-  const { x, y } = await phone.locator(".talk-end").evaluate((one) => {
-    const box = one.getBoundingClientRect();
-    return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
-  });
   for (let time = 0; time < 5; time++) {
     await fling();
     await phone.locator(".talk-end[data-on]").waitFor();
-    if ((await going()) > 12) return press(x, y);
+    if ((await going()) <= 12) continue;
+    // Only now: a chat that was just opened was still coming in from the side, with its button somewhere else.
+    const { x, y } = await phone.locator(".talk-end").evaluate((one) => {
+      const box = one.getBoundingClientRect();
+      return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    });
+    return press(x, y);
   }
   assert.fail("it never went by itself");
 }

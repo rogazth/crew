@@ -89,6 +89,7 @@ test("in Settings the way back goes up with the page, and the list is where it w
   const front = phone.locator(".phone-page");
   const nav = phone.getByRole("navigation", { name: "Settings" });
   await nav.waitFor();
+  await waitFor(async () => (await phone.locator("[data-pass]").count()) === 0, { message: "they have come" });
   assert.ok((await top(back())) >= 0);
   const went = await front.evaluate((one) => (one.scrollTop = 80));
   assert.equal(went, 80);

@@ -37,7 +37,7 @@
     transition-duration: 0s;
   }
   /* What has a ground of its own lights over it, whatever it does under a mouse. */
-  [data-held]:is(.bg-card, .bg-pop, .bg-raised, .bg-box) {
+  [data-held]:is(.bg-card, .bg-pop, .bg-raised, .bg-box, .win-tools > button, .win-seek > button) {
     background-image: linear-gradient(var(--press), var(--press));
   }
   /* What was closed gives the focus back, which here is nobody's place. */
@@ -418,7 +418,8 @@
 }
 /* One way back at a time: that of what is out of sight is not there. */
 [data-phone] .win:is([data-peek="yes"], [data-settings]) > .win-main:not([data-pass]) .phone-back,
-[data-phone] .win:not([data-peek="yes"]) > .win-side:not([data-pass]) .phone-back {
+[data-phone] .win:not([data-peek="yes"]) > .win-side:not([data-pass]) .phone-back,
+[data-phone] .win-turn > [inert]:not([data-pass], [data-shown]) .phone-back {
   visibility: hidden;
 }
 /* One over another, as they pass (pass.ts). */

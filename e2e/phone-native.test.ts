@@ -66,6 +66,7 @@ test("a tap on the row at the top goes to the start of the page", async () => {
   await page.getByRole("button", { name: "Back", exact: true }).waitFor();
   const view = page.getByRole("region").first();
   await view.waitFor();
+  await waitFor(async () => (await phone.locator("[data-pass]").count()) === 0, { message: "it has come" });
   // As long as one with much in it.
   await view.evaluate((one) => {
     (one.lastElementChild as HTMLElement).style.paddingBottom = "3000px";
@@ -76,11 +77,17 @@ test("a tap on the row at the top goes to the start of the page", async () => {
   await waitFor(() => view.evaluate((one) => one.scrollTop === 0), { message: "it is at its start" });
   await page.getByRole("button", { name: "Back", exact: true }).tap();
   await side().getByRole("button", { name: "Trip 24", exact: true }).waitFor();
+  await waitFor(() => phone.evaluate(() => (history.state as { way: unknown[] }).way.length === 1 && !document.querySelector("[data-pass]")), { message: "the list is in front" });
 });
 
 test("it opens on the list as it was left, until the real one is there", async () => {
   await phone.addInitScript(() => {
     addEventListener("DOMContentLoaded", () => ((window as unknown as { last?: string | null }).last = document.getElementById("last-list")?.textContent));
+  });
+  // An app of a phone is out of sight before it is closed. The browser of a test no longer has a finger as it loads again.
+  await phone.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
   });
   await phone.reload();
   assert.match((await phone.evaluate(() => (window as unknown as { last?: string | null }).last)) ?? "none", /Trip 24/);

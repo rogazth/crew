@@ -39,6 +39,18 @@ after(async () => {
   await crew?.close();
 });
 
+/** The list is in front, and nothing is going: as one screen goes over another both are seen. */
+const toList = () =>
+  waitFor(
+    async () => {
+      if ((await phone.locator("[data-pass]").count()) > 0) return false;
+      if (await phone.evaluate(() => (history.state as { way: unknown[] }).way.length === 1)) return true;
+      await phone.goBack();
+      return false;
+    },
+    { message: "the list" },
+  );
+
 const row = () => phone.getByRole("complementary", { name: "Sidebar" }).getByRole("button", { name: "Long talk", exact: true });
 
 /** The chat in front, from the list or from wherever it was left. */
@@ -78,7 +90,7 @@ test("a tap on a row and on a button leaves no hover on them", async () => {
   await openChat();
   const back = phone.getByRole("button", { name: "Back", exact: true });
   await back.tap();
-  await row().waitFor();
+  await back.waitFor({ state: "hidden" });
   // The row is now the one that is open, which looks its own way: as it is left by the tap is how it is once the finger is elsewhere.
   const left = await looks(row());
   await phone.getByText("Sessions", { exact: true }).tap();
@@ -225,14 +237,7 @@ test("in Providers an account's name is read whole beside what can be done with 
 test("a row of the search, a field and a small button take a thumb: 44 of the screen", async () => {
   const list = phone.getByRole("complementary", { name: "Sidebar" });
   const add = list.getByRole("button", { name: "New", exact: true });
-  await waitFor(
-    async () => {
-      if (await add.isVisible()) return true;
-      await phone.goBack();
-      return false;
-    },
-    { message: "the list" },
-  );
+  await toList();
   await add.tap();
   await phone.locator("[role=menuitem]", { hasText: "New bot" }).tap();
   const form = phone.getByRole("dialog", { name: "New bot" });
@@ -276,14 +281,7 @@ test("the line of what was done takes a finger past its edges, and each of those
 
 test("a row of Files and how its search matches take a thumb", async () => {
   const add = phone.getByRole("complementary", { name: "Sidebar" }).getByRole("button", { name: "New", exact: true });
-  await waitFor(
-    async () => {
-      if (await add.isVisible()) return true;
-      await phone.goBack();
-      return false;
-    },
-    { message: "the list" },
-  );
+  await toList();
   // What was open over it is still leaving.
   await waitFor(async () => (await phone.getByRole("dialog").count()) === 0, { message: "nothing over the list" });
   await add.tap();
