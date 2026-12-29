@@ -171,6 +171,7 @@ test("with nothing said an agent asks, works in sight once it is let in, gives t
   await crew.window.getByRole("complementary", { name: "Sidebar" }).waitFor();
   await open();
   await isOn(false);
+  await leave();
   await crew.reload();
   await open();
   await isOn(false);

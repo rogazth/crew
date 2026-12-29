@@ -8,8 +8,12 @@ type Hand = { go(at: Point, press: boolean): void; tell(deed: Deed | null): void
 
 /** The last place in each page and what is done there, and who draws it now. They change many times a second at times, so they are no state: nothing is drawn again for them. */
 const points = new Map<string, Point>();
-const deeds = new Map<string, Deed>();
+/** `over`: when it was done. It is kept, as it may be before what draws it is there. */
+const deeds = new Map<string, { deed: Deed; over?: number }>();
 const hands = new Map<string, Hand>();
+
+/** It only looks at the page. An agent does so right after all it does, and that would leave no time to read what it did. */
+const onlyLooks = ({ does }: Deed) => does === "read" || does === "look" || does === "wait";
 
 export function moveHand(id: string, at: Point, press: boolean) {
   points.set(id, at);
@@ -17,8 +21,11 @@ export function moveHand(id: string, at: Point, press: boolean) {
 }
 
 export function tellHand(id: string, deed: Deed | null) {
-  if (deed) deeds.set(id, deed);
-  else deeds.delete(id);
+  const last = deeds.get(id);
+  // Before there is what draws them, the last thing it did is what is shown first.
+  if (deed && last && !hands.has(id) && onlyLooks(deed) && !onlyLooks(last.deed) && performance.now() - (last.over ?? 0) < READ_MS) return;
+  if (deed) deeds.set(id, { deed });
+  else if (last) last.over ??= performance.now();
   hands.get(id)?.tell(deed);
 }
 
@@ -56,10 +63,12 @@ export function followHand(id: string, node: HTMLElement, words: HTMLElement): (
     if (!box) return;
     const { offsetWidth: wide, offsetHeight: tall } = words;
     let x = (box.clientWidth - wide) / 2;
-    let y = box.clientHeight - BAR - tall;
+    const lowest = box.clientHeight - BAR - tall;
+    let y = lowest;
     if (at) {
       x = at.x + BESIDE.x + wide + EDGE > box.clientWidth ? Math.max(EDGE - at.x, -wide - EDGE) : BESIDE.x;
-      y = at.y + BESIDE.y + tall + BAR > box.clientHeight ? -tall - EDGE : BESIDE.y;
+      // What it acts on may be under the bar itself.
+      y = at.y + BESIDE.y > lowest ? Math.min(-tall - EDGE, lowest - at.y) : BESIDE.y;
     }
     words.style.transform = `translate(${x}px, ${y}px)`;
   };
@@ -69,7 +78,9 @@ export function followHand(id: string, node: HTMLElement, words: HTMLElement): (
     words.textContent = deedWords(deed);
     node.dataset.does = deed.does;
     place();
-    if (!deeds.has(id)) fade();
+    const now = deeds.get(id);
+    if (now?.over !== undefined) fade();
+    else if (now && now.deed !== deed) later(READ_MS, () => write(now.deed));
   };
   const fade = () => later(OVER_MS, () => delete node.dataset.does);
 
@@ -88,6 +99,7 @@ export function followHand(id: string, node: HTMLElement, words: HTMLElement): (
     },
     tell(deed) {
       if (deed) {
+        if (next && onlyLooks(deed) && !onlyLooks(next)) return;
         next = deed;
         // The same one, that now says what it is done to, has no words of another's to wait for.
         later(node.dataset.does === deed.does ? 0 : Math.max(0, since + READ_MS - performance.now()), () => write(deed));
@@ -98,7 +110,7 @@ export function followHand(id: string, node: HTMLElement, words: HTMLElement): (
   const last = points.get(id);
   if (last) hand.go(last, false);
   const now = deeds.get(id);
-  if (now) hand.tell(now);
+  if (now && performance.now() - (now.over ?? performance.now()) < OVER_MS) hand.tell(now.deed);
   return () => {
     clearTimeout(timer);
     if (hands.get(id) === hand) hands.delete(id);

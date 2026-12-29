@@ -80,7 +80,7 @@ test("someone who writes on the right side keeps the tab they are in", async () 
 test("nothing the person presses or types reaches it, and all of the agent's does", async () => {
   const tab = await agent.open(at("/big"));
   await holdBar(crew).waitFor();
-  assert.equal(await stripOf(crew).getByRole("tab").locator("img").count(), 1, "its face is on the tab");
+  assert.equal(await stripOf(crew).getByRole("tab").locator("[data-bot-face]").count(), 1, "its face is on the tab");
   for (const name of ["Back", "Reload"]) assert.equal(await bar(crew, name).isDisabled(), true);
   assert.notEqual(await address(crew).getAttribute("readonly"), null);
 

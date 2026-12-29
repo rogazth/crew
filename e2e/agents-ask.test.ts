@@ -133,12 +133,21 @@ test("a crewd that is told never to ask does not open this window", async () => 
   const set = (value: string) => crew.request("settings_set", { key: "browser.user_access", value, scope: "global" });
   const agent = await agentAtWork(crew, { name: "Ruled" });
   await set("never");
-  assert.match((await agent.crew("tabs", "open", at("/never"), "--browser", "user")).text, /browser is off/);
+  // The window lets go of it as it hears, so what the agent is told is one or the other.
+  assert.match((await agent.crew("tabs", "open", at("/never"), "--browser", "user")).text, /browser is off|to use the browser/);
+  assert.ok(!web.asked.includes("/never"));
   assert.doesNotMatch((await agent.crew("tabs", "list")).text, /browser:/);
   // The setting is that crewd's. What this window lets in is this window's.
   await set("always");
-  const opening = agent.crew("tabs", "open", at("/always"), "--browser", "user");
-  await askOf(crew, "Ruled").getByRole("button", { name: "Deny" }).click();
+  const card = askOf(crew, "Ruled");
+  let opening = agent.crew("tabs", "open", at("/always"), "--browser", "user");
+  await waitFor(async () => {
+    if (await card.isVisible()) return true;
+    const refused = await Promise.race([opening, new Promise<null>((done) => setTimeout(done, 200, null))]);
+    if (refused) opening = agent.crew("tabs", "open", at("/always"), "--browser", "user");
+    return false;
+  }, { message: "the window is back and asks" });
+  await card.getByRole("button", { name: "Deny" }).click();
   assert.match((await opening).text, /Declined by the user/);
   assert.ok(!web.asked.includes("/always"));
   await set("ask");

@@ -37,8 +37,8 @@ const hand = () => over(crew).locator(".pg-hand");
 const words = () => hand().locator(".pg-does");
 /** Every text it has shown since this was last asked. */
 const heard = () => crew.window.evaluate(() => (window as unknown as { said: string[] }).said.splice(0));
-const does = async (...args: string[]) => {
-  const { ok, text } = await agent.crew("tabs", ...args, "--tab", tab);
+const does = async (tool: string, ...args: string[]) => {
+  const { ok, text } = await agent.crew("tabs", tool, "--tab", tab, ...args);
   assert.ok(ok, text);
   return text;
 };
@@ -104,7 +104,9 @@ test("the pointer goes to what it acts on, saying what it does", async () => {
 test("what is written is never in it, whatever it is written in", async () => {
   await heard();
   await does("fill", await uidOf(agent, tab, 'textbox "Password"'), "hunter2");
+  await words().filter({ hasText: "Typing in “Password”" }).waitFor();
   await does("type", "hunter3");
+  await words().filter({ hasText: /^Typing$/ }).waitFor();
   for (const key of ["h", "4"]) await does("press", key);
   await does("fill", await uidOf(agent, tab, 'textbox "Note"'), "hunter5");
   await does("fill", await uidOf(agent, tab, "combobox"), "hunter6");
@@ -120,6 +122,8 @@ test("its words stay inside the page and off the bar, and a scroll is told", asy
   await does("click", await uidOf(agent, tab, 'button "At the edge"'));
   await words().filter({ hasText: "At the edge" }).waitFor();
   await isOn("edge");
+  // Where they come to rest: they move along with the pointer.
+  await words().evaluate((node) => Promise.all([node, node.parentElement!].flatMap((one) => one.getAnimations()).map((one) => one.finished)));
   const [said, page, bar] = [(await words().boundingBox())!, (await over(crew).boundingBox())!, (await holdBar(crew).boundingBox())!];
   assert.ok(said.x >= page.x && said.x + said.width <= page.x + page.width && said.y + said.height <= bar.y, JSON.stringify({ said, page, bar }));
   await does("press", "PageDown");
@@ -133,7 +137,7 @@ test("with less motion asked for, it is there at once", async () => {
 });
 
 test("it is gone as the person takes control", async () => {
-  const waits = agent.crew("tabs", "wait", "never there", "--tab", tab);
+  const waits = agent.crew("tabs", "wait", "--tab", tab, "never there");
   await words().filter({ hasText: "Waiting" }).waitFor();
   await holdBar(crew).getByRole("button", { name: "Take control" }).click();
   await hand().waitFor({ state: "detached" });
