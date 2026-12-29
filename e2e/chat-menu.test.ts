@@ -44,8 +44,10 @@ test("one with something new is read without opening it, and then there is only 
     await ask();
     await menu().getByText("Delete Taxes?").waitFor();
     assert.deepEqual(await said(), ["Cancel", "Delete"]);
+    assert.equal(await row("Taxes").getAttribute("data-asked"), "true");
     await item("Cancel").click();
     await menu().waitFor({ state: "hidden" });
+    assert.equal(await row("Taxes").getAttribute("data-asked"), null);
   }
 });
 

@@ -23,6 +23,7 @@ const STEP: Record<string, 1 | -1> = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1,
 export function BotSection({ workspaceId, pinned, rest, hold }: { workspaceId: string; pinned: string[]; rest: string[]; hold: boolean }) {
   const [all, setAll] = useState(false);
   const [on, setOn] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
   const name = useSessions((state) => (on === null ? undefined : state.rows[on]?.name));
   const [order, holdAgain] = useHeldOrder(rest, hold);
   const { long, shown } = useShownRows(workspaceId, order, SIZE, all);
@@ -50,7 +51,7 @@ export function BotSection({ workspaceId, pinned, rest, hold }: { workspaceId: s
   };
 
   return (
-    <ContextMenu.Root>
+    <ContextMenu.Root onOpenChange={setOpen}>
       <ContextMenu.Trigger
         render={<section />}
         aria-label="Bots"
@@ -71,12 +72,12 @@ export function BotSection({ workspaceId, pinned, rest, hold }: { workspaceId: s
         )}
         <div data-bot-cells className="bot-grid">
           {pinned.map((id) => (
-            <BotCell key={id} id={id} workspaceId={workspaceId} />
+            <BotCell key={id} id={id} workspaceId={workspaceId} asked={open && id === on} />
           ))}
         </div>
         <div data-bot-rows>
           {shown.map((id) => (
-            <BotRow key={id} id={id} workspaceId={workspaceId} />
+            <BotRow key={id} id={id} workspaceId={workspaceId} asked={open && id === on} />
           ))}
         </div>
         {long && (all || shown.length < order.length) && <ShowMore all={all} data-bot-tail onClick={() => setAll(!all)} />}

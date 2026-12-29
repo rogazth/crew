@@ -7,8 +7,8 @@ import { isOpen, openSession, useTabs } from "../state/tabs";
 import type { News } from "./Beyond";
 import { SessionMark } from "./SessionMark";
 
-/** `held`: the copy a drag carries (BotHeld.tsx). */
-type Props = { id: string; workspaceId: string; held?: boolean };
+/** `held`: the copy a drag carries (BotHeld.tsx). `asked`: its menu is open. */
+type Props = { id: string; workspaceId: string; held?: boolean; asked?: boolean };
 
 /** What a bot's row and its cell both say. */
 function useBot({ id, workspaceId }: Props) {
@@ -31,7 +31,7 @@ function useBot({ id, workspaceId }: Props) {
 
 /** A bot in the list: its face, its name and the last thing said. Always as high as ROW (botLayout.ts). */
 export function BotRow(props: Props) {
-  const { id, held = false } = props;
+  const { id, held = false, asked = false } = props;
   const { name, open, news, signal, go } = useBot(props);
   const line = useLastLine(id);
   const said = useId();
@@ -45,7 +45,7 @@ export function BotRow(props: Props) {
       aria-current={open ? "page" : undefined}
       title={name}
       onClick={go}
-      className={`flex h-12 w-full scroll-mt-10 items-center gap-2 rounded-r2 px-1.5 text-left transition-colors duration-120 ${open ? "bg-on" : held ? "" : "hover:bg-hover"}`}
+      className={`flex h-12 w-full scroll-mt-10 items-center gap-2 rounded-r2 px-1.5 text-left transition-colors duration-120 ${open ? "bg-on" : held ? "" : asked ? "bg-hover" : "hover:bg-hover"}`}
     >
       <span data-bot-face>
         <SessionMark id={id} size={30} />
@@ -63,7 +63,7 @@ export function BotRow(props: Props) {
 
 /** A featured bot: its face, large, its light on the corner, and its name. As high as CELL (botLayout.ts). */
 export function BotCell(props: Props) {
-  const { id, held = false } = props;
+  const { id, held = false, asked = false } = props;
   const { name, light, open, news, signal, go } = useBot(props);
   return (
     <button
@@ -74,7 +74,7 @@ export function BotCell(props: Props) {
       aria-current={open ? "page" : undefined}
       title={name}
       onClick={go}
-      className={`flex h-21 min-w-0 scroll-mt-10 flex-col items-center gap-1.5 rounded-r3 px-1 pt-2.5 transition-colors duration-120 ${open ? "bg-on" : held ? "w-full" : "hover:bg-hover"}`}
+      className={`flex h-21 min-w-0 scroll-mt-10 flex-col items-center gap-1.5 rounded-r3 px-1 pt-2.5 transition-colors duration-120 ${open ? "bg-on" : held ? "w-full" : asked ? "bg-hover" : "hover:bg-hover"}`}
     >
       <span className="relative">
         <span data-bot-face data-corner={signal ? light : undefined}>

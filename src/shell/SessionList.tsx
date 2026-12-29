@@ -55,12 +55,13 @@ function Sessions({ workspaceId, ids, hold }: { workspaceId: string; ids: string
   const { long, shown } = useShownRows(workspaceId, order, SIZE, all);
   // Each time it is asked for it is another menu, which starts from its lines.
   const [menu, setMenu] = useState({ on: "", times: 0 });
+  const [open, setOpen] = useState(false);
   const root = useRef<ContextMenu.Root.Actions>(null);
   /** A finger is on a chat: its menu is ready, whichever opens it, the wait of a long press or the browser's own. */
   const touched = useRef(false);
   const ask = (id: string) => setMenu(({ times }) => ({ on: id, times: times + 1 }));
   return (
-    <ContextMenu.Root actionsRef={root}>
+    <ContextMenu.Root actionsRef={root} onOpenChange={setOpen}>
       <ContextMenu.Trigger
         render={<section />}
         aria-label="Sessions"
@@ -81,7 +82,7 @@ function Sessions({ workspaceId, ids, hold }: { workspaceId: string; ids: string
       >
         <Heading>Sessions</Heading>
         {shown.map((id) => (
-          <SessionRow key={id} id={id} workspaceId={workspaceId} />
+          <SessionRow key={id} id={id} workspaceId={workspaceId} asked={open && id === menu.on} />
         ))}
         {long && (all || shown.length < order.length) && <ShowMore all={all} onClick={() => setAll(!all)} />}
       </ContextMenu.Trigger>
@@ -96,7 +97,8 @@ function chatAt(target: EventTarget): string | null {
   return id && hasChatMenu(id) ? id : null;
 }
 
-function SessionRow({ id, workspaceId }: { id: string; workspaceId: string }) {
+/** `asked`: its menu is open. Many are called the same, and what it asks is of this one. */
+function SessionRow({ id, workspaceId, asked }: { id: string; workspaceId: string; asked: boolean }) {
   const name = useSessions((state) => state.rows[id]?.name ?? "");
   const light = useSessions((state) => state.lights[id]);
   const unread = useSessions((state) => isUnread(state.rows[id]));
@@ -110,6 +112,8 @@ function SessionRow({ id, workspaceId }: { id: string; workspaceId: string }) {
         title={name}
         current={open}
         data-news={news}
+        data-asked={asked || undefined}
+        className="data-asked:text-t1 not-aria-[current]:data-asked:bg-hover"
         unread={Boolean(news)}
         end={
           light && light !== "unread" ? (
