@@ -1,4 +1,7 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { build } from "esbuild";
 
 function sha() {
@@ -34,6 +37,14 @@ export async function compileElectron({ release = false, updateFeed = null, outd
     },
     logLevel: "warning",
   });
+}
+
+/** What compiled Electron code came to, but for the commit it names: another one asks the window to open again (scripts/app-window.sh). */
+export function shellOf(dir) {
+  const commit = sha();
+  const hash = createHash("sha256");
+  for (const file of readdirSync(dir).sort()) hash.update(readFileSync(join(dir, file), "utf8").replaceAll(commit, ""));
+  return hash.digest("hex").slice(0, 16);
 }
 
 if (import.meta.url === new URL(process.argv[1] ?? "", "file:").href) {

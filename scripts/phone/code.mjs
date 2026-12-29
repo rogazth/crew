@@ -27,14 +27,14 @@ const ROOM = 4 * GB;
 const PUBLISH = fileURLToPath(new URL("../phone-publish.mjs", import.meta.url));
 
 /** One word for the code as it is on the disk now. */
-export function codeNow(root) {
+export function codeNow(root, parts = MADE_OF) {
   const hash = createHash("sha1");
   const add = (path) => {
     // Gone between the list and this.
     const file = statSync(path, { throwIfNoEntry: false });
     if (file) hash.update(`${path}:${file.mtimeMs}:${file.size}\n`);
   };
-  for (const part of MADE_OF) {
+  for (const part of parts) {
     const path = join(root, part);
     if (!statSync(path, { throwIfNoEntry: false })?.isDirectory()) add(path);
     else for (const entry of readdirSync(path, { recursive: true, withFileTypes: true })) if (entry.isFile() && !TEST.test(entry.name)) add(join(entry.parentPath, entry.name));

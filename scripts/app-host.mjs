@@ -13,29 +13,46 @@
 // (~/.crew), its real workspaces and nothing else: no dev crewd runs, and an
 // edit to a crate neither builds nor restarts anything. That one is updated by
 // hand, with a script of its own. Nothing here changes it.
-import { execFileSync, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, watch, watchFile, writeFileSync } from "node:fs";
+//
+// With --installed --still, the checkout is not looked at, so a change half made
+// does not break the window the person works in: it gets the page and Electron's
+// code of the last `npm run app:publish` (scripts/app-publish.mjs), together, and
+// the next one only when there is one.
+import { spawn } from "node:child_process";
+import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, watch, watchFile, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { compileElectron } from "./compile-electron.mjs";
+import { compileElectron, shellOf } from "./compile-electron.mjs";
 import { freePort, linked, root } from "./design-env.mjs";
 import { buildRust, watchRust } from "./dev-rust.mjs";
+import { currentOf } from "./phone/releases.mjs";
+import { windowServer } from "./window-server.mjs";
 
 process.chdir(root);
 // As scripts/app-window.sh has it.
 const CREWD_PORT = 17881;
 const useInstalled = process.argv.includes("--installed");
+const still = process.argv.includes("--still");
 const installedFile = join(homedir(), ".crew/data/daemon.json");
 const home = join(homedir(), ".crew-dev");
 const data = join(home, "data");
 const bundle = join(home, "window");
 const stamp = join(bundle, "stamp");
+const releases = process.env.CREW_APP_RELEASES || join(home, "app");
 const port = Number(process.env.CREW_PORT) || (linked ? await freePort() : 1420);
 
 if (useInstalled && !existsSync(installedFile)) {
   console.error("app:host: there is no Crew running from ~/.crew; start it, or run without --installed");
+  process.exit(1);
+}
+// A dev crewd is built from the code as it is.
+if (still && !useInstalled) {
+  console.error("app:host: --still goes with --installed");
+  process.exit(1);
+}
+if (still && !currentOf(releases)) {
+  console.error(`app:host: there is nothing published in ${releases}; run npm run app:publish`);
   process.exit(1);
 }
 if (!useInstalled) {
@@ -46,9 +63,16 @@ if (!useInstalled) {
 // Holds crewd's token.
 rmSync(bundle, { recursive: true, force: true });
 mkdirSync(join(bundle, "target/debug"), { recursive: true, mode: 0o700 });
-copyFileSync("package.json", join(bundle, "package.json"));
-copyFileSync("node_modules/electron/checksums.json", join(bundle, "electron-checksums.json"));
-writeFileSync(join(bundle, "electron-version"), JSON.parse(readFileSync("node_modules/electron/package.json", "utf8")).version);
+/** The published one the window has, with --still. */
+let taken = null;
+/** What the window's Electron code comes to. */
+let shell = "";
+if (still) take(currentOf(releases));
+else {
+  copyFileSync("package.json", join(bundle, "package.json"));
+  copyFileSync("node_modules/electron/checksums.json", join(bundle, "electron-checksums.json"));
+  writeFileSync(join(bundle, "electron-version"), JSON.parse(readFileSync("node_modules/electron/package.json", "utf8")).version);
+}
 writeFileSync(join(bundle, "port"), String(port));
 
 // Where the window's ssh finds crewd from this machine; its proxy is on the next port.
@@ -58,11 +82,18 @@ if (!useInstalled) await buildRust();
 
 let quitting = false;
 let crewd = useInstalled ? null : startCrewd();
-const vite = spawn(process.execPath, ["node_modules/vite/bin/vite.js"], { env: { ...process.env, CREW_PORT: String(port) }, stdio: "inherit" });
-vite.on("exit", (code) => void quit(code ?? 0));
+const vite = still ? null : spawn(process.execPath, ["node_modules/vite/bin/vite.js"], { env: { ...process.env, CREW_PORT: String(port) }, stdio: "inherit" });
+vite?.on("exit", (code) => void quit(code ?? 0));
+// The same address as Vite's: what the window keeps in its page is kept by it.
+const pages = still ? windowServer(releases) : null;
+pages?.on("error", (error) => {
+  console.error(`app:host: ${error.message}`);
+  void quit(1);
+});
+pages?.listen(port, "127.0.0.1");
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => void quit(0));
 
-let shell = await compileShell();
+if (!still) shell = await compileShell();
 let started = await crewdUp();
 publish();
 console.log(`\napp:host: the page on 127.0.0.1:${port}, crewd on ${crewdAt()}, data in ${useInstalled ? join(homedir(), ".crew/data") : data}\n`);
@@ -78,7 +109,37 @@ else if (process.env.CREW_RUST_WATCH !== "0")
       publish();
     },
   });
-watchShell();
+if (still) watchReleases();
+else watchShell();
+
+/** What one publish made goes to the window's folder. Its page is served from where it is. */
+function take(name) {
+  const from = join(releases, name);
+  for (const file of ["package.json", "electron-checksums.json", "electron-version"]) copyFileSync(join(from, file), join(bundle, file));
+  // Whole before it is in its place: the window may be copying.
+  const out = join(bundle, "electron-dist");
+  cpSync(join(from, "electron-dist"), `${out}.new`, { recursive: true });
+  rmSync(out, { recursive: true, force: true });
+  renameSync(`${out}.new`, out);
+  shell = readFileSync(join(from, "shell"), "utf8");
+  taken = name;
+}
+
+/** Another publish, or one gone back to: the window's stand-in is written anew, which reloads it, and new Electron code opens it again. */
+function watchReleases() {
+  setInterval(async () => {
+    const now = currentOf(releases);
+    if (!now || now === taken) return;
+    try {
+      take(now);
+      started = await crewdUp();
+      publish();
+      console.log(`app:host: the window gets ${now}`);
+    } catch (error) {
+      console.error(`app:host: ${error.message}`);
+    }
+  }, 500);
+}
 
 /** Tells the windows there is something to copy: Electron's code changed, or crewd started again. */
 function publish() {
@@ -89,10 +150,7 @@ function publish() {
 async function compileShell() {
   const out = join(bundle, "electron-dist");
   await compileElectron({ outdir: out });
-  const sha = execFileSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8" }).trim();
-  const hash = createHash("sha256");
-  for (const file of readdirSync(out).sort()) hash.update(readFileSync(join(out, file), "utf8").replaceAll(sha, ""));
-  return hash.digest("hex").slice(0, 16);
+  return shellOf(out);
 }
 
 /** Main shares code with the page, so most edits to src/lib leave it as it was: only a new result is published. */
@@ -196,6 +254,8 @@ async function quit(code) {
   if (quitting) return;
   quitting = true;
   // Both, so the ports are free for the next one. The installed crewd is not this script's to stop.
-  await Promise.all([stop(vite), ...(crewd ? [stop(crewd)] : [])]);
+  pages?.closeAllConnections();
+  pages?.close();
+  await Promise.all([...(vite ? [stop(vite)] : []), ...(crewd ? [stop(crewd)] : [])]);
   process.exit(code);
 }

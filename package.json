@@ -12,6 +12,7 @@
     "preview": "vite preview",
     "app": "node scripts/app.mjs",
     "app:host": "node scripts/app-host.mjs",
+    "app:publish": "node scripts/app-publish.mjs",
     "app:design": "node scripts/app-design.mjs",
     "web:design": "node scripts/web-design.mjs",
     "phone:host": "node scripts/phone-host.mjs",
