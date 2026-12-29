@@ -277,13 +277,12 @@ test("two chats side by side have each its own, and a tab that goes takes its ma
   await crew.window.getByRole("menuitem", { name: "Move to the right side" }).click();
   await beside().locator(".talk-row").first().waitFor();
   await open("Keeper");
-  await tab("Keeper").click({ button: "right" });
-  await crew.window.getByRole("menuitem", { name: "Find in chat" }).click();
+  await crew.window.keyboard.press(`${MOD}+f`);
   await field().and(crew.window.locator(":focus")).waitFor();
   await crew.window.keyboard.type("heron");
   await counts("3 of 3");
-  await tab("Shapes").click({ button: "right" });
-  await crew.window.getByRole("menuitem", { name: "Find in chat" }).click();
+  await messageField(beside()).click();
+  await crew.window.keyboard.press(`${MOD}+f`);
   await field(beside()).and(crew.window.locator(":focus")).waitFor();
   await crew.window.keyboard.type("ibis");
   await counts("2 of 2", beside());

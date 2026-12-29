@@ -1,5 +1,5 @@
 import { ContextMenu } from "@base-ui/react/context-menu";
-import { Fragment, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as Press, type ReactNode, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as Press, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { Icon } from "../kit/Icon";
 import { IconButton } from "../kit/IconButton";
@@ -16,8 +16,6 @@ export type StripTab = {
   end?: ReactNode;
   /** It is there to look at, until the next one of its kind: a double click keeps it. */
   onKeep?: (() => void) | null;
-  /** The field in the place of its name, while it is typed. */
-  naming?: ReactNode;
 };
 
 type Props = {
@@ -32,8 +30,6 @@ type Props = {
   onHold: (press: Press<HTMLElement>, key: string) => void;
   /** What a right click on a tab opens (kit's MenuPopup). */
   menu: (key: string) => ReactNode;
-  /** Closes that menu from what is in it. */
-  menuRoot: RefObject<ContextMenu.Root.Actions | null>;
   /** What its + makes. */
   newName: string;
   /** Null while the new tab is the open one: a strip has one at most. */
@@ -44,14 +40,13 @@ type Props = {
  * A strip of tabs, in the middle and in the right panel. Each is as wide as its name; short of room names shrink and end in a fade, then the strip
  * scrolls. Its fades and its arrows follow the scroll in CSS (shell.css), and the drag moves its tabs (tabDrag.ts): neither draws.
  */
-export function TabStrip({ label, tabs, active, closable, onSelect, onClose, onHold, menu, menuRoot, newName, onNew }: Props) {
+export function TabStrip({ label, tabs, active, closable, onSelect, onClose, onHold, menu, newName, onNew }: Props) {
   const measure = useMeasure();
-  const sizes = tabs.map((tab) => measure(tab.naming ? tab.name.padEnd(ROOM_TO_TYPE, "n") : tab.name, closable));
+  const sizes = tabs.map((tab) => measure(tab.name, closable));
   const [box, goal, room] = useRoom(total(sizes.map((size) => size.least)), total(sizes.map((size) => size.whole)));
   // After a close with the pointer the tabs stay as wide as they were until it leaves the strip, or they change by another way.
   const [held, setHeld] = useState<Held | null>(null);
-  // Each time it is asked for it is another menu, which starts from its lines.
-  const [asked, setAsked] = useState({ on: "", times: 0 });
+  const [on, setOn] = useState<string | null>(null);
   if (held && held.keys !== keysOf(tabs)) setHeld(null);
   const shared = share(sizes, room);
   const widths = held ? tabs.map((tab, index) => held.widths[tab.key] ?? shared[index]!) : shared;
@@ -86,7 +81,7 @@ export function TabStrip({ label, tabs, active, closable, onSelect, onClose, onH
     <div className="win-strip" onPointerLeave={(leave) => settle(leave.currentTarget)}>
       <span ref={goal} aria-hidden className="win-strip-room" />
       <div ref={box} className="win-tabs-box" style={{ "--tabs": `${total(widths)}px`, "--full": `${total(widths) + (held?.tail ?? 0)}px` } as CSSProperties}>
-        <ContextMenu.Root actionsRef={menuRoot}>
+        <ContextMenu.Root>
           <ContextMenu.Trigger
             ref={list}
             role="tablist"
@@ -94,7 +89,7 @@ export function TabStrip({ label, tabs, active, closable, onSelect, onClose, onH
             onKeyDown={move}
             onContextMenu={(event) => {
               const key = (event.target as Element).closest<HTMLElement>("[data-tab]")?.dataset.tab;
-              if (key) setAsked(({ times }) => ({ on: key, times: times + 1 }));
+              if (key) setOn(key);
               else event.preventBaseUIHandler();
             }}
             data-by-scroll
@@ -105,7 +100,7 @@ export function TabStrip({ label, tabs, active, closable, onSelect, onClose, onH
               <TabButton key={tab.key} tab={tab} width={widths[index]!} cut={widths[index]! < sizes[index]!.needs} open={tab.key === active} closable={closable} onSelect={onSelect} onClose={closeHere} onHold={onHold} />
             ))}
           </ContextMenu.Trigger>
-          {asked.on && <Fragment key={asked.times}>{menu(asked.on)}</Fragment>}
+          {on !== null && menu(on)}
         </ContextMenu.Root>
         <span aria-hidden className="win-tabs-still no-drag" />
         <Arrow back onClick={() => turn(-1)} />
@@ -128,13 +123,6 @@ function TabButton({
   onClose,
   onHold,
 }: { tab: StripTab; width: number; /** Its name does not fit. */ cut: boolean; open: boolean } & Pick<Props, "closable" | "onSelect" | "onClose" | "onHold">) {
-  if (tab.naming)
-    return (
-      <div data-by-scroll style={{ width }} className="flex h-7 flex-none items-center gap-1.5 rounded-r2 bg-card px-2.5 shadow-lift">
-        <span className="grid w-4 flex-none grid-cols-[100%] place-items-center">{tab.lead}</span>
-        {tab.naming}
-      </div>
-    );
   return (
     <div
       data-tab={tab.key}
@@ -195,9 +183,6 @@ function Arrow({ back = false, onClick }: { back?: boolean; onClick: () => void 
     </button>
   );
 }
-
-/** A name that is typed has room for these letters at least. */
-const ROOM_TO_TYPE = 18;
 
 /** The New tab button and its gap, which the tabs leave room for. */
 const NEW_TAB = 30;

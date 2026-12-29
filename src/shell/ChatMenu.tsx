@@ -6,34 +6,15 @@ import { deleteChat, goesWith } from "../state/chatDelete";
 import { useSessions } from "../state/sessions";
 import { isUnread, markRead } from "../state/transcriptRead";
 
-/** After the menu gave the keys back, or the field would lose them as it shows. */
-const afterMenu = (then: () => void) => requestAnimationFrame(then);
-
-/** `bare`: with no pictures, in a menu whose other lines have none. */
-export function RenameChat({ bare = false, onRename }: { bare?: boolean; onRename: () => void }) {
-  return (
-    <MenuItem {...(!bare && { icon: "edit" })} onClick={() => afterMenu(onRename)}>
-      Rename
-    </MenuItem>
-  );
-}
-
-export function ReadChat({ id, bare = false }: { id: string; bare?: boolean }) {
-  const unread = useSessions((state) => isUnread(state.rows[id]));
+/** As it was when the menu opened: once read, the line does not go while the menu closes. */
+export function ReadChat({ id }: { id: string }) {
+  const [unread] = useState(() => isUnread(useSessions.getState().rows[id]));
   return (
     unread && (
-      <MenuItem {...(!bare && { icon: "check" })} onClick={() => markRead([id])}>
+      <MenuItem icon="check" onClick={() => markRead([id])}>
         Mark as read
       </MenuItem>
     )
-  );
-}
-
-export function DeleteChat({ bare = false, onAsk }: { bare?: boolean; onAsk: () => void }) {
-  return (
-    <MenuItem bad closeOnClick={false} {...(!bare && { icon: "delete" })} onClick={onAsk}>
-      Delete
-    </MenuItem>
   );
 }
 
@@ -58,20 +39,22 @@ export function DeleteQuestion({ id, onDone }: { id: string; onDone: () => void 
   return <RemoveQuestion of={name} fact={fact} problem={problem} busy={busy} onRemove={() => void remove()} />;
 }
 
-/** What a right click on a chat of the sidebar opens, or a long press. */
-export function ChatMenu({ id, onRename, onDone }: { id: string; onRename: () => void; onDone: () => void }) {
-  const [asks, setAsks] = useState(false);
+/** What a right click on a chat of the sidebar opens, or a long press. With nothing new in it there is only Delete, which is asked at once. */
+export function ChatMenu({ id, onDone }: { id: string; onDone: () => void }) {
+  const [unread] = useState(() => isUnread(useSessions.getState().rows[id]));
+  const [asks, setAsks] = useState(!unread);
   const name = useSessions((state) => state.rows[id]?.name);
   return (
-    <MenuPopup label={name} page={asks ? { name: "Delete", onBack: () => setAsks(false) } : undefined}>
+    <MenuPopup label={name} page={asks ? { name: "Delete", ...(unread && { onBack: () => setAsks(false) }) } : undefined}>
       {asks ? (
         <DeleteQuestion id={id} onDone={onDone} />
       ) : (
         <>
-          <RenameChat onRename={onRename} />
           <ReadChat id={id} />
           <MenuLine />
-          <DeleteChat onAsk={() => setAsks(true)} />
+          <MenuItem bad icon="delete" closeOnClick={false} onClick={() => setAsks(true)}>
+            Delete
+          </MenuItem>
         </>
       )}
     </MenuPopup>

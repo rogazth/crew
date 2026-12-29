@@ -8,6 +8,7 @@ import { useSessions } from "../state/sessions";
 import { dragBot, moveBots } from "./botDrag";
 import { stepped } from "./botLayout";
 import { BotCell, BotRow } from "./BotRow";
+import { ReadChat } from "./ChatMenu";
 import { ShowMore } from "./ShowMore";
 import { useHeldOrder, useShownRows } from "./shownRows";
 import "./bots.css";
@@ -81,6 +82,7 @@ export function BotSection({ workspaceId, pinned, rest, hold }: { workspaceId: s
         {long && (all || shown.length < order.length) && <ShowMore all={all} data-bot-tail onClick={() => setAll(!all)} />}
       </ContextMenu.Trigger>
       <MenuPopup label={name}>
+        {on !== null && <ReadChat id={on} />}
         {on !== null && (
           <MenuItem icon="profile" onClick={() => openProfile(workspaceId, on)}>
             Profile

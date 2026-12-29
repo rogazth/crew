@@ -1,5 +1,5 @@
-// What a chat's own menu does, from its row in the sidebar and from its tab: another name, typed where it is read, read without opening it, and
-// deleted, which asks first, closes its tab and takes its subagents with it.
+// What is done with a chat from its row in the sidebar, and only from there: read without opening it, and deleted, which asks first, closes its tab
+// and takes its subagents with it. Its tab's menu is of the tab.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import type { Session } from "../src/lib/types.ts";
@@ -24,79 +24,54 @@ const row = (name: string) => crew.window.locator(`.win-list [data-chat][title="
 const menu = () => crew.window.locator("[role=menu][data-open]");
 const item = (name: string) => menu().getByRole("menuitem", { name, exact: true });
 const said = () => menu().getByRole("menuitem").allTextContents();
-const field = () => crew.window.getByRole("textbox", { name: "Name of the chat" });
-const isNamed = (id: string, name: string) => waitFor(async () => (await list()).find((one) => one.id === id)?.name === name, { message: `it is called ${name}` });
 const shot = (name: string) => shotOf(crew.window, name);
 
-test("a chat gets another name on its own row, and Escape leaves the one it had", async () => {
-  const { id } = (await list()).find(({ name }) => name === "Trips")!;
-  await row("Trips").click({ button: "right" });
-  await item("Rename").waitFor();
-  assert.deepEqual(await said(), ["Rename", "Delete"]);
-  await item("Rename").click();
-  await field().waitFor();
-  await waitFor(() => field().evaluate((input) => input === document.activeElement), { message: "the field has the keys" });
-  await crew.window.keyboard.type("Never");
-  await crew.window.keyboard.press("Escape");
-  await row("Trips").waitFor();
-
-  await row("Trips").hover();
-  await crew.window.getByRole("button", { name: "More about Trips" }).click();
-  await item("Rename").click();
-  await field().waitFor();
-  await crew.window.keyboard.type("Holidays");
-  await crew.window.keyboard.press("Enter");
-  await row("Holidays").waitFor();
-  await isNamed(id, "Holidays");
-});
-
-test("and on its tab", async () => {
-  const { id } = (await list()).find(({ name }) => name === "Holidays")!;
-  await row("Holidays").click();
-  await tabNamed(crew, "Holidays", "middle").click({ button: "right" });
-  await item("Rename").click();
-  await field().waitFor();
-  await crew.window.keyboard.type("Summer");
-  await crew.window.keyboard.press("Enter");
-  await tabNamed(crew, "Summer", "middle").waitFor();
-  await isNamed(id, "Summer");
-});
-
-test("one with something new is read without opening it, and then the line is gone", async () => {
+test("one with something new is read without opening it, and then there is only Delete, which is asked at once", async () => {
   const taxes = (await list()).find(({ name }) => name === "Taxes")!;
   await crew.request("turn_start", { sessionId: taxes.id, cwd: "", text: "hello", nonce: crypto.randomUUID() });
   await waitFor(async () => (await row("Taxes").getAttribute("data-news")) === "unread", { message: "it is unread" });
-  await row("Taxes").click({ button: "right" });
+  await row("Taxes").hover();
+  await crew.window.getByRole("button", { name: "More about Taxes" }).click();
+  await item("Mark as read").waitFor();
+  assert.deepEqual(await said(), ["Mark as read", "Delete"]);
+  await shot("chat-menu");
   await item("Mark as read").click();
   await menu().waitFor({ state: "hidden" });
-  assert.equal(await row("Taxes").getAttribute("data-news"), null);
+  await waitFor(async () => (await row("Taxes").getAttribute("data-news")) === null, { message: "it is read" });
   await waitFor(async () => (await list()).find(({ id }) => id === taxes.id)!.status === "idle", { message: "its machine knows" });
-  await row("Taxes").click({ button: "right" });
-  await item("Rename").waitFor();
-  assert.deepEqual(await said(), ["Rename", "Delete"]);
+  for (const ask of [() => row("Taxes").click({ button: "right" }), () => crew.window.getByRole("button", { name: "Delete Taxes" }).click()]) {
+    await row("Taxes").hover();
+    await ask();
+    await menu().getByText("Delete Taxes?").waitFor();
+    assert.deepEqual(await said(), ["Cancel", "Delete"]);
+    await item("Cancel").click();
+    await menu().waitFor({ state: "hidden" });
+  }
+});
+
+test("the menu of its tab is only of the tab", async () => {
+  await row("Trips").click();
+  await tabNamed(crew, "Trips", "middle").click({ button: "right" });
+  await item("Close").waitFor();
+  assert.deepEqual(await said(), ["Close", "Close others", "Close to the right", "Reopen closed tab", "Move to the right side"]);
   await crew.window.keyboard.press("Escape");
+  await menu().waitFor({ state: "hidden" });
 });
 
 test("deleting asks first, and its tab gives its place to the one beside it", async () => {
   await row("Taxes").click();
   await row("Garden").click();
-  await stripIs(crew, "Summer Taxes [Garden]", "middle");
+  await stripIs(crew, "Trips Taxes [Garden]", "middle");
   await row("Garden").click({ button: "right" });
-  await item("Delete").click();
   await menu().getByText("Delete Garden?").waitFor();
   await shot("chat-delete");
   await item("Cancel").click();
   await menu().waitFor({ state: "hidden" });
-  await row("Garden").waitFor();
-
-  // The question does not stay from one time to the next.
-  await tabNamed(crew, "Garden", "middle").click({ button: "right" });
-  await item("Delete").click();
-  await menu().getByText("Delete Garden?").waitFor();
+  await row("Garden").click({ button: "right" });
   await item("Delete").click();
   await row("Garden").waitFor({ state: "detached" });
   await menu().waitFor({ state: "hidden" });
-  await stripIs(crew, "Summer [Taxes]", "middle");
+  await stripIs(crew, "Trips [Taxes]", "middle");
   assert.ok(!(await list()).some(({ name }) => name === "Garden"));
 });
 
@@ -106,7 +81,7 @@ test("one at work with a subagent says so, and both go", async () => {
   assert.ok(started.ok, started.text);
   await waitFor(async () => (await list()).some(({ name }) => name === "Helper"), { message: "it has a subagent" });
   await row("Planner").click({ button: "right" });
-  await item("Delete").click();
+  await menu().getByText("Delete Planner?").waitFor();
   await menu().getByText("It is still working, and its subagent goes too.").waitFor();
   await shot("chat-delete-working");
   await item("Delete").click();

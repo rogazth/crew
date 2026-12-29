@@ -1,4 +1,4 @@
-// What is done with a chat from a phone: a long press on its row, and its own name over it, open the same as a drawer.
+// What is done with a chat from a phone: a long press on its row opens it as a drawer.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import type { Locator, Page } from "playwright-core";
@@ -28,8 +28,6 @@ after(async () => {
 const row = (name: string) => phone.locator(`.win-list [data-chat][title="${name}"]`);
 const drawer = () => phone.locator("[role=menu][data-open]");
 const item = (name: string) => drawer().getByRole("menuitem", { name, exact: true });
-const field = () => phone.getByRole("textbox", { name: "Name of the chat" });
-const title = (name: string) => phone.locator(".phone-head").getByRole("button", { name, exact: true });
 const shot = (name: string) => shotOf(phone, name);
 
 /** A finger that stays on it. */
@@ -53,47 +51,36 @@ async function isDrawer() {
   );
 }
 
-test("a long press on the row of a chat opens its drawer, and its name is typed on the row", async () => {
-  await row("Trips").waitFor();
-  await hold(row("Trips"));
+test("a long press on a chat with something new offers to read it, or to delete it", async () => {
+  const { id } = (await crew.request<Session[]>("session_list", { workspaceId: crew.workspaces[0]!.id })).find(({ name }) => name === "Taxes")!;
+  await crew.request("turn_start", { sessionId: id, cwd: "", text: "hello", nonce: crypto.randomUUID() });
+  await waitFor(async () => (await row("Taxes").getAttribute("data-news")) === "unread", { message: "it is unread" });
+  await hold(row("Taxes"));
   await isDrawer();
-  assert.deepEqual(await drawer().getByRole("menuitem").allTextContents(), ["Rename", "Delete"]);
+  assert.deepEqual(await drawer().getByRole("menuitem").allTextContents(), ["Mark as read", "Delete"]);
   await shot("chat-menu-390");
-  await item("Rename").tap();
-  await field().fill("Holidays");
-  await field().press("Enter");
-  await row("Holidays").waitFor();
-  assert.ok((await names()).includes("Holidays"));
+  await item("Mark as read").tap();
+  await drawer().waitFor({ state: "hidden" });
+  await waitFor(async () => (await row("Taxes").getAttribute("data-news")) === null, { message: "it is read" });
 });
 
-test("its name over the chat opens the same, and is typed there", async () => {
-  await row("Holidays").tap();
-  await title("Holidays").tap();
-  await isDrawer();
-  assert.deepEqual(await drawer().getByRole("menuitem").allTextContents(), ["Rename", "Delete"]);
-  await item("Rename").tap();
-  await field().waitFor();
-  await shot("chat-name-390");
-  await field().fill("Summer");
-  await field().press("Enter");
-  await title("Summer").waitFor();
-  await waitFor(async () => (await names()).includes("Summer"), { message: "its machine has it" });
-});
-
-test("deleted from there it asks first, and the list is back without it", async () => {
-  await title("Summer").tap();
-  await item("Delete").tap();
-  await drawer().getByText("Delete Summer?").waitFor();
+test("on any other it asks at once whether to delete it, and the list is back without it", async () => {
+  await hold(row("Trips"));
+  await drawer().getByText("Delete Trips?").waitFor();
   await isDrawer();
   await shot("chat-delete-390");
   await item("Cancel").tap();
   await drawer().waitFor({ state: "hidden" });
-  await title("Summer").tap();
+  await hold(row("Trips"));
+  await drawer().getByText("Delete Trips?").waitFor();
   await item("Delete").tap();
-  await drawer().getByText("Delete Summer?").waitFor();
-  await item("Delete").tap();
-  await row("Taxes").waitFor();
-  assert.equal(await row("Summer").count(), 0);
-  await waitFor(async () => !(await names()).includes("Summer"), { message: "it is deleted" });
+  await row("Trips").waitFor({ state: "detached" });
+  await waitFor(async () => !(await names()).includes("Trips"), { message: "it is deleted" });
+});
+
+test("its name over the chat is only its name", async () => {
+  await row("Taxes").tap();
+  await phone.locator(".phone-head").getByText("Taxes", { exact: true }).waitFor();
+  assert.equal(await phone.locator(".phone-head").getByRole("button", { name: "Taxes", exact: true }).count(), 0);
   assert.deepEqual(opened.errors, []);
 });

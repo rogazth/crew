@@ -32,7 +32,7 @@ type MenuPlace = {
   anchor?: Menu.Positioner.Props["anchor"];
   label?: string | undefined;
   /** What it was opened with gave its place to this. */
-  page?: { name: string; onBack: () => void } | undefined;
+  page?: { name: string; onBack?: () => void } | undefined;
   finalFocus?: boolean | (() => boolean);
 };
 

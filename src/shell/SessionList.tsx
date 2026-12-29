@@ -9,10 +9,10 @@ import { endPeek } from "../state/frame";
 import { readPinned, usePinned } from "../state/pinned";
 import { useSessions } from "../state/sessions";
 import { isOpen, openSession, useTabs } from "../state/tabs";
+import { isUnread } from "../state/transcriptRead";
 import { Beyond, type News } from "./Beyond";
 import { BotSection } from "./BotSection";
 import { ChatMenu } from "./ChatMenu";
-import { ChatNaming } from "./ChatNaming";
 import { dropOnList } from "./dropPlaces";
 import { readIntent } from "./readIntent";
 import { ShowMore } from "./ShowMore";
@@ -55,8 +55,10 @@ function Sessions({ workspaceId, ids, hold }: { workspaceId: string; ids: string
   const { long, shown } = useShownRows(workspaceId, order, SIZE, all);
   // Each time it is asked for it is another menu, which starts from its lines.
   const [menu, setMenu] = useState({ on: "", times: 0 });
-  const [naming, setNaming] = useState<string | null>(null);
   const root = useRef<ContextMenu.Root.Actions>(null);
+  /** A finger is on a chat: its menu is ready, whichever opens it, the wait of a long press or the browser's own. */
+  const touched = useRef(false);
+  const ask = (id: string) => setMenu(({ times }) => ({ on: id, times: times + 1 }));
   return (
     <ContextMenu.Root actionsRef={root}>
       <ContextMenu.Trigger
@@ -65,21 +67,25 @@ function Sessions({ workspaceId, ids, hold }: { workspaceId: string; ids: string
         data-bot-tail
         onContextMenu={(event) => {
           const id = chatAt(event.target);
-          if (id) setMenu(({ times }) => ({ on: id, times: times + 1 }));
+          if (!id) event.preventBaseUIHandler();
+          else if (!touched.current) ask(id);
+        }}
+        onTouchStart={(event) => {
+          const id = chatAt(event.target);
+          touched.current = id !== null;
+          if (id) ask(id);
           else event.preventBaseUIHandler();
         }}
-        // A long press has a wait of its own, which opens what was asked for before.
-        onTouchStart={(event) => {
-          if (!chatAt(event.target)) event.preventBaseUIHandler();
-        }}
+        onTouchEnd={() => (touched.current = false)}
+        onTouchCancel={() => (touched.current = false)}
       >
         <Heading>Sessions</Heading>
         {shown.map((id) => (
-          <SessionRow key={id} id={id} workspaceId={workspaceId} naming={id === naming} onNamed={() => setNaming(null)} />
+          <SessionRow key={id} id={id} workspaceId={workspaceId} />
         ))}
         {long && (all || shown.length < order.length) && <ShowMore all={all} onClick={() => setAll(!all)} />}
       </ContextMenu.Trigger>
-      {menu.on && <ChatMenu key={menu.times} id={menu.on} onRename={() => setNaming(menu.on)} onDone={() => root.current?.close()} />}
+      {menu.on && <ChatMenu key={menu.times} id={menu.on} onDone={() => root.current?.close()} />}
     </ContextMenu.Root>
   );
 }
@@ -90,17 +96,12 @@ function chatAt(target: EventTarget): string | null {
   return id && hasChatMenu(id) ? id : null;
 }
 
-function SessionRow({ id, workspaceId, naming, onNamed }: { id: string; workspaceId: string; naming: boolean; onNamed: () => void }) {
+function SessionRow({ id, workspaceId }: { id: string; workspaceId: string }) {
   const name = useSessions((state) => state.rows[id]?.name ?? "");
   const light = useSessions((state) => state.lights[id]);
+  const unread = useSessions((state) => isUnread(state.rows[id]));
   const open = useTabs((state) => isOpen(state, workspaceId, id));
   const news: News | undefined = light === "unread" || light === "asks" || light === "stopped" ? light : undefined;
-  if (naming)
-    return (
-      <div className="flex min-h-(--row,30px) items-center rounded-r2 bg-on px-1.5 py-[5px]">
-        <ChatNaming id={id} onLeave={onNamed} />
-      </div>
-    );
   return (
     <div data-chat-row={id} className="group/card relative">
       <Row
@@ -123,7 +124,7 @@ function SessionRow({ id, workspaceId, naming, onNamed }: { id: string; workspac
           endPeek();
         }}
       />
-      <MenuDots of={name} look="row" className="top-[5px] right-1 [[data-phone]_&]:hidden" />
+      <MenuDots of={name} look="row" only={unread ? undefined : { name: "Delete", icon: "delete" }} className="top-[5px] right-1 [[data-phone]_&]:hidden" />
     </div>
   );
 }

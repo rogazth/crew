@@ -8,7 +8,7 @@ import { unsaidNow } from "./unsaid";
 
 type Rows = Readonly<Record<string, Session>>;
 
-/** Whether a chat can be named and deleted: a bot is so in its profile, and one that was not made yet is only closed. */
+/** Whether a chat can be deleted from its row: a bot is in its profile, and one that was not made yet is only closed. */
 export const hasChatMenu = (id: string) => {
   const row = useSessions.getState().rows[id];
   return row !== undefined && row.kind !== "bot" && unsaidNow(id)?.made !== false;

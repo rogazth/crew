@@ -2,7 +2,6 @@ import { useRef, useState, type ReactNode } from "react";
 
 type FolderNamingProps = {
   label: string;
-  placeholder?: string;
   name?: string;
   /** Where it stands: on its card, over a page, or in a line, which grows with what is wrong. */
   look: "card" | "title" | "line";
@@ -21,7 +20,7 @@ function takeKeys(input: HTMLInputElement | null) {
 }
 
 /** A folder's name while it is typed, where it is read. Enter or leaving it keeps it, and Escape lets go of it. */
-export function FolderNaming({ label, placeholder = "Folder name", name = "", look, wrong, under, onSave, onLeave }: FolderNamingProps) {
+export function FolderNaming({ label, name = "", look, wrong, under, onSave, onLeave }: FolderNamingProps) {
   const [typed, setTyped] = useState(name);
   const [failed, setFailed] = useState<string | null>(null);
   const busy = useRef(false);
@@ -45,7 +44,7 @@ export function FolderNaming({ label, placeholder = "Folder name", name = "", lo
         ref={takeKeys}
         aria-label={label}
         aria-invalid={problem !== null}
-        placeholder={placeholder}
+        placeholder="Folder name"
         spellCheck={false}
         autoComplete="off"
         value={typed}

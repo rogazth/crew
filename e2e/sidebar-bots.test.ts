@@ -107,6 +107,16 @@ test("the list is put in order, a featured bot goes back to it, and all of it is
   await stands(said);
 });
 
+test("one with something new is read from its menu, without opening it", async () => {
+  const { id } = (await crew.request<Session[]>("session_list", { workspaceId: crew.workspaces[0]!.id })).find(({ name }) => name === "Dan")!;
+  await crew.request("turn_start", { sessionId: id, cwd: "", text: "hello", nonce: crypto.randomUUID() });
+  const news = () => bot("Dan").getAttribute("data-news");
+  await waitFor(async () => (await news()) === "unread", { message: "it is unread" });
+  await bot("Dan").click({ button: "right" });
+  await crew.window.getByRole("menuitem", { name: "Mark as read" }).click();
+  await waitFor(async () => (await news()) === null, { message: "it is read" });
+});
+
 test("the menu and the keys do it too, and the keys stay on the bot", async () => {
   await bot("Bea").click({ button: "right" });
   await crew.window.getByRole("menuitem", { name: "Pin to top" }).click();
