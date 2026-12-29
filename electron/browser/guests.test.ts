@@ -93,7 +93,7 @@ vi.mock("electron", () => {
       getPath: (name: string) => (name === "userData" ? electron.userData : "/tmp"),
       getApplicationNameForProtocol: electron.appForProtocol,
     },
-    BrowserWindow: { fromWebContents: () => ({ isFocused: () => true }) },
+    BrowserWindow: { fromWebContents: (contents: { destroy: () => void }) => ({ isFocused: () => true, destroy: () => contents.destroy() }) },
     clipboard: { writeText: electron.writeText },
     Menu: {
       buildFromTemplate: (template: unknown[]) => {
@@ -450,6 +450,39 @@ describe("popups and navigation", () => {
     const event = { url: "file:///etc/passwd", prevented: false, preventDefault() { this.prevented = true; } };
     second.emit("will-navigate", event);
     expect(event.prevented).toBe(true);
+  });
+
+  it("closes the person's own windows that a script in the page gets into, also by a frame, and leaves another site's", () => {
+    willAttach({ ...PAGE, src: "https://a.com" });
+    const guest = didAttach();
+    const window = (url: string, ...origins: string[]) => {
+      const popup = Object.assign(new FakeContents(), { url, mainFrame: { framesInSubtree: origins.map((origin) => ({ origin })) } });
+      guest.emit("did-create-window", popupWindow(popup));
+      return popup;
+    };
+    const signIn = window("https://accounts.google.com/", "https://accounts.google.com");
+    const page = guest as unknown as Parameters<typeof guests.hasPopupsReached>[0];
+    const ran = new Set(["https://a.com"]);
+    expect(guests.hasPopupsReached(page, ran)).toBe(false);
+    const reached = [window("https://a.com/pop", "https://a.com"), window("about:blank", "https://a.com"), window("https://b.com/", "https://b.com", "https://a.com")];
+    const elsewhere = didAttach();
+    expect(guests.hasPopupsReached(elsewhere as unknown as typeof page, ran)).toBe(false);
+    expect(guests.hasPopupsReached(page, ran)).toBe(true);
+    guests.closePopupsReached(page, ran);
+    expect(reached.map((popup) => popup.destroyed)).toEqual([true, true, true]);
+    expect(signIn.destroyed).toBe(false);
+    expect(guests.hasPopupsReached(page, ran)).toBe(false);
+  });
+
+  it("opens no window for a page that is shut", () => {
+    willAttach({ ...PAGE, src: "https://a.com" });
+    const guest = Object.assign(didAttach(), { isFocused: () => false });
+    const pop = () => open(guest, "https://a.com/pop", "new-window", "width=300,height=200");
+    expect(pop().action).toBe("allow");
+    guests.shutPage(guest as unknown as Parameters<typeof guests.shutPage>[0], true);
+    expect(pop().action).toBe("deny");
+    guests.shutPage(guest as unknown as Parameters<typeof guests.shutPage>[0], false);
+    expect(pop().action).toBe("allow");
   });
 
   it("holds mailto to the same budget as windows", () => {

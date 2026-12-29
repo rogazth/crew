@@ -381,8 +381,20 @@ function strangersAt(id: number | undefined, origin: string, partition: string, 
 /** The pages and popups with a document of a site, also in a frame. */
 function pagesAt(origin: string, partition: string): number[] {
   const pages = [...[...guests.values()].map(({ guest }) => guest), ...popupPages.values()];
-  const isAt = (page: WebContents) => originOf(page.getURL()) === origin || page.mainFrame?.framesInSubtree.some((frame) => frame.origin === origin);
-  return pages.filter((page) => !page.isDestroyed() && partitionOf(page.session) === partition && isAt(page)).map(({ id }) => id);
+  return pages.filter((page) => !page.isDestroyed() && partitionOf(page.session) === partition && isAt(page, new Set([origin]))).map(({ id }) => id);
+}
+
+/** Whether a page has a document of one of these origins, also in a frame. A blank one is of whoever opened it, which only the frame says. */
+function isAt(page: WebContents, origins: ReadonlySet<string>): boolean {
+  if (origins.has(originOf(page.getURL()) ?? "")) return true;
+  return (page.mainFrame?.framesInSubtree ?? []).some((frame) => {
+    try {
+      return origins.has(frame.origin);
+    } catch {
+      // It went meanwhile.
+      return false;
+    }
+  });
 }
 
 /** Where a request's question shows. A service worker's shows over a page of its site. */
@@ -964,8 +976,12 @@ export function noteTyped(contents: WebContents): void {
 export const isTyped = (contents: WebContents): boolean => typedIn.has(contents.id);
 export const wasPosted = (contents: WebContents): boolean => posted.has(contents.id);
 
-/** Whether there are windows a page opened while an agent had it. */
-export const hasAgentPopups = (contents: WebContents): boolean => [...agentPopups].some((id) => popups.get(id)?.pageId === contents.id);
+/** The windows of a page that a script of an agent's can be in: those opened while an agent had it, and any with a document of where one ran. */
+const popupsReached = (contents: WebContents, origins: ReadonlySet<string>): WebContents[] =>
+  [...popupPages].filter(([id, popup]) => popups.get(id)?.pageId === contents.id && !popup.isDestroyed() && (agentPopups.has(id) || isAt(popup, origins))).map(([, popup]) => popup);
+export const hasPopupsReached = (contents: WebContents, origins: ReadonlySet<string>): boolean => popupsReached(contents, origins).length > 0;
+export const closePopupsReached = (contents: WebContents, origins: ReadonlySet<string>): void => popupsReached(contents, origins).forEach(closePopup);
+const closePopup = (popup: WebContents) => BrowserWindow.fromWebContents(popup)?.destroy();
 
 /** Keeps the person's keys, pointer and paste from a page, and what it would send, or lets it be again. */
 export function shutPage(contents: WebContents, on: boolean): void {
@@ -998,11 +1014,11 @@ export function isKeptFromFrame(contents: WebContents, frame: WebFrameMain | nul
   return true;
 }
 
-/** Closes the windows a page opened while an agent had it, or every page. */
-export function closeAgentPopups(contents?: WebContents): void {
+/** Closes the windows any page opened while an agent had it. */
+export function closeAgentPopups(): void {
   for (const id of [...agentPopups]) {
     const popup = popupPages.get(id);
-    if (popup && (!contents || popups.get(id)?.pageId === contents.id) && !popup.isDestroyed()) BrowserWindow.fromWebContents(popup)?.destroy();
+    if (popup && !popup.isDestroyed()) closePopup(popup);
   }
 }
 
@@ -1084,7 +1100,8 @@ function windowOpen(
   allowOpen: () => boolean,
 ): WindowOpenHandlerResponse {
   const decision = popupVerdict(details);
-  if (decision.action === "deny") return { action: "deny" };
+  // One that is shut has what an agent left in it, which would go on in the window.
+  if (decision.action === "deny" || shut.has(openerId)) return { action: "deny" };
   // A tab, a window and the mail app are for who pressed something in the page.
   // An agent's page opens no app over what the person does.
   if (agentDrives(source) && (decision.action === "external" || decision.action === "ask")) return { action: "deny" };
