@@ -5,14 +5,12 @@ import { askedOf, follow, unlinked, withLinks, type Mention } from "../lib/compo
 import { withExtras } from "../lib/extras";
 import { plainMentions } from "../lib/crewRefs";
 import { failureText } from "../lib/failure";
-import { providerName } from "../lib/models";
 import type { AttachedFile } from "../lib/blocks";
 import type { MailboxChanged, ThreadLetter, TurnStarted } from "../lib/protocol";
 import { commandsOf, folderOf } from "./composerCommands";
 import { BLANK, canSend, changeDraft, draftOf, dropPreviews, keptHere, openDraft, putBack, useDrafts, type Draft, type Outgoing } from "./drafts";
 import { pathOf, retryFile } from "./draftFiles";
 import { useSessions } from "./sessions";
-import { showToast } from "./toasts";
 import { chatOf, showEnd, type Chat } from "./transcripts";
 import { forgetUnsaid, isHidden } from "./unsaid";
 
@@ -21,14 +19,12 @@ type Composing = {
   letters: Record<string, ThreadLetter[]>;
   /** What went wrong with the last thing done from the composer, by chat. */
   problems: Record<string, string>;
-  /** The chats whose agent was not started again, for that stops what it left running. What that is, their problem says. */
-  busy: Record<string, true>;
 };
 
-export const useComposing = create<Composing>()(() => ({ letters: {}, problems: {}, busy: {} }));
+export const useComposing = create<Composing>()(() => ({ letters: {}, problems: {} }));
 
 export function sayProblem(sessionId: string, failure: unknown) {
-  useComposing.setState(({ problems: { [sessionId]: _, ...problems }, busy: { [sessionId]: __, ...busy } }) => ({ busy, problems: failure === null ? problems : { ...problems, [sessionId]: failureText(failure) } }));
+  useComposing.setState(({ problems: { [sessionId]: _, ...problems } }) => ({ problems: failure === null ? problems : { ...problems, [sessionId]: failureText(failure) } }));
 }
 
 /** Everyone a message to this chat can name. Not a subagent: it is of whoever started it. */
@@ -100,32 +96,11 @@ async function tryOnce(sessionId: string, { nonce, text, files, named, waits }: 
   }
 }
 
-/** What starts the agent of a chat again, typed whole. */
-const RELOADS = new Set(["/reload", "/restart"]);
-
-/** Lets go of the agent of a chat: with the next message it starts again in the same conversation, and reads its skills, settings and servers. */
-export async function reloadAgent(sessionId: string, force = false) {
-  sayProblem(sessionId, null);
-  try {
-    await client.request("session_restart", { sessionId, force });
-    const { provider = "" } = useSessions.getState().rows[sessionId] ?? {};
-    // OpenCode's chats share one server, which reads it all at once.
-    showToast({ title: provider === "opencode" ? `${providerName(provider)} reloaded` : `${providerName(provider)} reloads with your next message`, lead: { provider }, about: `reload ${sessionId}` });
-  } catch (failure) {
-    sayProblem(sessionId, failure);
-    if (/still running in the background/.test(failureText(failure))) useComposing.setState(({ busy }) => ({ busy: { ...busy, [sessionId]: true } }));
-  }
-}
-
 /** Sends what is written. It shows at once, and the field is empty for the next. `waits`: while the agent answers, it goes once the answer ends. */
 export function send(sessionId: string, waits = false) {
   const { text, files, named, extras } = draftOf(useDrafts.getState(), sessionId);
   if (!canSend({ text, files, extras: extras ?? [] })) return;
   const said = text.trim();
-  if (RELOADS.has(said) && files.length === 0 && !extras?.length && useSessions.getState().rows[sessionId]?.kind !== "bot") {
-    changeDraft(sessionId, () => BLANK);
-    return void reloadAgent(sessionId);
-  }
   const wrote = { text: said, named: follow(named, text, said) };
   post(sessionId, extras?.length ? { ...withExtras(said, wrote.named, extras), files, wrote: { ...wrote, extras } } : { ...wrote, files }, BLANK, waits);
 }
