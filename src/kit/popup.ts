@@ -1,9 +1,14 @@
+import { matches, PHONE } from "../lib/media";
 import "./popup.css";
 
 /** What floats over the window: a menu, a popover. It grows from the button that opened it. While one is there the window is not dragged by its
  *  head (`floats`, shell/shell.css), so a press there closes it as one anywhere else does. */
 export const POPUP =
   "floats relative flex max-h-(--available-height) origin-(--transform-origin) flex-col rounded-r3 bg-pop p-1 text-t1 shadow-float outline-none transition-[opacity,scale] duration-200 ease-out data-ending-style:opacity-0 data-ending-style:duration-100 data-starting-style:scale-96 data-starting-style:opacity-0";
+
+/** Where it is put, for one with a DrawerHead: beside what opens it. On a phone it is at the foot of the window and never beside it, so it does not
+ *  look for it again as the window behind moves (behind.ts): that would be at each frame. */
+export const placed = () => ({ disableAnchorTracking: matches(PHONE) });
 
 /** A line of a menu: its picture (Lead) and its words. What lights it is the list's own (Glide). Where one is chosen among them each has `data-fill="one"`, and the
  *  one that is, by its `aria-checked` or `aria-selected`, is filled (styles/index.css). Where several are, each starts with its box (PickMark). */

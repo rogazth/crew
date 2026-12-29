@@ -3,7 +3,7 @@ import { useRef } from "react";
 import { Asking } from "./Asking";
 import { Button } from "./Button";
 import { DrawerHead } from "./DrawerHead";
-import { POPUP } from "./popup";
+import { POPUP, placed } from "./popup";
 
 type CancelEditProps = {
   question: string;
@@ -25,7 +25,7 @@ export function CancelEdit({ question, asking, align = "end", onLeave, onStay, o
     <Popover.Root open={asking} onOpenChange={(open) => (open ? onLeave() : onStay())}>
       <Popover.Trigger ref={button} render={<Button look="quiet" />}>Cancel</Popover.Trigger>
       <Popover.Portal>
-        <Popover.Positioner anchor={buttons} align={align} sideOffset={6} collisionPadding={8} className="no-drag z-40">
+        <Popover.Positioner {...placed()} anchor={buttons} align={align} sideOffset={6} collisionPadding={8} className="no-drag z-40">
           {/* Once it is discarded there is no button to go back to, and the page takes the keys. */}
           <Popover.Popup aria-label={question} finalFocus={() => button.current !== null} className={POPUP}>
             <DrawerHead />

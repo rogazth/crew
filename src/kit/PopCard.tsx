@@ -1,7 +1,7 @@
 import { Popover } from "@base-ui/react/popover";
 import type { ComponentProps, ReactNode } from "react";
 import { DrawerHead } from "./DrawerHead";
-import { POPUP } from "./popup";
+import { POPUP, placed } from "./popup";
 
 type PopCardProps = {
   label: string;
@@ -18,7 +18,7 @@ type PopCardProps = {
 export function PopCard({ label, anchor, side = "bottom", align = "start", className, children }: PopCardProps) {
   return (
     <Popover.Portal>
-      <Popover.Positioner side={side} align={align} sideOffset={6} collisionPadding={8} collisionAvoidance={{ align: "shift" }} className="no-drag z-40" {...(anchor && { anchor })}>
+      <Popover.Positioner {...placed()} side={side} align={align} sideOffset={6} collisionPadding={8} collisionAvoidance={{ align: "shift" }} className="no-drag z-40" {...(anchor && { anchor })}>
         <Popover.Popup aria-label={label} className={`${POPUP} max-w-(--available-width) [--card:var(--raised)] ${className ?? ""}`}>
           <DrawerHead />
           {children}

@@ -5,7 +5,7 @@ import { dateOf } from "../lib/time";
 import { DrawerHead } from "./DrawerHead";
 import { Icon } from "./Icon";
 import { IconButton } from "./IconButton";
-import { POPUP } from "./popup";
+import { POPUP, placed } from "./popup";
 
 const MONTH = new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric" });
 const WHOLE = new Intl.DateTimeFormat("en-US", { dateStyle: "full" });
@@ -70,7 +70,7 @@ export function DateField({ label, value, disabled = false, className, onChange 
         <Icon name="chevron-down" size={14} className="text-t3" />
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Positioner align="start" sideOffset={6} collisionPadding={8} className="no-drag z-40">
+        <Popover.Positioner {...placed()} align="start" sideOffset={6} collisionPadding={8} className="no-drag z-40">
           <Popover.Popup aria-label={label} initialFocus={() => grid.current?.querySelector<HTMLElement>("[tabindex='0']") ?? true} className={`${POPUP} p-2`}>
             <DrawerHead />
             <div className="flex items-center gap-1 pb-1">

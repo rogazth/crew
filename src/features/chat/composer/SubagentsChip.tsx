@@ -4,6 +4,7 @@ import { useShallow } from "zustand/shallow";
 import { Chip } from "../../../kit/Chip";
 import { DrawerHead } from "../../../kit/DrawerHead";
 import { Mark } from "../../../kit/Mark";
+import { placed } from "../../../kit/popup";
 import { useSessions } from "../../../state/sessions";
 import { openMate } from "../mate";
 import { TalkLight } from "../TalkLight";
@@ -78,7 +79,7 @@ export function SubagentsChip({ sessionId }: { sessionId: string }) {
             </span>
           </Popover.Trigger>
           <Popover.Portal>
-            <Popover.Positioner anchor={() => place.current?.closest(".writer") ?? null} side="top" sideOffset={8} collisionPadding={8} className="mates-room no-drag z-40 w-(--anchor-width)">
+            <Popover.Positioner {...placed()} anchor={() => place.current?.closest(".writer") ?? null} side="top" sideOffset={8} collisionPadding={8} className="mates-room no-drag z-40 w-(--anchor-width)">
               <Popover.Popup aria-label="Subagents" className="floats sheet team">
                 <DrawerHead />
                 <TeamMenu ids={ids} />

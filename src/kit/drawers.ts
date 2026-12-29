@@ -1,4 +1,6 @@
 import { moves } from "../lib/windowMoves";
+import { goBack, SPRING, takeBack } from "./behind";
+
 /** What is open over the window of a phone, the newest last: each popup of the kit is a drawer there (DrawerHead), and each dialog too. */
 type Drawer = {
   /** What says whether it is open (`data-open`), as Base UI does. */
@@ -45,6 +47,11 @@ function enter({ root, card, popup }: Drawer) {
 /** What dims the window behind them: one for all, so it stays as one takes the place of another. */
 let veil: HTMLElement | null = null;
 let looking = 0;
+/** A finger has one of them, and the window behind goes with it. */
+let taken = false;
+
+/** Whether one is there, and not on its way out. */
+const stays = () => live().some(({ root }) => !root.hasAttribute("data-gone"));
 
 /** One is seen at a time, as cards of a pile: what is under the newest went down for it, and comes up again as that one leaves. */
 function settle() {
@@ -59,6 +66,8 @@ function settle() {
     if (!under) enter(open[at]!);
   });
   veil?.toggleAttribute("data-on", open.length > 0);
+  const on = stays();
+  if (!on || !taken) goBack(on);
 }
 /** Once what React does with the same press is done. */
 const settleSoon = () => (looking ||= requestAnimationFrame(settle));
@@ -165,6 +174,8 @@ function followFinger(card: HTMLElement): () => void {
   let held = false;
   let caught = false;
   let resting = 0;
+  /** Puts the window behind where the card is. Not with another card under this one, that comes up as it goes. */
+  let behind: ((down: number) => void) | null = null;
   const put = (y: string) => (card.style.translate = y);
   const lowNow = () => parseFloat(getComputedStyle(card).translate.split(" ")[1] ?? "0") || 0;
   /** Where it is now is where it stays, for the finger to take it from there. */
@@ -174,14 +185,20 @@ function followFinger(card: HTMLElement): () => void {
     put(`0 ${down}px`);
     card.setAttribute("data-dragged", "");
     card.getAnimations().forEach((one) => one.cancel());
+    taken = stays() && pages().length === live().length;
+    behind = taken ? takeBack(down, card.offsetHeight) : null;
   };
   /** By itself again, from where the finger left it: to its place, or out. */
   const letGo = (out: boolean, speed = 0) => {
     held = caught = false;
     from = null;
-    card.style.transition = `translate ${SPRING}ms ${thrown(out ? speed : -speed, out ? card.offsetHeight - down : down)}`;
+    const curve = thrown(out ? speed : -speed, out ? card.offsetHeight - down : down);
+    card.style.transition = `translate ${SPRING}ms ${curve}`;
     card.removeAttribute("data-dragged");
     put(out ? "0 100%" : "0 0");
+    taken = false;
+    if (behind) goBack(!out && stays(), curve);
+    behind = null;
     resting = window.setTimeout(() => {
       put("");
       card.style.transition = "";
@@ -224,6 +241,7 @@ function followFinger(card: HTMLElement): () => void {
     const to = from.low + clientY - from.y;
     down = to < 0 ? -24 * (1 - Math.exp(to / 120)) : to;
     put(`0 ${down}px`);
+    behind?.(down);
   };
   const end = ({ timeStamp }: TouchEvent) => {
     if (!held || !from) return stay();
@@ -247,8 +265,7 @@ function followFinger(card: HTMLElement): () => void {
   };
 }
 
-/** As long as the spring of drawer.css takes, and how long the one that comes waits for the one that goes. */
-const SPRING = 480;
+/** How long the one that comes waits for the one that goes. */
 const AFTER = 90;
 
 /**
@@ -296,17 +313,24 @@ export function hold(drawer: Drawer): () => void {
   const stop = followFinger(card);
   // Around it there is only what is dimmed. The finger that held a row for its menu lets go over it: that is no press on it.
   let pressed = false;
-  const press = ({ target }: Event) => void (pressed = target === root);
-  const out = ({ target }: Event) => pressed && target === root && closePages();
+  // By where the finger is, and not by what the browser says is under it: it looks for the nearest thing to press, and that is the card's head.
+  const press = ({ clientY }: PointerEvent) => void (pressed = clientY < card.getBoundingClientRect().top);
+  const out = (event: Event) => {
+    if (!pressed) return;
+    pressed = false;
+    event.stopPropagation();
+    closePages();
+  };
   if (popup) {
-    root.addEventListener("pointerdown", press);
-    root.addEventListener("click", out);
+    root.addEventListener("pointerdown", press, true);
+    root.addEventListener("click", out, true);
   }
   watchers.forEach((came) => came());
   return () => {
     stop();
-    root.removeEventListener("pointerdown", press);
-    root.removeEventListener("click", out);
+    taken = false;
+    root.removeEventListener("pointerdown", press, true);
+    root.removeEventListener("click", out, true);
     drawers.splice(drawers.indexOf(drawer), 1);
     settleSoon();
   };

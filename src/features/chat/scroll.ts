@@ -119,7 +119,12 @@ export function followScroll(view: HTMLElement, from: Place, heard: Heard, runwa
   let started = false;
   let still: ReturnType<typeof setTimeout> | undefined;
 
-  const offsetOf = (row: Element) => row.getBoundingClientRect().top - view.getBoundingClientRect().top;
+  /** In the view's own px: behind a phone's drawer the window is drawn a little smaller. */
+  const offsetOf = (one: Element | Range) => {
+    const box = view.getBoundingClientRect();
+    const drawn = runway && view.offsetWidth > 0 ? box.width / view.offsetWidth : 1;
+    return (one.getBoundingClientRect().top - box.top) / (drawn < 0.998 ? drawn : 1);
+  };
   const placed = (row: HTMLElement, offset = offsetOf(row)) => ({ row, offset, down: offset + view.scrollTop });
   const setRoom = (to: number) => {
     room = to;
@@ -307,7 +312,7 @@ export function followScroll(view: HTMLElement, from: Place, heard: Heard, runwa
     }
     stopGoing();
     showInside(view, words);
-    if (!inSight(view, words)) view.scrollTop += words.getBoundingClientRect().top - view.getBoundingClientRect().top - view.clientHeight * SHOWN_AT;
+    if (!inSight(view, words)) view.scrollTop += offsetOf(words) - view.clientHeight * SHOWN_AT;
     atEnd = false;
     top = view.scrollTop;
     const row = words.startContainer.parentElement!;

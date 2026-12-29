@@ -7,13 +7,13 @@ import { DrawerHead } from "./DrawerHead";
 import { Glide } from "./Glide";
 import { heldAt } from "./heldAt";
 import { Icon, type IconName } from "./Icon";
-import { FIND, ITEM, LINE, POPUP } from "./popup";
+import { FIND, ITEM, LINE, POPUP, placed } from "./popup";
 
 /** What a menu's button opens, as wide as what it says. */
 export function MenuPopup({ align = "start", side = "bottom", stays = false, anchor, label, page, finalFocus, className, children }: { align?: "start" | "end"; className?: string; children: ReactNode } & MenuPlace) {
   return (
     <Menu.Portal>
-      <Menu.Positioner side={side} align={align} sideOffset={6} collisionPadding={8} className="no-drag z-40" {...(anchor && { anchor })}>
+      <Menu.Positioner {...placed()} side={side} align={align} sideOffset={6} collisionPadding={8} className="no-drag z-40" {...(anchor && { anchor })}>
         <Menu.Popup {...(!stays && { ref: closesBehind })} {...(label && { "aria-label": label })} {...(finalFocus !== undefined && { finalFocus })} className={`${POPUP} max-w-80 min-w-32 gap-px ${className ?? ""}`}>
           <DrawerHead title={page?.name} onBack={page?.onBack} />
           <Glide />
@@ -144,6 +144,7 @@ export function MenuSub({ picture, name, trigger: look, level = false, find, cla
       )}
       <Menu.Portal>
         <Menu.Positioner
+          {...placed()}
           collisionPadding={8}
           className="no-drag z-40"
           {...(level ? { align: "end", anchor: beside, sideOffset: ({ side }) => 8 + toEdge(row.current, side) } : { alignOffset: -4, sideOffset: 8 })}

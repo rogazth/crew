@@ -1,7 +1,7 @@
 import { Popover } from "@base-ui/react/popover";
 import { useEffect, useRef, useState } from "react";
 import { DrawerHead } from "../../../kit/DrawerHead";
-import { POPUP } from "../../../kit/popup";
+import { POPUP, placed } from "../../../kit/popup";
 import { readingSaid, usedShare } from "../../../lib/context";
 import { useContexts, watchContext } from "../../../state/context";
 import { commandsOf } from "../../../state/composerCommands";
@@ -41,7 +41,7 @@ function Reading({ sessionId, off, late }: { sessionId: string; off: boolean; la
           <Gauge filled={share} className={`text-t2 transition-opacity duration-150 ${reading.stale ? "opacity-50" : ""}`} />
         </Popover.Trigger>
         <Popover.Portal>
-          <Popover.Positioner side="top" align="end" sideOffset={6} collisionPadding={8} className="no-drag z-40">
+          <Popover.Positioner {...placed()} side="top" align="end" sideOffset={6} collisionPadding={8} className="no-drag z-40">
             {/* The keys start on what it says, not on what it does. */}
             <Popover.Popup ref={popup} initialFocus={popup} aria-label="Context window" className={`${POPUP} w-64 p-3.5! [--card:var(--raised)]`}>
               <DrawerHead />

@@ -24,6 +24,36 @@
 [data-phone] .bg-veil {
   background: transparent;
 }
+/* The window goes back a little for them (behind.ts), and what it leaves is black. */
+[data-phone] #root {
+  position: fixed;
+  inset: 0;
+  height: auto;
+}
+[data-phone][data-keyboard="drawer"] #root {
+  inset: 0 0 auto;
+  height: var(--whole);
+}
+#root[data-behind] {
+  border-radius: 10px;
+  /* What tells it from the ground where both are dark. */
+  box-shadow: 0 0 0 1px var(--faint);
+  transform-origin: 50% 0;
+  will-change: transform;
+}
+/* Rows out of sight are not drawn, and would come and go from being so as the window moves: with the list out of the window none is, and with it in front all are. */
+#root[data-behind] .win-side[inert]:not([data-pass], [data-shown]) {
+  content-visibility: hidden;
+}
+#root[data-behind] .win-side:not([inert]) .win-list section button {
+  content-visibility: visible;
+}
+.drawer-ground {
+  position: fixed;
+  inset: 0 0 auto;
+  height: var(--whole);
+  background: #000;
+}
 
 [data-drawer="popup"] {
   position: fixed !important;

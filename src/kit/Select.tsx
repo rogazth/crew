@@ -5,7 +5,7 @@ import { closesBehind } from "./closesBehind";
 import { DrawerHead } from "./DrawerHead";
 import { Glide } from "./Glide";
 import { Lead, MenuHead } from "./Menu";
-import { FIELD, FIELD_MORE, ITEM, POPUP } from "./popup";
+import { FIELD, FIELD_MORE, ITEM, POPUP, placed } from "./popup";
 
 export type Option<T extends string> = { value: T; label: string; picture?: ReactNode; /** What it and those after it are, over it. */ head?: string; /** Why it can't be chosen, at its end. */ off?: string | null; /** A font, by its name: written in itself. */ font?: string };
 
@@ -34,7 +34,7 @@ export function Select<T extends string>({ label, options, value, disabled = fal
         <Icon name="chevron-down" size={14} className={FIELD_MORE} />
       </Base.Trigger>
       <Base.Portal>
-        <Base.Positioner alignItemWithTrigger={false} align="start" sideOffset={6} collisionPadding={8} className="no-drag z-40">
+        <Base.Positioner {...placed()} alignItemWithTrigger={false} align="start" sideOffset={6} collisionPadding={8} className="no-drag z-40">
           <Base.Popup ref={closesBehind} className={`${POPUP} min-w-[min(var(--anchor-width),224px)]`}>
             <DrawerHead title={label} />
             <Base.List className="relative flex max-h-72 flex-col gap-px overflow-y-auto outline-none [scrollbar-width:none] [&>[data-glide]]:w-full!">

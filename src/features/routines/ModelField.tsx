@@ -5,7 +5,7 @@ import { DrawerHead } from "../../kit/DrawerHead";
 import { Icon } from "../../kit/Icon";
 import { Mark } from "../../kit/Mark";
 import { ModelMenu } from "../../kit/ModelMenu";
-import { FIELD, FIELD_MORE, POPUP } from "../../kit/popup";
+import { FIELD, FIELD_MORE, POPUP, placed } from "../../kit/popup";
 import { effortOf, EFFORTS, modelLabel, modelOf, providerName, type Choice } from "../../lib/models";
 import { agentsOn, readAgent, readAgents, useAgents, useStartRows } from "../../state/models";
 
@@ -38,7 +38,7 @@ export function ModelField({ envId, choice, locked, onChoose }: ModelFieldProps)
         <Icon name="chevron-down" size={14} className={FIELD_MORE} />
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Positioner align="start" sideOffset={6} collisionPadding={8} className="no-drag z-40">
+        <Popover.Positioner {...placed()} align="start" sideOffset={6} collisionPadding={8} className="no-drag z-40">
           <Popover.Popup ref={closesBehind} aria-label="Model and effort" className={`${POPUP} w-62 p-0!`}>
             <DrawerHead />
             <ModelMenu rows={rows} choice={choice} listed={listed} noSpeed onChange={(change) => onChoose(change(choice))} onDone={() => setOpen(false)} />

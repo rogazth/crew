@@ -161,6 +161,90 @@ test("it follows the finger, and goes as it is thrown", async () => {
   await none();
 });
 
+/** Where the window is behind them, and whether anything of its going back is left on it. */
+const behind = () =>
+  phone.evaluate(() => {
+    const root = document.getElementById("root")!;
+    const { left, top, width } = root.getBoundingClientRect();
+    return { left, top, width, marked: root.hasAttribute("data-behind") || root.style.length > 0 || !!document.querySelector(".drawer-ground") };
+  });
+const HOME = { left: 0, top: 0, width: 390, marked: false };
+/** That much of the way back: 13 px at each side, and 14 of its own over it. */
+const gone = (much: number) => ({ left: 13 * much, top: (14 * much * (390 - 26 * much)) / 390, width: 390 - 26 * much, marked: true });
+const BACK = gone(1);
+const near = (is: Awaited<ReturnType<typeof behind>>, to: typeof HOME, what: string) => {
+  for (const side of ["left", "top", "width"] as const) assert.ok(Math.abs(is[side] - to[side]) < 0.5, `${what}: ${side} ${is[side]}, not ${to[side]}`);
+  assert.equal(is.marked, to.marked, what);
+};
+
+test("the window goes back a little behind them, once, and comes with the finger that closes them", async () => {
+  near(await behind(), HOME, "with none");
+  await button("Apps").tap();
+  await line("Add new").waitFor();
+  await phone.waitForTimeout(700);
+  near(await behind(), BACK, "with one");
+  const finger = await phone.context().newCDPSession(phone);
+  const touch = (type: "touchStart" | "touchMove" | "touchEnd", at?: number) => finger.send("Input.dispatchTouchEvent", { type, touchPoints: at === undefined ? [] : [{ x: 195, y: at }] });
+  const card = phone.locator('[data-drawer="popup"] > .floats');
+  const { y, height } = (await card.boundingBox())!;
+  const drag = async (by: number) => {
+    await touch("touchStart", y + 20);
+    for (let step = 1; step <= 6; step++) await touch("touchMove", y + 20 + (by * step) / 6);
+    await phone.waitForTimeout(200);
+  };
+  const down = height / 4;
+  await drag(down);
+  near(await behind(), gone(1 - down / height), "as far as the finger took it");
+  await touch("touchEnd");
+  await phone.waitForTimeout(700);
+  near(await behind(), BACK, "let go, it goes back with its drawer");
+  await drag(height * 0.75);
+  await touch("touchEnd");
+  await none();
+  await waitFor(async () => !(await behind()).marked, { message: "nothing of it is left" });
+  near(await behind(), HOME, "closed");
+});
+
+test("a drawer from another leaves the window where it is", async () => {
+  await button("Apps").tap();
+  await line("Add new").waitFor();
+  await phone.waitForTimeout(700);
+  near(await behind(), BACK, "the first");
+  await phone.evaluate(() => {
+    const widths = new Set<number>();
+    const look = () => {
+      widths.add(Math.round(document.getElementById("root")!.getBoundingClientRect().width * 2) / 2);
+      if ((window as unknown as { widths?: Set<number> }).widths === widths) requestAnimationFrame(look);
+    };
+    (window as unknown as { widths?: Set<number> }).widths = widths;
+    look();
+  });
+  await line("Add new").tap();
+  await phone.waitForTimeout(800);
+  await back();
+  await phone.waitForTimeout(800);
+  const widths = await phone.evaluate(() => {
+    const seen = [...(window as unknown as { widths: Set<number> }).widths];
+    delete (window as unknown as { widths?: Set<number> }).widths;
+    return seen;
+  });
+  assert.deepEqual(widths, [364]);
+  await outside();
+  await none();
+  await waitFor(async () => !(await behind()).marked, { message: "it is in its place" });
+});
+
+test("with less motion asked for, the window stays", async () => {
+  await phone.emulateMedia({ reducedMotion: "reduce" });
+  await button("Apps").tap();
+  await line("Add new").waitFor();
+  await phone.waitForTimeout(600);
+  near(await behind(), HOME, "behind a drawer");
+  await outside();
+  await none();
+  await phone.emulateMedia({ reducedMotion: "no-preference" });
+});
+
 test("what a form opens, and back to it", async () => {
   await phone.goBack();
   await button("New", phone.getByRole("complementary", { name: "Sidebar" })).tap();
@@ -272,7 +356,10 @@ test("nothing of the composer moves as what its + adds opens and closes", async 
     const row = [one, ...one.parentElement!.querySelectorAll("button, svg")];
     const places = new Set<string>();
     const look = () => {
-      places.add(row.map((part) => [part.getBoundingClientRect().x, part.getBoundingClientRect().width].map(Math.round).join("+")).join(" "));
+      // In the window's own px: all of it goes back behind the drawer.
+      const window = document.getElementById("root")!.getBoundingClientRect();
+      const own = (px: number) => Math.round((px * innerWidth) / window.width);
+      places.add(row.map((part) => [own(part.getBoundingClientRect().x - window.x), own(part.getBoundingClientRect().width)].join("+")).join(" "));
       requestAnimationFrame(look);
     };
     look();

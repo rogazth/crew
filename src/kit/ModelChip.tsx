@@ -5,7 +5,7 @@ import { Chip } from "./Chip";
 import { DrawerHead } from "./DrawerHead";
 import { Icon } from "./Icon";
 import { Mark } from "./Mark";
-import { POPUP } from "./popup";
+import { POPUP, placed } from "./popup";
 
 type ModelChipProps = {
   choice: Choice;
@@ -39,7 +39,7 @@ export function ModelChip({ choice: { provider, model, effort, serviceTier }, li
         <Icon name="chevron-down" size={13} className="text-t3" />
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Positioner side={side} align={align} sideOffset={6} collisionPadding={8} className="no-drag z-40">
+        <Popover.Positioner {...placed()} side={side} align={align} sideOffset={6} collisionPadding={8} className="no-drag z-40">
           <Popover.Popup aria-label="Model and effort" className={`${POPUP} w-62 p-0!`}>
             <DrawerHead />
             <Suspense fallback={<div className="h-72" />}>{children}</Suspense>
