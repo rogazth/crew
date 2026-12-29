@@ -177,7 +177,8 @@ test("logos sit side by side under the composer, and the light is as wide as wor
     await crew.request("turn_start", { sessionId: row.id, cwd: "", text: "ask", nonce: crypto.randomUUID() });
   };
   const open = async () => {
-    const listed = phone.getByRole("complementary", { name: "Sidebar" }).getByRole("button", { name: "Planner", exact: true });
+    // Its light is part of the name: "Planner Working".
+    const listed = phone.locator(".win-list").getByRole("button", { name: /^Planner\b/ });
     // The list is inert while a chat is in front, and a tap on it never lands.
     const there = await listed.evaluate((one) => one.getBoundingClientRect().left >= 0 && one.closest("[inert]") === null).catch(() => false);
     if (!there) await phone.locator("button.phone-back:not([inert] *)").filter({ visible: true }).tap();
