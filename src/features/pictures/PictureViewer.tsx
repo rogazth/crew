@@ -1,19 +1,22 @@
 import { Dialog as Base } from "@base-ui/react/dialog";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { Icon } from "../../kit/Icon";
 import { IconButton } from "../../kit/IconButton";
-import { Spinner } from "../../kit/Signal";
+import { useMedia } from "../../kit/useMedia";
+import { matches, PHONE } from "../../lib/media";
 import { picturesOf } from "../../state/chatPictures";
 import { useFulls, wantFull } from "../../state/fullPictures";
-import { keyOf, useThumbnails } from "../../state/thumbnails";
 import { leavePictures, type Pressed, type Shown } from "../../state/viewer";
-import { grow, placeOnPage, shrink } from "./grow";
+import { grow, placeOnPage, putAway, shrink } from "./grow";
 import { takeInHand, type Hands } from "./hands";
 import { PictureActions } from "./PictureActions";
-import { pictureMenu } from "./keep";
+import { Slide } from "./Slide";
+import { stepOver } from "./step";
 import "../../kit/webIcons";
 import "./viewer.css";
+
+/** There are fingers to go through them: the ones beside it are drawn, to come in with one. */
+const FINGERS = "(any-pointer: coarse)";
 
 /** Those it goes through. One that is not among its chat's, as when it was just written, is alone. */
 function allOf(open: Pressed): readonly Shown[] {
@@ -27,40 +30,25 @@ export default function PictureViewer({ open }: { open: Pressed & { back: Elemen
   const [at, setAt] = useState(() => pictures.findIndex(({ id }) => id === open.picture.id));
   const picture = pictures[at]!;
   const { id } = picture;
-  const small = useThumbnails((state) => ("source" in picture ? state[keyOf(picture.source)] : undefined));
   const full = useFulls((state) => state[id]);
-  const drawn = full ?? small;
   const [zoomed, setZoomed] = useState(false);
   const [leaving, setLeaving] = useState(false);
+  // Of the picture alone, after a tap.
+  const [bare, setBare] = useState(false);
+  const [fingers] = useState(() => matches(FINGERS));
+  const phone = useMedia(PHONE);
   const [problem, setProblem] = useState<string | null>(null);
 
   const popup = useRef<HTMLDivElement>(null);
+  const [reel, setReel] = useState<HTMLDivElement | null>(null);
   // It is in a portal, and there only once there is something to draw.
   const [hold, setHold] = useState<HTMLDivElement | null>(null);
   const hands = useRef<Hands | null>(null);
   const grown = useRef(false);
 
-  // The ones beside it come once it is here, so going on is at once.
-  useEffect(() => wantFull([pictures[at], pictures[at + 1], pictures[at - 1]].filter((one) => one !== undefined)), [pictures, at]);
+  // The ones beside it come once it is here, so going on is at once. A finger goes through many.
+  useEffect(() => wantFull((fingers ? [0, 1, -1, 2, -2] : [0, 1, -1]).flatMap((by) => pictures[at + by] ?? [])), [pictures, at, fingers]);
   useEffect(() => () => wantFull([]), []);
-
-  useLayoutEffect(() => {
-    if (!hold) return;
-    hands.current = takeInHand(hold, setZoomed);
-    return () => {
-      hands.current?.stop();
-      hands.current = null;
-    };
-  }, [hold]);
-  useLayoutEffect(() => hands.current?.start(), [id]);
-  useLayoutEffect(() => {
-    if (!hold || grown.current) return;
-    grown.current = true;
-    void grow(hold, placeOnPage(id));
-  }, [hold, id]);
-
-  const { back } = open;
-  useEffect(() => () => void (back instanceof HTMLElement && back.isConnected && back.focus({ preventScroll: true })), [back]);
 
   const leave = async () => {
     if (leaving) return;
@@ -73,6 +61,35 @@ export default function PictureViewer({ open }: { open: Pressed & { back: Elemen
     setAt(at + by);
     setProblem(null);
   };
+
+  const beside = useEffectEvent(() => ({ before: at > 0, after: at < pictures.length - 1 }));
+  const goNow = useEffectEvent((by: 1 | -1) => flushSync(() => go(by)));
+  const leaveNow = useEffectEvent(() => void leave());
+  const lift = useEffectEvent((up: boolean) => putAway(up ? placeOnPage(id) : null));
+  useLayoutEffect(() => {
+    if (!reel) return;
+    hands.current = takeInHand(reel.parentElement!, reel, setZoomed, {
+      beside: () => beside(),
+      go: (by) => goNow(by),
+      leave: () => leaveNow(),
+      tap: () => setBare((was) => !was),
+      lift: (up) => lift(up),
+    });
+    return () => {
+      hands.current?.stop();
+      hands.current = null;
+    };
+  }, [reel]);
+  useLayoutEffect(() => hands.current?.take(hold), [hold, reel]);
+  useEffect(() => stepOver((shown) => (shown ? leavePictures() : leaveNow())), []);
+  useLayoutEffect(() => {
+    if (!hold || grown.current) return;
+    grown.current = true;
+    void grow(hold, placeOnPage(id));
+  }, [hold, id]);
+
+  const { back } = open;
+  useEffect(() => () => void (back instanceof HTMLElement && back.isConnected && back.focus({ preventScroll: true })), [back]);
 
   // Heard before the dialog, which keeps the arrows for itself, and wherever the focus is.
   const press = useEffectEvent((event: KeyboardEvent) => {
@@ -101,34 +118,16 @@ export default function PictureViewer({ open }: { open: Pressed & { back: Elemen
           className="viewer no-drag"
           data-zoomed={zoomed || undefined}
           data-leaving={leaving || undefined}
+          data-bare={(bare && !problem) || undefined}
         >
-          <div className="viewer-stage" onClick={(event) => event.target === event.currentTarget && void leave()}>
-            {drawn ? (
-              <div
-                ref={setHold}
-                className="viewer-hold"
-                data-zoomed={zoomed || undefined}
-                data-ground={small?.ground ?? undefined}
-                data-width={drawn.width}
-                style={{ "--w": drawn.width, "--ratio": drawn.width / drawn.height } as CSSProperties}
-                onContextMenu={(event) => {
-                  if (!full) return;
-                  event.preventDefault();
-                  void pictureMenu(full, picture.file, { x: event.clientX, y: event.clientY }).then((failed) => failed && setProblem("The picture could not be copied."));
-                }}
-              >
-                <img key={id} src={drawn.url} alt={picture.name} draggable={false} />
-              </div>
-            ) : full === null ? (
-              <p className="viewer-none">
-                <Icon name="image" size={20} className="text-t3" />
-                This picture can’t be read.
-              </p>
-            ) : (
-              <span className="viewer-late">
-                <Spinner />
-              </span>
-            )}
+          <div className="viewer-stage" onClick={({ target }) => target instanceof Element && !target.closest(".viewer-hold") && void leave()}>
+            <div ref={setReel} className="viewer-reel">
+              {pictures.map((one, i) =>
+                i === at || (fingers && Math.abs(i - at) === 1) ? (
+                  <Slide key={i} picture={one} side={i < at ? "before" : i > at ? "after" : null} onHold={setHold} onProblem={setProblem} />
+                ) : null,
+              )}
+            </div>
           </div>
           <header className="viewer-head">
             <h2 className="truncate text-body font-medium text-t1">{picture.name}</h2>
@@ -137,10 +136,10 @@ export default function PictureViewer({ open }: { open: Pressed & { back: Elemen
               <IconButton icon="x" label="Close" onClick={() => void leave()} />
             </div>
           </header>
-          {many && (
+          {many && !phone && (
             <>
-              <IconButton icon="chevron-left" label="Previous picture" className="viewer-step left-2.5" disabled={at === 0} onClick={() => go(-1)} />
-              <IconButton icon="chevron-right" label="Next picture" className="viewer-step right-2.5" disabled={at === pictures.length - 1} onClick={() => go(1)} />
+              <IconButton icon="chevron-left" label="Previous picture" className="viewer-step absolute left-2.5" disabled={at === 0} onClick={() => go(-1)} />
+              <IconButton icon="chevron-right" label="Next picture" className="viewer-step absolute right-2.5" disabled={at === pictures.length - 1} onClick={() => go(1)} />
             </>
           )}
           <footer className="viewer-foot">

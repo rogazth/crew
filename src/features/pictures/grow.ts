@@ -1,7 +1,7 @@
 const TIMING: KeyframeAnimationOptions = { duration: 200, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "both" };
 const REST = "translate(0px, 0px) scale(1)";
 
-const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+export const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** Where a picture of that id is on the page now, to come from or go back to. Null when it is out of sight. */
 export function placeOnPage(id: string): HTMLElement | null {
@@ -39,7 +39,7 @@ function asIn(place: HTMLElement, hold: HTMLElement): Keyframe {
 /** The one on the page that the moving picture is of, out of sight meanwhile: there is one, and it goes. */
 let away: HTMLElement | null = null;
 // Not by its opacity, which a tile's picture eases: it would be seen twice as it leaves, and not at all for a moment once it is back.
-function putAway(place: HTMLElement | null) {
+export function putAway(place: HTMLElement | null) {
   if (away) away.style.visibility = "";
   away = place;
   if (place) place.style.visibility = "hidden";
@@ -59,8 +59,9 @@ async function go(hold: HTMLElement, place: HTMLElement | null, frames: Keyframe
 /** Takes the picture from its place on the page to the middle of the window. With no place it comes in where it is. */
 export async function grow(hold: HTMLElement, place: HTMLElement | null) {
   if (calm()) return;
+  const round = getComputedStyle(hold).borderTopLeftRadius;
   const from = place ? asIn(place, hold) : { transform: "translate(0px, 0px) scale(0.96)", opacity: 0 };
-  if (!(await go(hold, place, [from, { transform: REST, ...(place ? { clipPath: "inset(0px 0px 0px round 8px)" } : { opacity: 1 }) }]))) return;
+  if (!(await go(hold, place, [from, { transform: REST, ...(place ? { clipPath: `inset(0px 0px 0px round ${round})` } : { opacity: 1 }) }]))) return;
   putAway(null);
   // Zooming is its own from here.
   for (const animation of hold.getAnimations()) animation.cancel();
@@ -72,8 +73,8 @@ export async function grow(hold: HTMLElement, place: HTMLElement | null) {
  */
 export async function shrink(hold: HTMLElement, place: HTMLElement | null, gone: () => void) {
   if (!calm()) {
-    const { transform, clipPath } = getComputedStyle(hold);
-    const from = { transform: transform === "none" ? REST : transform, clipPath: clipPath === "none" ? "inset(0px 0px 0px round 8px)" : clipPath };
+    const { transform, clipPath, borderTopLeftRadius: round } = getComputedStyle(hold);
+    const from = { transform: transform === "none" ? REST : transform, clipPath: clipPath === "none" ? `inset(0px 0px 0px round ${round})` : clipPath };
     // Read first: without them it is at rest.
     for (const animation of hold.getAnimations()) animation.cancel();
     await go(hold, place, place ? [from, asIn(place, hold)] : [{ transform: from.transform, opacity: 1 }, { opacity: 0 }]);
