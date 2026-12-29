@@ -78,6 +78,8 @@ vi.mock("electron", () => {
         electron.beforeRequest = handler;
       },
       onResponseStarted: vi.fn(),
+      onCompleted: vi.fn(),
+      onErrorOccurred: vi.fn(),
     },
     on: (name: string, handler: (...args: unknown[]) => void) => electron.sessionHandlers.set(name, handler),
     clearStorageData: electron.clearStorageData,

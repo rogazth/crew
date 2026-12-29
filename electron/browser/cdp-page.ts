@@ -5,6 +5,7 @@ import { keepFor } from "./given-files";
 import type { Place } from "../../src/lib/browser/site";
 import type { May } from "./document";
 import { apart } from "./frames";
+import { covered } from "./images";
 import { presses } from "./user-press";
 
 /** Bounded, so a chatty page driven for an hour costs the same as one driven for a minute. */
@@ -247,6 +248,7 @@ export function cdpPage(guest: WebContents, rules: TabRules = PERSONS): Page {
       if (guest.isLoadingMainFrame() && !session.heldTo) throw new Error("The page is still loading. Try again once it is there.");
     },
     apart: (may, work) => apart(guest, may, work),
+    covered: (may, full, take) => covered(page, may, full, take),
     navigates: (ms) =>
       new Promise<boolean>((resolve) => {
         if (guest.isLoadingMainFrame()) return resolve(true);

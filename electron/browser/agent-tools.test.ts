@@ -26,6 +26,7 @@ function fakePage(id: number, answers: Record<string, (params?: Record<string, u
       return (answer ? await answer(onPage ? { ...params, expression: params?.functionDeclaration } : params) : { result: {} }) as T;
     },
     capture: async () => null,
+    covered: async (_may, _full, take) => ({ data: await take(), sites: [], count: 0 }),
     at: () => ({ url: page.url(), origin: "null" }),
     url: () => "http://localhost:5173/",
     title: () => "App",

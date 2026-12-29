@@ -70,6 +70,7 @@ import {
   previewNavigationVerdict,
 } from "./policy";
 import { siteOf, type Place } from "../../src/lib/browser/site";
+import { noteAsked, noteOver, noteSent, noteSignedIn } from "./images";
 import { setHeldTo, tellAgent } from "./cdp-page";
 import { nameWindow } from "./popup-title";
 import { agentDrives, isHeld, isLocked, setTabWindow, tabOfGuest } from "./tab-guests";
@@ -183,8 +184,9 @@ function hookLogin(): void {
       realm: authInfo.realm.slice(0, 200),
       secure: origin.startsWith("https:"),
     }).then((reply) => {
-      if (reply && "username" in reply) callback(reply.username, reply.password);
-      else callback();
+      if (!reply || !("username" in reply)) return callback();
+      noteSignedIn(origin);
+      callback(reply.username, reply.password);
     });
   });
 }
@@ -266,6 +268,7 @@ function routeToMachines(ses: Session, network: LocalNetwork): void {
     if (resourceType === "mainFrame" && webContentsId !== undefined) silent.delete(webContentsId);
   });
   ses.webRequest.onBeforeRequest((details, callback) => {
+    noteAsked(details.id, details.url);
     const isPage = details.resourceType === "mainFrame";
     if (isPage && details.webContentsId !== undefined) askedBy.set(details.webContentsId, details.method);
     if (!isPage && details.webContentsId !== undefined && silent.has(details.webContentsId)) return callback({ cancel: true });
@@ -435,15 +438,18 @@ export function pageSession(partition: string): Session {
   else routeToMachines(ses, localNetwork(ses, partition));
   ses.registerPreloadScript({ type: "service-worker", filePath: WORKER_PRELOAD });
   // The only onBeforeSendHeaders on a page session: Electron keeps one listener per event.
-  ses.webRequest.onBeforeSendHeaders((details, callback) =>
+  ses.webRequest.onBeforeSendHeaders((details, callback) => {
+    noteSent(details.id, details.url, details.requestHeaders);
     callback({
       requestHeaders: machineHeaders(
         outgoingHeaders(details.requestHeaders, details.url),
         details.url,
         machineOf(details.webContentsId),
       ),
-    }),
-  );
+    });
+  });
+  ses.webRequest.onCompleted(({ id }) => noteOver(id));
+  ses.webRequest.onErrorOccurred(({ id }) => noteOver(id));
   ses.setPermissionRequestHandler((contents, permission, callback, details) => {
     void requestPermission(contents, permission, details, partition).then(callback, () => callback(false));
   });

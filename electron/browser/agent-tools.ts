@@ -82,9 +82,14 @@ export interface Page {
   tells?(does: AgentDeed | null, what: string | null): void;
   /** Puts files in a file field: their names and what is in them, in base64. */
   attach?(objectId: string, files: readonly GivenFile[]): Promise<void>;
+  /** Takes a picture with what the page shows of other sites, by the person's sign-ins there, painted over. `full`: it is of the whole page. */
+  covered(may: May, full: boolean, take: () => Promise<string | null>): Promise<Covered>;
   /** What the page did besides since this was last asked, for the agent to hear: it asked for a file, or sent one. */
   takeNotes?(): string[];
 }
+
+/** A picture of a page. `count`: how many of those the page shows were painted over, of which `sites`. */
+export type Covered = { data: string | null; sites: string[]; count: number };
 
 export type GivenFile = { name: string; data: string };
 
@@ -272,6 +277,7 @@ function guarded(page: Page, signal: AbortSignal, may: May, stands: BrowserCall[
     ...(page.attach ? { attach: (objectId, files) => (check(), abortable(page.attach!(objectId, files), signal)) } : {}),
     ...(page.heldTo ? { heldTo: () => page.heldTo?.() ?? null } : {}),
     ...(page.rests ? { rests: () => abortable(page.rests!(), signal) } : {}),
+    covered: (may, full, take) => abortable(page.covered(may, full, take), signal),
     ...(page.apart ? { apart: (may, work) => abortable(page.apart!(may, work), signal) } : {}),
     ...(page.takeNotes ? { takeNotes: () => page.takeNotes?.() ?? [] } : {}),
   };
@@ -536,8 +542,6 @@ export function createAgentTools(driver: Driver) {
       params.clip = { x: 0, y: 0, width: Math.ceil(width), height: Math.min(Math.ceil(height), FULL_PAGE_MAX), scale: 1 };
     }
     const picture = async (): Promise<string | null> => {
-      // What was drawn last may be the page before: this one draws itself first.
-      await docs.callOn(doc.self, DRAWN, [], { awaitPromise: true });
       try {
         return (await page.send<{ data: string }>("Page.captureScreenshot", params, SCREENSHOT_MS)).data;
       } catch (error) {
@@ -546,8 +550,16 @@ export function createAgentTools(driver: Driver) {
       // CDP waits for a new frame, which a page nobody is drawing never makes; the last one drawn may still be there.
       return page.capture();
     };
-    const data = await docs.read(doc, () => (page.apart ? page.apart(may, picture) : picture()));
-    if (data) return [{ type: "image", data, mimeType: "image/png" }];
+    const whole = async (): Promise<Covered> => {
+      // What was drawn last may be the page before: this one draws itself first.
+      await docs.callOn(doc.self, DRAWN, [], { awaitPromise: true });
+      return page.covered(may, args.full_page === true, picture);
+    };
+    const { data, sites, count } = await docs.read(doc, () => (page.apart ? page.apart(may, whole) : whole()));
+    if (data) {
+      const left = `${count} ${count === 1 ? "picture is" : "pictures are"} painted grey: the page shows them with the user's sign-in${sites.length > 0 ? ` on ${sites.join(", ")}` : ""}, or they may be of another site. Going to a site with browser_navigate asks the user for it.`;
+      return [{ type: "image", data, mimeType: "image/png" }, ...(count > 0 ? text(left) : [])];
+    }
     throw new Error(
       "The tab is not being drawn right now (Crew's window is hidden or minimized, or a page like Settings covers the tabs), so there is nothing to capture. browser_snapshot still reads it.",
     );

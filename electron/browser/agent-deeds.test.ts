@@ -30,6 +30,7 @@ function setup({ tells = () => {}, evaluate, may }: { tells?: () => void; evalua
       return { result: { type: "undefined", value: await evaluate?.(code) } } as T;
     },
     capture: async () => null,
+    covered: async (_may, _full, take) => ({ data: await take(), sites: [], count: 0 }),
     at: () => ({ url: page.url(), origin: "http://localhost:5173" }),
     url: () => "http://localhost:5173/",
     title: () => "App",

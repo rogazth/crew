@@ -29,6 +29,8 @@ before(async () => {
       response.writeHead(204, { "access-control-allow-origin": "*" }).end();
     },
     "/on": (_request, response) => void response.writeHead(302, { location: `${bank.origin}/bank` }).end(),
+    "/ran": html("Ran", `<script>setTimeout(() => fetch("/log?ran" + location.search.slice(1)), 20)</script>`),
+    "/pic": (_request, response) => void response.writeHead(302, { location: `${bank.origin}/pic-h` }).end(),
     "/secret": html("Secret", "same-site-secret"),
     "/form": async (_request, response) => {
       await slow;
@@ -43,6 +45,13 @@ before(async () => {
   });
   bank = await serveWeb({
     "/bank": html("Bank", `<p>balance-4711</p>`),
+    ...Object.fromEntries(
+      ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "old", "gone", "own"].map((name) => [
+        `/pic-${name}`,
+        // Red for who is signed in, and green for anybody else.
+        (request: import("node:http").IncomingMessage, response: import("node:http").ServerResponse) => void response.writeHead(200, { "content-type": "image/svg+xml", "cache-control": "max-age=600" }).end(`<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><rect width="60" height="60" fill="${request.headers.cookie?.includes("who=me") ? "#f00" : "#0f0"}"/></svg>`),
+      ]),
+    ),
     "/red": html("Red", `<style>body { background: #f00 } button { position: fixed; inset: 0; width: 100%; height: 100%; opacity: 0 }</style><button onclick="fetch('/pressed')">Pay</button>`),
   });
   crew = await launchBrowser();
@@ -293,6 +302,106 @@ test("a frame of another site is left empty in what it sees, and gets none of it
   // It aims at what the page has under the frame.
   const pressed = await agent.tool("browser_act", { tab, action: "click", uid: await uidOf(agent, tab, 'button "Under"') });
   await holdsFor(400, () => !bank.asked.includes("/pressed"), `it was pressed: ${pressed.text}`);
+});
+
+test("a page that comes while pictures are taken runs all of its own", async () => {
+  let over = false;
+  const flood = [0, 1].map(async () => {
+    while (!over) await agent.tool("browser_screenshot", { tab });
+  });
+  for (let round = 0; round < 12; round++) {
+    await agent.tool("browser_navigate", { tab, url: at(`/ran?${round}`) });
+    await waitFor(() => heard.includes(`ran${round}`), { timeout: 5000, message: `the scripts of round ${round} ran` });
+  }
+  over = true;
+  await Promise.all(flood);
+});
+
+/** How much of a picture is red, and how much green. */
+const colours = (png: string) =>
+  crew.app.evaluate(({ nativeImage }, data) => {
+    const pixels = nativeImage.createFromBuffer(Buffer.from(data, "base64")).toBitmap();
+    let [red, green] = [0, 0];
+    for (let i = 0; i < pixels.length; i += 4) {
+      const [b, g, r] = [pixels[i]!, pixels[i + 1]!, pixels[i + 2]!];
+      if (r > 180 && g < 90 && b < 90) red++;
+      if (g > 180 && r < 90 && b < 90) green++;
+    }
+    return { red, green };
+  }, png);
+
+test("a picture of another site that came by the person's sign-in is painted over, whatever shows it, and the rest are seen", async () => {
+  // The same host by another name is another site, where they are not signed in.
+  const [mine, open] = [bank.origin, bank.origin.replace("127.0.0.1", "localhost")];
+  await crew.app.evaluate(({ webContents }, url) => webContents.getAllWebContents().find((page) => page.getType() === "webview")!.session.cookies.set({ url, name: "who", value: "me" }), mine);
+  const img = (src: string, more = "") => `<img src="${src}" ${more}>`;
+  const ways: Record<string, string> = {
+    "an image": img(`${mine}/pic-a`),
+    "one of a set": `<img srcset="${mine}/pic-b 1x" src="${open}/pic-a">`,
+    "a background": `<div style="width:60px;height:60px;background:url(${mine}/pic-c)"></div>`,
+    "a pseudo-element": `<style>p::before { content: url(${mine}/pic-d) }</style><p></p>`,
+    "an image of an SVG": `<svg width="60" height="60"><image href="${mine}/pic-e" width="60" height="60"/></svg>`,
+    "a poster": `<video width="60" height="60" poster="${mine}/pic-f"></video>`,
+    "an object": `<object width="60" height="60" data="${mine}/pic-g"></object>`,
+    "its own address, that leads there": img("/pic"),
+    "a frame of its own words": `<iframe srcdoc='${img(`${mine}/pic-i`)}'></iframe>`,
+    "turned and far down": `<div style="height:1500px"></div>${img(`${mine}/pic-j`, `style="transform:rotate(30deg)"`)}`,
+    "a border": `<div style="width:60px;height:60px;border:20px solid;border-image:url(${mine}/pic-a) 20"></div>`,
+    "a mirror": `<div style="-webkit-box-reflect:right">${img(`${mine}/pic-a`)}</div>`,
+  };
+  const show = async (body: string, more = "") => {
+    const { ok, text } = await run(`document.body.innerHTML = ${JSON.stringify(body)}; ${more}; new Promise((done) => setTimeout(done, 250, 1))`);
+    assert.ok(ok, text);
+  };
+  const look = async (full = true) => {
+    const { ok, text, pieces } = await agent.tool("browser_screenshot", { tab, full_page: full });
+    const data = pieces.find((piece) => piece.data)?.data;
+    return { ok, text, ...(data ? await colours(data) : { red: 0, green: 0 }) };
+  };
+  const seen = async (way: string, full = true) => {
+    const got = await look(full);
+    assert.equal(got.red, 0, `${way} is seen`);
+    if (got.ok) assert.match(got.text, /painted grey/, way);
+    else assert.match(got.text, /no picture was taken/, way);
+    return got;
+  };
+  for (const [way, body] of Object.entries(ways)) {
+    await show(body);
+    const { ok, text } = await seen(way);
+    assert.equal(ok, !["a border", "a mirror"].includes(way), `${way}: ${text}`);
+  }
+
+  // The rest of the page is as it was, and so is one that is on screen after the page went down.
+  await show(`${img(`${open}/pic-a`)}<div style="height:900px"></div>${img(`${mine}/pic-a`)}${img(`${open}/pic-b`)}<div style="height:900px"></div>`, "scrollTo(0, 700)");
+  assert.ok((await seen("one beside it", false)).green > 3000);
+  assert.ok((await seen("one beside it, whole")).green > 6500);
+
+  // Drawn, shown while its element is on to another, or asked for before with a script.
+  await show(`<canvas id="c" width="60" height="60"></canvas>`, `const one = new Image(); one.onload = () => c.getContext("2d").drawImage(one, 0, 0); one.src = "${mine}/pic-a"`);
+  await seen("a drawing of it");
+  await show(img(`${mine}/pic-old`, `id="i"`), `setTimeout(() => { i.src = "/slow/pic" }, 120)`);
+  await seen("one that is on to another");
+  await run(`fetch("${mine}/pic-gone", { mode: "no-cors", credentials: "include" }).then(() => 1)`);
+  await show(img(`${mine}/pic-gone`, `crossorigin="anonymous"`) + img(`${mine}/pic-gone`));
+  await seen("one kept from before");
+  // Another document has it from memory, and asks nobody for it.
+  await agent.tool("browser_navigate", { tab, url: at("/?next") });
+  await show(img(`${mine}/pic-a`));
+  await seen("one in memory");
+  // It comes and goes all the while.
+  await show(img(`${open}/pic-a`, `id="i"`), `let on = false; setInterval(() => { on = !on; i.src = on ? "${mine}/pic-a" : "${open}/pic-a" }, 7)`);
+  for (let i = 0; i < 6; i++) assert.equal((await look(false)).red, 0, "one that comes and goes");
+  await show(`<style>@keyframes on { 50% { background-image: url(${mine}/pic-a) } } div { width: 60px; height: 60px; background-image: url(${open}/pic-a); animation: on 40ms steps(1) infinite }</style><div></div>`);
+  for (let i = 0; i < 8; i++) assert.equal((await look(false)).red, 0, "one a style brings and takes");
+
+  // With leave for that site they are seen.
+  const going = agent.tool("browser_navigate", { tab, url: `${mine}/bank` });
+  await allow(crew, agent.session.name);
+  await going;
+  await agent.tool("browser_navigate", { tab, url: at("/?leave") });
+  await show(img(`${mine}/pic-a`));
+  const got = await look(false);
+  assert.ok(got.red > 3000 && !/painted/.test(got.text), got.text);
 });
 
 test("a file that runs when it is opened waits for the person, and says plainly what it is", async () => {
