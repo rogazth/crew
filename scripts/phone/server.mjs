@@ -29,9 +29,10 @@ const policy = (host) =>
 /**
  * `owner`: answers `{ login, name }`, whose this is. `machines`: by the name in the address, `{ name, where }`; the
  * page takes `installed` for its own and the rest as other machines. `releases`: the folder of the compiled pages.
- * `links`: what asks the web for the links that are drawn (electron/links/reader.ts).
+ * `links`: what asks the web for the links that are drawn (electron/links/reader.ts). `published`: what asks GitHub for
+ * the versions there are (src/lib/releases.ts).
  */
-export function phoneServer({ owner, machines, releases, links, log = () => {} }) {
+export function phoneServer({ owner, machines, releases, links, published, log = () => {} }) {
   const pages = pagesOf(releases);
   const others = JSON.stringify(Object.entries(machines).flatMap(([id, { name }]) => (id === "installed" ? [] : [{ id, name }])));
   const said = new Set();
@@ -68,6 +69,8 @@ export function phoneServer({ owner, machines, releases, links, log = () => {} }
     if (pathname === "/__crew/machines") return end(200, { "content-type": "application/json" }, others);
     // An open page asks whether it is still the one.
     if (pathname === "/__crew/release") return end(200, { "content-type": "application/json" }, JSON.stringify({ name: currentOf(releases) }));
+    // Asked by About. What it answers is public, and the same for whoever asks.
+    if (pathname === "/__crew/releases") return published ? end(200, { "content-type": "application/json" }, JSON.stringify(await published())) : end(404);
     const [, what] = LINKS.exec(pathname) ?? [];
     if (what) {
       // Only the page itself: one of another machine of the tailnet, or on another port of this one, could use it to ask the web from here.

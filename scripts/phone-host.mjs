@@ -24,6 +24,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { openAt } from "../electron/links/get.ts";
 import { linkReader } from "../electron/links/reader.ts";
+import { releaseReader } from "../src/lib/releases.ts";
 import { codeNow, codeOf, followCode, publishInTurn, stopPublishing } from "./phone/code.mjs";
 import { readOwner } from "./phone/gate.mjs";
 import { currentOf } from "./phone/releases.mjs";
@@ -48,7 +49,7 @@ const owner = () => (known ??= readOwner().catch((error) => {
 const { name } = await owner().catch((error) => ({ name: `(${error.message})` }));
 const log = (line) => console.log(`phone:host: ${line}`);
 const links = linkReader({ resolve: async (host) => (await lookup(host, { all: true })).map(({ address }) => address), open: openAt });
-const server = phoneServer({ owner, machines, releases, links, log });
+const server = phoneServer({ owner, machines, releases, links, published: releaseReader(), log });
 server.on("error", (error) => {
   console.error(`phone:host: ${error.message}`);
   process.exit(1);

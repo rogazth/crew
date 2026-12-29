@@ -222,6 +222,20 @@ describe("sockets", () => {
     expect(JSON.parse(answers[1].body)).toEqual([{ id: "dev", name: "box dev" }]);
   });
 
+  it("gives the published versions, and none where nobody reads them", async () => {
+    expect((await get("/__crew/releases")).status).toBe(404);
+    const list = { releases: [{ version: "0.13.1", date: "2026-12-18", url: "", notes: [] }], stale: false };
+    const other = phoneServer({ owner: async () => OWNER, machines: {}, releases: home, published: async () => list });
+    const own = port;
+    port = await listen(other);
+    try {
+      expect(JSON.parse((await get("/__crew/releases")).body)).toEqual(list);
+    } finally {
+      port = own;
+      other.close();
+    }
+  });
+
   it("opens none to anyone else", async () => {
     const { "tailscale-user-login": _, ...nobody } = MINE;
     for (const headers of [nobody, { ...MINE, "tailscale-user-login": "you@example.com" }, { ...MINE, origin: "https://evil.example" }, { ...MINE, origin: undefined }]) expect((await open("installed", headers)).status).toBe(403);

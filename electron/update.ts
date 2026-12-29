@@ -7,25 +7,19 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { app, BrowserWindow, ipcMain, powerMonitor } from "electron";
 import {
-  notesOf,
   UPDATE_CHANNELS,
-  type PublishedRelease,
-  type ReleaseList,
   type ReleaseNote,
   type UpdateOffer,
   type UpdatePhase,
 } from "../src/lib/update";
+import { releaseReader, RELEASES_URL } from "../src/lib/releases";
 import { release, updateFeed } from "./build-info";
 import { mayClose } from "./holdOpen";
 import { openSigned } from "./update-signature";
 import { errorText, trace } from "./trace";
 
-const REPO = "rogazth/crew";
-const RELEASES = `https://github.com/${REPO}/releases`;
-const RELEASES_API = `https://api.github.com/repos/${REPO}/releases?per_page=12`;
-const RELEASES_TTL = 30 * 60 * 1000;
 // Where releases are downloaded from; a stand-in only in the update e2e build.
-const FEED = updateFeed?.releases ?? RELEASES;
+const FEED = updateFeed?.releases ?? RELEASES_URL;
 // latest.json signed; copies from before signing still read latest.json itself.
 const MANIFEST = `${FEED}/latest/download/latest.signed.json`;
 // The published build, or the update e2e build: any other local build stays put.
@@ -410,67 +404,10 @@ export function checkFromMenu(): void {
 
 /* ── What's new: the published releases ─────────────────────────────── */
 
-let memory: { at: number; releases: PublishedRelease[] } | null = null;
+const cacheFile = () => path.join(app.getPath("userData"), "releases.json");
 
-function cacheFile(): string {
-  return path.join(app.getPath("userData"), "releases.json");
-}
-
-function parseReleases(value: unknown): PublishedRelease[] {
-  if (!Array.isArray(value)) return [];
-  const list: PublishedRelease[] = [];
-  for (const item of value) {
-    if (typeof item !== "object" || item === null) continue;
-    const { tag_name, published_at, html_url, body, draft, prerelease } = item as Record<string, unknown>;
-    if (draft === true || prerelease === true) continue;
-    if (typeof tag_name !== "string" || typeof published_at !== "string" || typeof html_url !== "string") continue;
-    if (!html_url.startsWith(`${RELEASES}/`)) continue;
-    list.push({
-      version: tag_name.replace(/^v/, ""),
-      date: published_at,
-      url: html_url,
-      notes: notesOf(typeof body === "string" ? body : ""),
-    });
-  }
-  return list;
-}
-
-/** Cached for half an hour in memory and kept on disk, so an offline Crew still shows the last it saw. */
-async function publishedReleases(): Promise<ReleaseList> {
-  if (memory && Date.now() - memory.at < RELEASES_TTL) return { releases: memory.releases, stale: false };
-  try {
-    const response = await fetch(RELEASES_API, {
-      headers: { accept: "application/vnd.github+json" },
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!response.ok) throw new Error(`${RELEASES_API} answered ${response.status}`);
-    const releases = parseReleases(await response.json());
-    memory = { at: Date.now(), releases };
-    await writeFile(cacheFile(), JSON.stringify(releases)).catch(() => {});
-    return { releases, stale: false };
-  } catch {
-    const cached = memory?.releases ?? parseStored(await readFile(cacheFile(), "utf8").catch(() => ""));
-    return { releases: cached, stale: true };
-  }
-}
-
-function parseStored(text: string): PublishedRelease[] {
-  try {
-    const value: unknown = JSON.parse(text);
-    if (!Array.isArray(value)) return [];
-    return value.filter(
-      (item): item is PublishedRelease =>
-        typeof item === "object" &&
-        item !== null &&
-        typeof (item as PublishedRelease).version === "string" &&
-        typeof (item as PublishedRelease).date === "string" &&
-        typeof (item as PublishedRelease).url === "string" &&
-        Array.isArray((item as PublishedRelease).notes),
-    );
-  } catch {
-    return [];
-  }
-}
+/** Kept on disk, so an offline Crew still shows the last it saw. */
+const publishedReleases = releaseReader({ read: () => readFile(cacheFile(), "utf8"), write: (text) => writeFile(cacheFile(), text) });
 
 function registerIpc(): void {
   ipcMain.handle(UPDATE_CHANNELS.current, () => snapshot());

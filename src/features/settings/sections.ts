@@ -28,6 +28,7 @@ const DESIGNED: readonly Section[] = DESIGNS
 /** What Settings has, in the order of its list, those of a group together. One is added here and nowhere else. */
 const SECTIONS: readonly [...Section[], Section] = [
   ...DESIGNED,
+  { id: "about", group: "App", name: "About", icon: "info", page: ahead(() => import("./about/About")) },
   { id: "providers", group: "Agents", name: "Providers", icon: "providers", page: ahead(() => import("./providers/Providers")) },
   { id: "connectors", group: "Agents", name: "Connectors", icon: "connectors", page: ahead(() => import("./connectors/Connectors")) },
   { id: "devices", group: "Agents", name: "Devices", icon: "responsive", page: ahead(() => import("./machines/Devices")) },

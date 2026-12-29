@@ -66,6 +66,7 @@ const SETTINGS: Stop[] = [
   ["Connectors", back],
   ["Add your own", () => press("Add your own")],
   ["Connectors", back],
+  ["About", () => section("Settings", "About")],
   ["Devices", () => section("Settings", "Devices")],
   [hostname(), () => press(hostname(), region("Devices"))],
   ["Devices", back],

@@ -1,5 +1,6 @@
 import type { LinksHost, PageSays } from "./linkHost";
 import type { RemoteEnv } from "./protocol";
+import type { ReleaseList } from "./update";
 
 /** Which page this is of those scripts/phone-host.mjs serves over the tailnet, by the word it leaves in each (scripts/phone/dress.mjs). Null in any other window. */
 export const PHONE_RELEASE: string | null = (globalThis.document?.querySelector?.('meta[name="crew-release"]') as HTMLMetaElement | null | undefined)?.content ?? null;
@@ -39,3 +40,10 @@ export const phoneLinks: LinksHost = {
   icon: (origin) => askLinks<string>("icon", origin),
   page: (url) => askLinks<PageSays>("page", url),
 };
+
+/** The page asks no other site. A host from before it was asked this has none to give. */
+export async function phoneReleases(): Promise<ReleaseList> {
+  const response = await fetch("/__crew/releases");
+  if (!response.ok) throw new Error("The versions did not come");
+  return (await response.json()) as ReleaseList;
+}

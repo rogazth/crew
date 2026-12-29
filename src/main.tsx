@@ -27,6 +27,7 @@ import { startSubviews } from "./state/subviews";
 import { startTabs } from "./state/tabs";
 import { startTerminalClosing } from "./state/terminalClosing";
 import { startTerminals } from "./state/terminals";
+import { startUpdates } from "./state/update";
 import { viewDiagram } from "./state/viewer";
 import { startWorkspaces } from "./state/workspaces";
 import "./styles/index.css";
@@ -53,6 +54,7 @@ startFaces();
 startWorkspaces();
 startFileDrag();
 startBrowserForAgents();
+startUpdates();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

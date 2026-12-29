@@ -1,5 +1,6 @@
 import { sectionOf } from "../features/settings/sections";
 import { openPalette } from "../features/palette/open";
+import { UpdateNotice } from "../features/update/UpdateNotice";
 import { UsageButton } from "../features/usage/UsageButton";
 import { openWorkspaceSettings } from "../features/workspace/settings/edit";
 import { Icon } from "../kit/Icon";
@@ -58,6 +59,7 @@ export function Sidebar({ workspaceId }: { workspaceId: string | null }) {
       )}
       <div className="mt-auto flex flex-none flex-col pt-1.5 pb-(--side-r)">
         <BrowserMark />
+        <UpdateNotice />
         <div className="flex flex-wrap items-end justify-end py-px">
           {workspaceId && <UsageButton workspaceId={workspaceId} />}
           <div className="flex h-8 flex-none items-center">
