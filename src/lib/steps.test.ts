@@ -53,10 +53,47 @@ describe("a step's line", () => {
     expect(stepText(call(undefined, "bash", "pending", "npm test"), true)).toBe("Running a command");
   });
 
+  it("tells the calls of Crew by the one they were for, in the past, and never by an id", () => {
+    const id = "56a71090-2681-4f0a-9d3e-1b2c3d4e5f60";
+    const names = (known: string) => (known.startsWith("56a71090") ? "Tab nuevo en el celular" : undefined);
+    expect(stepText(call(undefined, "mcp__crew__read_session", "completed", `Read ${id}`), false, names)).toBe("Read Tab nuevo en el celular");
+    expect(stepText(call(undefined, "mcp__crew__read_session", "completed", "Read 56a71090"), false, names)).toBe("Read Tab nuevo en el celular");
+    expect(stepText(call(undefined, "mcp__crew__read_session", "completed", "Read 3de6f9ef"), false, names)).toBe("Read a conversation");
+    expect(stepText(call(undefined, "mcp__crew__read_session", "completed", "Read"))).toBe("Read a conversation");
+    expect(stepText(call(undefined, "mcp__crew__stop_session", "completed", `Stop ${id}`))).toBe("Stopped a conversation");
+    expect(stepText(call(undefined, "mcp__crew__list_peers", "completed", "See who is in the workspace"))).toBe("Checked who is in the workspace");
+    expect(stepText(call(undefined, "mcp__crew__list_models", "completed", "List models"))).toBe("Listed the models");
+    expect(stepText(call(undefined, "mcp__crew__control_process", "completed", "Start process app-host"))).toBe("Started process app-host");
+    expect(stepText(call(undefined, "mcp__crew__delete_process", "completed", `Delete process ${id}`))).toBe("Deleted a process");
+    expect(stepText(call({ kind: "message", to: "user", text: "Done" } as ToolDetail, "mcp__crew__send_message", "completed", "Message user"))).toBe("Wrote to you");
+  });
+
+  it("tells the browser by what it did, and keeps the script of one that ran one for after", () => {
+    expect(stepText(call(undefined, "mcp__crew__browser_snapshot", "completed", "Read the page"))).toBe("Read the page");
+    expect(stepText(call(undefined, "mcp__crew__browser_screenshot", "completed", "Screenshot the page"))).toBe("Took a screenshot of the page");
+    expect(stepText(call(undefined, "mcp__crew__browser_navigate", "completed", "Go to localhost:1421"))).toBe("Went to localhost:1421");
+    expect(stepText(call(undefined, "mcp__crew__browser_act", "completed", "Click"), true)).toBe("Using the browser");
+    const script = call(undefined, "mcp__crew__browser_evaluate", "completed", "Run document.title on the page");
+    expect(stepText(script)).toBe("Ran a script on the page");
+    expect(stepDetail(script)).toBe("document.title");
+  });
+
+  it("lists a folder without telling its path, and a picture by what it is", () => {
+    const folder = call(undefined, "list_dir", "completed", "List /home/me/crew/src");
+    expect(stepText(folder)).toBe("Listed a folder");
+    expect(stepDetail(folder, "/home/me/crew")).toBe("src");
+    expect(stepText(call({ kind: "file", path: "/home/me/.crew/screens/c0691c3d-1cf3-4784-8658-011a13f0e0fc.png" }))).toBe("Read a screenshot");
+  });
+
   it("goes by the title of a call that comes with nothing else", () => {
     expect(stepText(call(undefined, "search", "completed", "X search: crew"))).toBe("Searched the web");
     expect(stepText(call(undefined, "web_fetch", "completed", "Fetch: https://example.com/a"))).toBe("Looked at example.com");
     expect(stepText(call(undefined, "ToolSearch", "completed", "Load mcp__a__b"))).toBe("Got its tools ready");
+    // Grok sends the pattern it looked for as the title: the line says what it did, and the pattern goes after.
+    const pattern = call(undefined, "search", "completed", "popover|drawer");
+    expect(stepText(pattern)).toBe("Searched the project");
+    expect(stepDetail(pattern)).toBe("popover|drawer");
+    expect(stepText(call(undefined, "search", "completed", 'Search tools: "crew send_message"'))).toBe("Got its tools ready");
   });
 
   it("cleans the names that only a CLI uses", () => {

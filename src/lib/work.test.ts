@@ -49,7 +49,7 @@ describe("how long each was", () => {
   it("is what was timed, or until the next one began", () => {
     const steps = [ran("a", "completed", 1000, 300), ran("b", "completed", 2000), thought("So", 5000), ran("c", "completed", 9000)];
     const spans = spansOf(steps, false, 10_000, new Map([[steps[2]!.id, 1500]]));
-    expect(spans.map(({ ms, from }) => [ms, from])).toEqual([[300, 0], [3000, 300], [1500, 3300], [2000, 4800]]);
+    expect(spans.map(({ ms }) => ms)).toEqual([300, 3000, 1500, 2000]);
   });
 
   it("is not known of the one it is on, nor of the last when nobody knows when it was over", () => {

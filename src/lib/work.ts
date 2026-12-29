@@ -1,5 +1,5 @@
 import type { Block } from "./blocks";
-import { nameOf, stepDetail, stepFailed, stepKind, stepText, type StepKind } from "./steps";
+import { nameOf, stepDetail, stepFailed, stepKind, stepText, type Names, type StepKind } from "./steps";
 
 /** What a step is drawn with: the file by its kind, the app by its logo, and the rest by what they are. */
 export type Mark = { of: "file" | "app"; name: string } | { of: StepKind };
@@ -7,8 +7,8 @@ export type Mark = { of: "file" | "app"; name: string } | { of: StepKind };
 /** A step as it is told, wherever it is: what it was, and what there was to it. */
 export type Told = { mark: Mark; title: string; detail: string; state: "now" | "done" | "failed" | "stopped" };
 
-/** A step in the time all of them took: how long it was, and how long those before it were. Null when nobody knows, or it is not over. */
-export type Span = { id: string; ms: number | null; from: number };
+/** A step and how long it took. Null when nobody knows, or it is not over. */
+export type Span = { id: string; ms: number | null };
 
 const isPending = (step: Block) => step.tool?.status === "pending";
 /** A thought with no words tells nothing. */
@@ -23,10 +23,10 @@ const markOf = (step: Block): Mark => {
   return kind === "app" ? { of: "app", name: nameOf(step) } : { of: kind };
 };
 
-/** `now`: it is what the agent is on. `cwd`: where it works, which goes without saying. */
-export function toldOf(step: Block, now: boolean, cwd = ""): Told {
+/** `now`: it is what the agent is on. `cwd`: where it works, which goes without saying. `names`: how its conversations are called. */
+export function toldOf(step: Block, now: boolean, cwd = "", names?: Names): Told {
   const stopped = step.tool?.status === "interrupted";
-  const title = stepText(step, now || stopped || isPending(step));
+  const title = stepText(step, now || stopped || isPending(step), names);
   // What it is thinking grows as it is read.
   const detail = now && step.role === "reasoning" ? "" : stepDetail(step, cwd);
   return { mark: markOf(step), title, detail: detail === title ? "" : detail, state: now ? "now" : stopped ? "stopped" : stepFailed(step) ? "failed" : "done" };
@@ -45,14 +45,11 @@ export const stepNow = (steps: readonly Block[], live: boolean): Block => (live 
 export function spansOf(steps: readonly Block[], live: boolean, ms: number | null, took: ReadonlyMap<string, number>): Span[] {
   const start = steps[0]?.at;
   const end = !live && ms !== null && start !== undefined ? start + ms : undefined;
-  let from = 0;
   return steps.flatMap((step, at) => {
     if (!isTold(step) && !(live && at === steps.length - 1)) return [];
     const next = at === steps.length - 1 ? end : steps[at + 1]!.at;
     const until = step.at !== undefined && next !== undefined && next > step.at ? next - step.at : null;
-    const span = { id: step.id, ms: isPending(step) ? null : (step.tool?.durationMs ?? took.get(step.id) ?? until), from };
-    from += span.ms ?? 0;
-    return [span];
+    return [{ id: step.id, ms: isPending(step) ? null : (step.tool?.durationMs ?? took.get(step.id) ?? until) }];
   });
 }
 

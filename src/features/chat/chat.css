@@ -541,7 +541,7 @@ button.chat-line {
 .chat-line + .chat-opened {
   padding-left: 24px;
 }
-/* All it did, one under the other on a rail, with the part each took of the time of all. */
+/* All it did, one under the other on a rail, each in one line. */
 .talk-steps {
   --rail: color-mix(in srgb, var(--faint) 60%, transparent);
 }
@@ -550,15 +550,9 @@ button.chat-line {
   width: 100%;
   padding-block: 6px;
 
+  /* One line, as the line of its work: what there was to it gives way first. */
   .step-words {
     flex: 1;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 0;
-  }
-  .step-detail {
-    font-size: 12.5px;
-    line-height: 17px;
   }
   /* The rail, from a tile to the next. */
   &::before {
@@ -583,25 +577,6 @@ button.chat-line {
 .step-line + .chat-opened {
   padding: 2px 0 10px 31px;
 }
-.step-bar {
-  display: flex;
-  width: 112px;
-  height: 3px;
-  flex: none;
-  border-radius: 2px;
-  background: var(--on);
-
-  /* Nobody knows how long, or it is not over. */
-  &:empty {
-    background: none;
-  }
-  > i {
-    width: max(3px, calc(var(--part) * 100%));
-    margin-left: min(calc(var(--from) * 100%), calc(100% - 3px));
-    border-radius: inherit;
-    background: var(--t3);
-  }
-}
 .step-time {
   width: 58px;
   flex: none;
@@ -610,17 +585,23 @@ button.chat-line {
   color: var(--t3);
   font-variant-numeric: tabular-nums;
 }
-.step-earlier {
-  padding-left: 31px;
-  color: var(--t3);
+/* What the line of its work opens: all the steps, over the chat. They scroll in it, and where it is a drawer, with it. */
+.work-panel {
+  width: 480px;
 }
-@container chat (max-width: 520px) {
-  .step-bar {
-    width: 44px;
-  }
-  .step-time {
-    width: 50px;
-  }
+.work-steps {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px 8px;
+}
+/* What it holds is read there, not scrolled sideways: a line that is too long goes on in the next. */
+.work-panel .talk-output pre {
+  width: auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 .talk-output + .talk-output {
   margin-top: 6px;

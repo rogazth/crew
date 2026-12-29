@@ -25,6 +25,8 @@ function readKind({ role, tool }: Block): StepKind {
 function bareKind({ name, title }: NonNullable<Block["tool"]>): StepKind {
   if (/^(?:bash|shell)$/i.test(name)) return "command";
   if (/^(?:x|web) search\b/i.test(title)) return "web";
+  // Grok's: the pattern it looked for is the title, or the tools it asked for.
+  if (name === "search") return /^search tools\b/i.test(title) ? "ready" : "search";
   return name === "ToolSearch" ? "ready" : pageIn(title) ? "page" : "tool";
 }
 
@@ -51,6 +53,54 @@ export function callTitle(title: string, name = ""): string {
   if (raw) return `${serverName(raw[1]!)}: ${spaced(raw[2]!)}`;
   const signed = /^(?:mcp__crew__|crew_)/.test(name) ? /^Crew ([a-z].*)$/.exec(title) : null;
   return signed ? capitalized(signed[1]!) : title;
+}
+
+/** How a conversation is called, by the id a call names it by (or its first eight characters). */
+export type Names = (id: string) => string | undefined;
+
+/** The first word of what a call is titled, as it is told when it is done. */
+const PAST: Record<string, string> = {
+  Add: "Added", Click: "Clicked", Close: "Closed", Delegate: "Delegated", Delete: "Deleted", Find: "Found", Go: "Went", Hover: "Hovered", Interrupt: "Interrupted",
+  List: "Listed", Load: "Loaded", Message: "Messaged", Open: "Opened", Press: "Pressed", Read: "Read", Reload: "Reloaded", Save: "Saved", Scroll: "Scrolled",
+  Screenshot: "Took a screenshot of", Search: "Searched", Select: "Selected", Show: "Showed", Release: "Released", Start: "Started", Stop: "Stopped", Type: "Typed", Update: "Updated", Wait: "Waited",
+};
+const pastOf = (title: string) => title.replace(/^[A-Z][a-z]+/, (word) => PAST[word] ?? word);
+
+/** What Crew's own calls are, when their title only says what they were asked: by the call, as it is told when it is done. */
+const CREW: Record<string, string> = {
+  list_peers: "Checked who is in the workspace",
+  list_models: "Listed the models",
+  list_processes: "Listed the processes",
+  list_tabs: "Listed the browser tabs",
+  close_tab: "Closed the tab",
+  browser_evaluate: "Ran a script on the page",
+};
+
+/** The calls that are about a conversation, by how they are told once there is a name for it: `a` when there is none. */
+const ABOUT: Record<string, [verb: string, a: string]> = {
+  read_session: ["Read", "a conversation"],
+  stop_session: ["Stopped", "a conversation"],
+  interrupt_session: ["Interrupted", "a conversation"],
+  send_message: ["Messaged", "another agent"],
+};
+const SESSION = /^[A-Z][a-z]+(?: ([0-9a-f]{8}(?:-[0-9a-f]{4}){0,3}(?:-[0-9a-f]{12})?))?$/;
+const ID = / (?:process )?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/g;
+
+/** What a call of Crew's is called in a line that anyone can read: by the one it was for, when it can be told, and with its verb in the past. */
+function crewDone({ role, tool }: Block, names?: Names): string {
+  const short = /^(?:mcp__crew__|crew_)([a-z][a-z_]*)$/.exec(tool?.name ?? "")?.[1];
+  if (!tool || !short || role === "approval") return "";
+  if (CREW[short]) return CREW[short];
+  const about = ABOUT[short];
+  if (about) {
+    const detail = tool.detail;
+    if (detail?.kind === "message" && isPerson(detail.to)) return "Wrote to you";
+    const id = SESSION.exec(tool.title)?.[1];
+    const name = (detail?.kind === "message" && detail.toName) || (id && names?.(id)) || "";
+    return `${about[0]} ${name || about[1]}`;
+  }
+  // An id says nothing: what it was for is a thing of its kind.
+  return pastOf(tool.title).replace(ID, " a process");
 }
 
 /** What a call is, by the name it has while its words are still being written and there is only that to go by. */
@@ -88,10 +138,15 @@ export function nameOf({ tool }: Block): string {
   return tool && !detail && pageIn(tool.title) ? hostOf(pageIn(tool.title)) : "";
 }
 
+/** A picture the agent took is named by an id. */
+const PICTURE = /^[0-9a-f]{8}-[0-9a-f-]{27}\.(?:png|jpe?g|webp|gif)$/i;
+/** The folder a provider that sends no detail lists, as the title. */
+const folderIn = ({ tool }: Block) => (tool && !tool.detail ? (/^List (\/\S.*)$/.exec(tool.title)?.[1] ?? "") : "");
+
 const made = (block: Block) => /write|create/i.test(block.tool!.name);
 
 /** What a step did, or is doing (`now`), in a line anyone can read: the command itself, and all it printed, are in what it opens. */
-export function stepText(block: Block, now = false): string {
+export function stepText(block: Block, now = false, names?: Names): string {
   const said = (doing: string, did: string) => (now ? doing : did);
   const { tool } = block;
   const detail = tool?.detail;
@@ -113,7 +168,7 @@ export function stepText(block: Block, now = false): string {
     case "command":
       return describedAs(block) || said("Running a command", "Ran a command");
     case "read":
-      return `${said("Reading", "Read")} ${nameOf(block)}`;
+      return `${said("Reading", "Read")} ${PICTURE.test(nameOf(block)) ? "a screenshot" : nameOf(block)}`;
     case "edit":
       return `${made(block) ? said("Writing", "Wrote") : said("Editing", "Edited")} ${nameOf(block)}`;
     case "search":
@@ -125,7 +180,7 @@ export function stepText(block: Block, now = false): string {
     case "app":
       return `${said("Using", "Used")} ${nameOf(block)}`;
     case "browser":
-      return said("Using the browser", "Used the browser");
+      return now ? "Using the browser" : crewDone(block, names) || "Used the browser";
     case "plan":
       if (detail?.kind !== "todo") return said("Planning", "Made a plan");
       return now ? (detail.items.find((item) => item.status === "inProgress")?.text ?? "Planning") : "Updated its list";
@@ -135,13 +190,14 @@ export function stepText(block: Block, now = false): string {
       // One that was given is the call it was for, that never got to start.
       if (block.role === "approval") return block.approval?.decided === "deny" ? `Not allowed: ${block.text}` : callTitle(block.text, block.approval?.name);
       if (!tool) return firstLine(block.text);
+      if (!now && (crewDone(block, names) || folderIn(block))) return crewDone(block, names) || "Listed a folder";
       return (now && WRITING[tool.title.toLowerCase()]) || callTitle(tool.title || block.text || tool.name, tool.name);
   }
 }
 
 /** A folder as short as it is still told: from where the agent works, or from home. */
-const placeOf = (path: string, cwd: string) => {
-  const folder = folderOf(path);
+const placeOf = (path: string, cwd: string) => shortPlace(folderOf(path), cwd);
+const shortPlace = (folder: string, cwd: string) => {
   if (cwd && (folder === cwd || folder.startsWith(`${cwd}/`))) return folder.slice(cwd.length + 1);
   return folder.replace(/^\/(?:home|Users)\/[^/]+(?=\/|$)/, "~");
 };
@@ -151,7 +207,7 @@ export function stepDetail(block: Block, cwd = ""): string {
   const detail = block.tool?.detail;
   const kind = stepKind(block);
   if (kind === "thought") return plainLine(block.text);
-  if (kind === "browser") return callTitle(block.tool!.title, block.tool!.name);
+  if (kind === "browser") return /^mcp__crew__browser_evaluate$/.test(block.tool!.name) ? firstLine(/^Run (.*) on the page$/s.exec(block.tool!.title)?.[1] ?? "") : "";
   switch (detail?.kind) {
     case "command":
       return gistOf(detail.command);
@@ -163,6 +219,9 @@ export function stepDetail(block: Block, cwd = ""): string {
     }
     case "search":
       return kind === "web" ? "" : firstLine(detail.query);
+    case undefined:
+      // Where a provider sends only the pattern, or the folder, as the title.
+      return kind === "search" ? firstLine(block.tool?.title ?? "") : shortPlace(folderIn(block), cwd);
     case "fetch":
       return detail.title?.trim() || detail.url.replace(/^https?:\/\/|\/$/g, "");
     case "mcp":

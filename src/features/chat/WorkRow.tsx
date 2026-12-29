@@ -1,14 +1,18 @@
+import { Popover } from "@base-ui/react/popover";
+import { useState } from "react";
+import { DrawerHead } from "../../kit/DrawerHead";
 import { Icon } from "../../kit/Icon";
+import { POPUP } from "../../kit/popup";
 import { stepOpens } from "../../lib/steps";
 import { shortTime } from "../../lib/time";
 import { madeOf, spansOf, stepNow, toldOf } from "../../lib/work";
 import { folderOf } from "../../state/composerCommands";
 import type { WorkRow as Work } from "../../state/transcriptRows";
+import { sessionNamed } from "../../state/sessionNames";
 import { useChat, wasFoundIn } from "../../state/transcripts";
 import { Step } from "./Step";
 import { StepBody } from "./StepBody";
 import { Timeline } from "./Timeline";
-import { useUnfolding } from "./unfolding";
 import { useSteady } from "./useSteady";
 import { Since } from "./Working";
 import { WorkPictures } from "./WorkPictures";
@@ -18,15 +22,16 @@ const WORTH_MS = 1000;
 
 /**
  * What the agent did between two things it said, in one line: the step it is on, or the last one. It opens onto all of them, that one among them,
- * and the line stays with how many they are and how long they took. A lone step stays, and opens onto what it holds.
+ * over the chat and not in it, so what is under it does not move; the line stays as it is, with how many they are and how long they took. A lone
+ * step opens onto what it holds, in the same place.
  */
 export function WorkRow({ sessionId, row }: { sessionId: string; row: Work }) {
   const { id, steps, live, ms, cut } = row;
   const cwd = folderOf(sessionId)?.cwd ?? "";
-  const [open, turn] = useUnfolding(sessionId, `row ${id}`, wasFoundIn(sessionId, id));
+  const [over, setOver] = useState(() => wasFoundIn(sessionId, id));
   const says = madeOf(steps, (blocks) => {
     const step = stepNow(blocks, live);
-    return { id: step.id, told: toldOf(step, live, cwd) };
+    return { id: step.id, told: toldOf(step, live, cwd, sessionNamed) };
   });
   const { id: shown, told } = useChat(sessionId, says);
   const steady = useSteady(told);
@@ -38,20 +43,31 @@ export function WorkRow({ sessionId, row }: { sessionId: string; row: Work }) {
   const time = !cut && ms !== null && ms >= WORTH_MS ? shortTime(ms) : "";
   const line = (
     <>
-      {(!open || lone) && <Step sessionId={sessionId} told={steady} />}
-      {!lone && (open || (spans.length > 1 && !cut)) && <span className="work-end">{many}</span>}
+      <Step sessionId={sessionId} told={steady} />
+      {!lone && (over || (spans.length > 1 && !cut)) && <span className="work-end">{many}</span>}
       {live ? <Since at={since} /> : time && <span className="work-end">{time}</span>}
     </>
   );
   if (!opens) return <div className="talk-work">{line}</div>;
   return (
     <>
-      <button type="button" aria-expanded={open} onClick={turn} className="talk-work chat-opens">
-        {line}
-        <Icon name="chevron-right" size={13} className="chat-chevron" />
-      </button>
-      {open && <div className="chat-opened">{lone ? <StepBody sessionId={sessionId} blockId={shown} /> : <Timeline sessionId={sessionId} spans={spans} now={live ? shown : null} cwd={cwd} />}</div>}
-      {!open && <WorkPictures sessionId={sessionId} steps={steps} />}
+      <Popover.Root open={over} onOpenChange={setOver}>
+        <Popover.Trigger className="talk-work chat-opens">
+          {line}
+          <Icon name="chevron-right" size={13} className="chat-chevron" />
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Positioner side="bottom" align="start" sideOffset={4} collisionPadding={8} className="no-drag z-40">
+            <Popover.Popup aria-label={lone ? "Step" : "Steps"} initialFocus={(by) => by === "keyboard"} className={`${POPUP} work-panel max-w-(--available-width) [--card:var(--raised)]`}>
+              <DrawerHead title="" />
+              <div className="work-steps">
+                {lone ? <StepBody sessionId={sessionId} blockId={shown} /> : <Timeline sessionId={sessionId} spans={spans} now={live ? shown : null} cwd={cwd} />}
+              </div>
+            </Popover.Popup>
+          </Popover.Positioner>
+        </Popover.Portal>
+      </Popover.Root>
+      <WorkPictures sessionId={sessionId} steps={steps} />
     </>
   );
 }
