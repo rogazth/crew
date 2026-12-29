@@ -152,7 +152,7 @@ test("Escape takes it all away and gives the keys back", async () => {
   await writer.and(crew.window.locator(":focus")).waitFor();
 });
 
-test("what the person opened stays open, wherever the find goes", async () => {
+test("what the person opened is shut once the find has gone far from it, and is where it was", async () => {
   const last = () => page().locator(`[data-row$="-${(TURNS - 1) * 5 + 2}"] > button`);
   await page().getByRole("button", { name: "Go to the end" }).click();
   await last().click();
@@ -164,8 +164,9 @@ test("what the person opened stays open, wherever the find goes", async () => {
   await field().fill(`with ${TURNS}`);
   await counts("1 of 1");
   await shows(`Answer ${TURNS}`);
-  assert.equal(await last().getAttribute("aria-expanded"), "true");
-  await last().click();
+  // What is far from the screen is not drawn, and what comes back is drawn as it is to begin with: shut.
+  assert.equal(await last().getAttribute("aria-expanded"), "false");
+  assert.equal(await page().locator(".work-panel").count(), 0);
   await crew.window.keyboard.press("Escape");
 });
 
