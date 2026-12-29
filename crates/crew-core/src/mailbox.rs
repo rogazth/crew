@@ -1848,6 +1848,7 @@ mod tests {
     /// the test carries seven claimed letters (no other test reopens with that many) and finds the line by them.
     #[test]
     fn letters_put_back_at_startup_are_counted_in_the_trace() {
+        crate::trace::capture::install();
         let dir = crate::test_dir::root().join(format!("crew-mailbox-trace-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("crew.sqlite3");
