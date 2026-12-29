@@ -37,6 +37,8 @@ export type BrowserCall = {
   caller?: BrowserCaller;
   /** Whether it may be done in a document that is there, asked at each step: a page goes elsewhere by itself. Main's own (guard.ts), never a crewd's. */
   may?: (place: Place) => boolean;
+  /** Why it may not run after all, in words for the agent: asked with nothing waited for between that and each step. Main's own too. */
+  stands?: () => string | null;
 };
 
 /** One live guest, as the tools need it. */
@@ -105,6 +107,8 @@ export type Driver = {
   importCookies?(url: string, cookies: unknown): Promise<{ kept: boolean }>;
   /** A line over the page the person may read and close, answering nothing. */
   notice?(page: Page, url: string, text: string): void;
+  /** What has to be over before a call does anything. */
+  before?(): Promise<void>;
   isMac: boolean;
   now(): number;
 };
@@ -185,6 +189,12 @@ function reasonOf(signal: AbortSignal): Aborted {
   return signal.reason instanceof Aborted ? signal.reason : new Aborted(STOPPED);
 }
 
+function stillStands(signal: AbortSignal, stands: BrowserCall["stands"]): void {
+  if (signal.aborted) throw reasonOf(signal);
+  const why = stands?.();
+  if (why) throw new Aborted(why);
+}
+
 /** `work`, or the abort's error as soon as `signal` fires: a stuck wait never outlives a stop. */
 function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) return Promise.reject(reasonOf(signal));
@@ -209,10 +219,8 @@ function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
  * that comes after the stop reaches the page (the second half of a click, a
  * late key), and every wait ends with it. A step already sent is not called back.
  */
-function guarded(page: Page, signal: AbortSignal, may: May): Page {
-  const check = () => {
-    if (signal.aborted) throw reasonOf(signal);
-  };
+function guarded(page: Page, signal: AbortSignal, may: May, stands: BrowserCall["stands"]): Page {
+  const check = () => stillStands(signal, stands);
   /** What names no document (document.ts) goes by the one the browser last heard of. */
   const there = () => {
     check();
@@ -630,8 +638,10 @@ export function createAgentTools(driver: Driver) {
   }
 
   async function perform(call: BrowserCall, signal: AbortSignal): Promise<Content[]> {
-    const { tab, tool, args, may = () => true } = call;
+    const { tab, tool, args, may = () => true, stands } = call;
     if (signal.aborted) throw reasonOf(signal);
+    if (driver.before) await abortable(driver.before(), signal);
+    stillStands(signal, stands);
     checkDeadline(call);
     if (tool === "close_tab") {
       // Never mounts the tab: a cold one closes from the strip as it is.
@@ -645,8 +655,9 @@ export function createAgentTools(driver: Driver) {
       let kept = false;
       if (Array.isArray(args.cookies) && args.cookies.length > 0 && driver.importCookies) {
         kept = (await driver.importCookies(url, args.cookies).catch(() => ({ kept: false }))).kept;
+        stillStands(signal, stands);
       }
-      const page = guarded(await abortable(driver.open(tab, call.page ?? { context: "", url, title: "" }), signal), signal, may);
+      const page = guarded(await abortable(driver.open(tab, call.page ?? { context: "", url, title: "" }), signal), signal, may, stands);
       await page.waitForLoad(LOAD_WAIT_MS);
       // The person was signed in there already: theirs stayed, and they should know the agent's did not come.
       if (kept) {
@@ -655,7 +666,8 @@ export function createAgentTools(driver: Driver) {
       if (page.heldTo?.() || !may(page.at())) return text(`Opened ${tab}. It is yours. ${whereNow(page, may)}`);
       return text(`Opened ${tab} at ${page.url()} — "${page.title()}". It is yours; browser_snapshot reads it.`);
     }
-    const page = guarded(await abortable(driver.page(tab, call.page), signal), signal, may);
+    const page = guarded(await abortable(driver.page(tab, call.page), signal), signal, may, stands);
+    stillStands(signal, stands);
     checkDeadline(call);
     const does = deedOf(tool, args);
     if (does) page.tells?.(does, null);

@@ -75,7 +75,7 @@ type Options = {
   live: (tab: string) => boolean;
   /** What the person allowed, which every call is held to. */
   guard: Guard;
-  /** Sees what is on the clipboard, before an agent does something and after. */
+  /** Sees what is on the clipboard, after an agent did something. */
   look: () => Promise<void>;
   /** What a far machine's answer becomes before it is sent back. */
   shrink?: (result: Content[]) => Content[];
@@ -173,7 +173,6 @@ export function startMachineHosts(options: Options) {
         const { opened } = entry.scope;
         const isOwn = (who: { sessionId: string }) => opened.get(call.tab) === who.sessionId;
         const passed = await guard.check(machine, gated, workspaceOf(gated.page?.context ?? ""), isOwn, asking, signal);
-        if (typeof passed !== "string") await options.look();
         if (typeof passed === "string" || call.tool !== "open_tab") return passed;
         // Another may have taken the name while the person was asked.
         if (typeof look() === "string") return notHere(call.tab);

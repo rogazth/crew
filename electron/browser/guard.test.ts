@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LeaveAsk } from "../../src/lib/browser/bridge";
-import type { BrowserCall } from "./agent-tools";
+import { STOPPED, type BrowserCall } from "./agent-tools";
 import { BARRED, createGuard, DECLINED, NO_ANSWER, NO_SITE, NOBODY, STOP_MS, UNKNOWN } from "./guard";
 import { LEAVE_MS, type Who } from "./leaves";
 import type { Left } from "./scripts";
@@ -19,7 +19,7 @@ function setup() {
   const cleaned: string[] = [];
   const noted = new Map<string, Left>();
   const told: string[] = [];
-  const state = { used: 0 };
+  const state: { used: number; stands: BrowserCall["stands"] } = { used: 0, stands: undefined };
   const guard = createGuard({
     whereIs: (tab) => (tab === TAB ? page : null),
     usedAt: () => state.used,
@@ -36,6 +36,7 @@ function setup() {
   const send = async (tool: string, { machine = "local", by = caller("s1"), args = {}, own = false, workspace = "w1", tab = TAB, timeoutMs, signal = new AbortController().signal }: Sent = {}): Promise<string> => {
     const call = { callId: ++ids, tab, tool, args, page: { context: workspace, url: page.url, title: page.title }, ...(by && { caller: by }), ...(timeoutMs && { timeoutMs }) } as BrowserCall;
     const passed = await guard.check(machine, call, workspace, (_: Who) => own, () => {}, signal);
+    if (typeof passed !== "string") state.stands = passed.stands;
     return typeof passed === "string" ? passed : "runs";
   };
   const asks = (): LeaveAsk[] => guard.say().asks;
@@ -199,6 +200,48 @@ describe("a page the person is in", () => {
     guard.leases("local", []);
     expect((await asked("deny", "browser_click")).ask.why).toBe("used");
     expect(told).toContain("local browser_tab_take_control");
+  });
+});
+
+describe("a call that was let through", () => {
+  it("stands only while the tab is still its session's, whatever it waited for", async () => {
+    const { guard, asked, send, state } = setup();
+    await asked("allow", "browser_evaluate");
+    const stands = state.stands!;
+    expect(stands()).toBeNull();
+    guard.act(TAB, "take");
+    expect(stands()).toBe(IN_CONTROL);
+    guard.act(TAB, "back");
+    expect(stands()).toBeNull();
+    guard.leases("local", [{ tab: TAB, holder: "S1", sessionId: "s1" }]);
+    guard.leases("local", []);
+    expect(stands()).toBe(STOPPED);
+    // Another has it now.
+    await asked("allow", "browser_click", { by: caller("s2") });
+    expect(stands()).toMatch(/in use by S2/);
+    guard.lost("local");
+    expect(await send("browser_click")).toBe("runs");
+    guard.act(TAB, "stop");
+    expect(state.stands!()).toBe(BARRED);
+  });
+
+  it("is of the turn it came in, however long it waits", async () => {
+    const { guard, asked, send, state } = setup();
+    await asked("allow", "browser_click", { by: caller("s1", { turnMs: 10 }) });
+    const { stands } = state;
+    vi.advanceTimersByTime(100);
+    guard.act(TAB, "stop");
+    vi.advanceTimersByTime(60_000);
+    expect(stands!()).toBe(BARRED);
+    expect(await send("browser_click", { by: caller("s1", { turnMs: 61_000 }) })).toBe(BARRED);
+  });
+
+  it("to close a tab does not once the person uses it", async () => {
+    const { send, state } = setup();
+    expect(await send("close_tab", { own: true })).toBe("runs");
+    expect(state.stands!()).toBeNull();
+    state.used = Date.now();
+    expect(state.stands!()).toMatch(/is the user's tab/);
   });
 });
 

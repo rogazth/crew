@@ -11,7 +11,7 @@ import { aliasOfHost, isPlainLoopback, onMachine } from "../../src/lib/browser/m
 import { addressOfPage, siteOf, siteOfPage, type Place } from "../../src/lib/browser/site";
 import { spaceOfHost } from "../../src/lib/browser/space";
 import { LOCAL } from "../../src/lib/client/route";
-import type { BrowserCall } from "./agent-tools";
+import { STOPPED, type BrowserCall } from "./agent-tools";
 import { createHolds, acts, type Lease } from "./holds";
 import { createAsks } from "./leave-asks";
 import { createLeaves, kinOf, type Who } from "./leaves";
@@ -40,7 +40,7 @@ const NOT_YOURS = (tab: string) => `${tab} is the user's tab, so it stays open; 
 const AWAY = "Crew does not know yet how to reach that machine's localhost from here. Try again in a moment.";
 
 /** What a crewd says of who calls, and since when its turn uses the browser. */
-type Caller = Who & { turnMs: number | null };
+type Caller = Who & { began: number | null };
 
 type Options = {
   now?: () => number;
@@ -61,14 +61,14 @@ type Options = {
 
 const text = (value: unknown, max = 200): value is string => typeof value === "string" && value !== "" && value.length <= max;
 
-function callerOf({ caller }: BrowserCall): Caller | null {
+function callerOf({ caller }: BrowserCall, now: number): Caller | null {
   const { sessionId, name, parents, turnMs } = (caller ?? {}) as Partial<NonNullable<BrowserCall["caller"]>>;
   if (!text(sessionId)) return null;
   return {
     sessionId,
     name: typeof name === "string" ? name.slice(0, 200) : "",
     parents: Array.isArray(parents) ? parents.filter((id) => text(id)).slice(0, 16) : [],
-    turnMs: typeof turnMs === "number" && turnMs >= 0 ? turnMs : null,
+    began: typeof turnMs === "number" && turnMs >= 0 ? now - turnMs : null,
   };
 }
 
@@ -123,11 +123,10 @@ export function createGuard({ now = Date.now, whereIs, usedAt, aliasOf, isNear, 
   const placeOf = (machine: string, url: string) => onMachine(url, aliasOf(machine) ?? null);
 
   const isStopped = (machine: string, caller: Caller): boolean => {
-    const began = caller.turnMs === null ? null : now() - caller.turnMs;
     const yes = yeses.get(`${machine}\n${caller.sessionId}`) ?? -Infinity;
     return kinOf(caller).some((id) => {
       const at = stops.get(`${machine}\n${id}`);
-      return at !== undefined && at >= yes && (began === null ? now() - at < STOP_MS : began <= at);
+      return at !== undefined && at >= yes && (caller.began === null ? now() - at < STOP_MS : caller.began <= at);
     });
   };
 
@@ -177,18 +176,20 @@ export function createGuard({ now = Date.now, whereIs, usedAt, aliasOf, isNear, 
    * wait is the person's; `isOwn` whether the session opened the tab.
    */
   const check = async (machine: string, call: BrowserCall, workspaceId: string, isOwn: (who: Who) => boolean, asking: (on: boolean) => void, signal: AbortSignal): Promise<BrowserCall | string> => {
-    const said = callerOf(call);
+    const said = callerOf(call, now());
     // One that is older does not say who calls. Its leases do.
     const lease: Lease | undefined = said ? undefined : holds.leaseOf(machine, call.tab);
-    const who: Caller | null = said ?? (lease?.sessionId ? { sessionId: lease.sessionId, name: lease.holder, parents: [], turnMs: null } : null);
+    const who: Caller | null = said ?? (lease?.sessionId ? { sessionId: lease.sessionId, name: lease.holder, parents: [], began: null } : null);
     if (!who) return expected(machine, call) ? asPlaced(machine, call) : NOBODY;
+    const acting = acts(call.tool);
+    /** What the person, or another agent, has to say against it now. */
+    const against = () => (isStopped(machine, who) ? BARRED : holds.refuses(machine, who, call.tab, acting));
+    if (call.tool === "close_tab") {
+      const stands = () => (!isStopped(machine, who) && (!isOwn(who) || holds.needsYes(machine, who, call.tab)) ? NOT_YOURS(call.tab) : against());
+      return stands() ?? { ...call, stands };
+    }
     if (isStopped(machine, who)) return BARRED;
     const own = isOwn(who);
-    if (call.tool === "close_tab") {
-      if (!own || holds.needsYes(machine, who, call.tab)) return NOT_YOURS(call.tab);
-      return holds.refuses(machine, who, call.tab, true) ?? call;
-    }
-    const acting = acts(call.tool);
     const until = said ? WAIT_MS : Math.max(1000, (call.timeoutMs ?? 20_000) - ANSWER_MS);
     const started = now();
     // Each yes is for one thing. What else it needs is looked at again, as it is by then.
@@ -198,15 +199,14 @@ export function createGuard({ now = Date.now, whereIs, usedAt, aliasOf, isNear, 
       const missing = await firstMissing(machine, who, workspaceId, call.tab, wishes, acting);
       // The person may have said something meanwhile. From here on nothing is waited for.
       if (signal.aborted) return NO_ANSWER;
-      if (isStopped(machine, who)) return BARRED;
-      const held = holds.refuses(machine, who, call.tab, acting);
+      const held = against();
       if (held) return held;
       if (!missing) {
         for (const { site } of wishes) leaves.use(machine, who, { workspaceId, site, near: false });
         break;
       }
       asking(true);
-      const answer = await asks.ask({ machine, sessionId: who.sessionId, sessionName: who.name, workspaceId, ...missing }, until - (now() - started), signal, { began: who.turnMs === null ? null : started - who.turnMs });
+      const answer = await asks.ask({ machine, sessionId: who.sessionId, sessionName: who.name, workspaceId, ...missing }, until - (now() - started), signal, { began: who.began });
       asking(false);
       if (answer === "deny") return DECLINED;
       if (answer === "unknown") return UNKNOWN;
@@ -219,9 +219,11 @@ export function createGuard({ now = Date.now, whereIs, usedAt, aliasOf, isNear, 
     const kin = { sessionId: who.sessionId, parents: who.parents };
     return {
       ...asPlaced(machine, call),
-      caller: { sessionId: who.sessionId, parents: [...who.parents], name: who.name, turnMs: who.turnMs ?? 0 },
+      caller: { sessionId: who.sessionId, parents: [...who.parents], name: who.name, turnMs: who.began === null ? 0 : now() - who.began },
       // Where the page is as each step runs, and not where it was when the call came.
       may: (place) => mayBe(machine, kin, workspaceId, place),
+      // It may wait before it runs, and the tab be let go of or taken meanwhile.
+      stands: () => against() ?? (holds.driveOf(call.tab) ? null : STOPPED),
     };
   };
 
@@ -310,7 +312,7 @@ export function createGuard({ now = Date.now, whereIs, usedAt, aliasOf, isNear, 
     /** A call that ran is over. A script may have been let go in a page that came up meanwhile, also when the agent has it no more. */
     ended: (machine: string, call: BrowserCall) => {
       holds.ended(call.tab);
-      const who = call.tool === "browser_evaluate" && callerOf(call);
+      const who = call.tool === "browser_evaluate" && callerOf(call, now());
       if (!who) return;
       noteScript(call.tab, machine, who);
       if (!isLocked(call.tab)) scripts.clean(call.tab);

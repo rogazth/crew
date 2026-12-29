@@ -112,7 +112,7 @@ describe("a host link that goes down", () => {
     });
     const say = (event: string, payload: object) => ws.onmessage?.({ data: JSON.stringify({ event, payload }) });
     const said = (method: string) => ws.sent.map((raw) => JSON.parse(raw) as { method?: string; params: Record<string, unknown> }).filter((message) => message.method === method).map(({ params }) => params);
-    say("browser-call", { callId: 1, tab: "browser:a", tool: "browser_snapshot", args: {}, timeoutMs: 1000, may: "all" });
+    say("browser-call", { callId: 1, tab: "browser:a", tool: "browser_snapshot", args: {}, timeoutMs: 1000, may: "all", stands: "yes" });
     await vi.waitFor(() => expect(said("browser_ack")).toEqual([{ callId: 1 }, { callId: 1, asking: true }]));
     await new Promise((resolve) => setTimeout(resolve, 30));
     const now = Date.now();
@@ -120,6 +120,7 @@ describe("a host link that goes down", () => {
     await vi.waitFor(() => expect(ran).toHaveLength(1));
     expect(ran[0]!.deadline).toBeGreaterThanOrEqual(now + 1000);
     expect(ran[0]).not.toHaveProperty("may");
+    expect(ran[0]).not.toHaveProperty("stands");
     expect(said("browser_ack").at(-1)).toEqual({ callId: 1, asking: false });
 
     say("browser-call", { callId: 2, tab: "browser:a", tool: "browser_snapshot", args: {}, timeoutMs: 1000 });
@@ -127,6 +128,22 @@ describe("a host link that goes down", () => {
     say("browser-call-cancel", { callId: 2 });
     await vi.waitFor(() => expect(said("browser_result").at(-1)).toEqual({ callId: 2, ok: false, error: "taken back", refused: true }));
     expect(ran).toHaveLength(1);
+    link.stop();
+  });
+
+  it("takes no second call by the number of one that is not over, and takes back all there are when it goes", async () => {
+    const signals: AbortSignal[] = [];
+    const { link, ws } = await registered([], {
+      gate: (_call, _asking, signal) => (signals.push(signal), new Promise(() => {})),
+    });
+    const say = (callId: number) => ws.onmessage?.({ data: JSON.stringify({ event: "browser-call", payload: { callId, tab: "browser:a", tool: "browser_snapshot", args: {} } }) });
+    say(1);
+    say(1);
+    say(2);
+    await vi.waitFor(() => expect(signals.length).toBeGreaterThan(1));
+    expect(signals).toHaveLength(2);
+    ws.close();
+    expect(signals.every(({ aborted }) => aborted)).toBe(true);
     link.stop();
   });
 });

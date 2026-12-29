@@ -112,8 +112,8 @@ export function linkBrowserHost({ info, tools, hello, onLeases, gate, onEnd, onL
   let leased = leaseFeed(onLeases);
   // Call ids are each crewd's own: a cancel names the connection it came on.
   const source = `link-${++links}`;
-  /** The calls that wait to be let through. */
-  const gated = new Map<number, AbortController>();
+  /** The calls that came and are not over. */
+  const calls = new Map<number, AbortController>();
 
   const send = (ws: WebSocket, method: string, params: object): number => {
     const id = nextId++;
@@ -140,8 +140,8 @@ export function linkBrowserHost({ info, tools, hello, onLeases, gate, onEnd, onL
    * connection's register reply hands back the leases still held.
    */
   const letGo = () => {
-    for (const waits of gated.values()) waits.abort();
-    gated.clear();
+    for (const call of calls.values()) call.abort();
+    calls.clear();
     if (onLost) onLost();
     else onLeases([]);
   };
@@ -199,7 +199,7 @@ export function linkBrowserHost({ info, tools, hello, onLeases, gate, onEnd, onL
       if (parsed.event === CALL_CANCEL_EVENT) {
         const callId = (parsed.payload as { callId?: unknown } | null)?.callId;
         if (typeof callId !== "number") return;
-        gated.get(callId)?.abort();
+        calls.get(callId)?.abort();
         tools.cancel(callId, source);
         return;
       }
@@ -207,10 +207,13 @@ export function linkBrowserHost({ info, tools, hello, onLeases, gate, onEnd, onL
       // What is main's own is not a crewd's to say.
       const call = { ...onLocalClock(parsed.payload as BrowserCall, Date.now()) };
       delete call.may;
+      delete call.stands;
+      // By its number it is taken back: two with the same one would leave the first out of reach.
+      if (calls.has(call.callId)) return;
       // Said at once, so crewd can tell a Mac that is working from one that is not there.
       if (hello.acks) send(ws, "browser_ack", { callId: call.callId });
       const taken = new AbortController();
-      gated.set(call.callId, taken);
+      calls.set(call.callId, taken);
       let waited = false;
       const asking = (on: boolean) => {
         waited = true;
@@ -218,12 +221,12 @@ export function linkBrowserHost({ info, tools, hello, onLeases, gate, onEnd, onL
       };
       Promise.resolve()
         .then(() => (gate ? gate(call, asking, taken.signal) : call))
-        .finally(() => gated.get(call.callId) === taken && gated.delete(call.callId))
         .then((passed) => {
           if (typeof passed === "string") throw new Refused(passed);
           if (taken.signal.aborted) throw new Error(CANCELLED);
           return tools.run(waited ? onLocalClock(passed, Date.now()) : passed, source).finally(() => onEnd?.(passed));
         })
+        .finally(() => calls.get(call.callId) === taken && calls.delete(call.callId))
         .then(
           (result) => answer(ws, call.callId, { ok: true, result: shrink ? shrink(result) : result }),
           (error: unknown) => answer(ws, call.callId, { ok: false, error: error instanceof Error ? error.message : String(error), ...(error instanceof Refused && { refused: true }) }),

@@ -7,7 +7,7 @@
 import { execFileSync } from "node:child_process";
 import os from "node:os";
 import { app, BrowserWindow, ipcMain, nativeImage, powerMonitor, type WebContents } from "electron";
-import { createAgentTools, type Content } from "./agent-tools";
+import { createAgentTools, type AgentTools, type Content } from "./agent-tools";
 import { aliasOf } from "./aliases";
 import { importSiteCookies } from "./cookies";
 import { guardClipboard } from "./clipboard-guard";
@@ -20,13 +20,6 @@ import { guestOf, hasGuest, isLocked, pageNow, releaseUnleased, tabDriver, tabOf
 import { presses } from "./user-press";
 import { originOf } from "../../src/lib/browser/permissions";
 import { CHANNELS, partitionFor, type ExpectedPage, type GivenLeave, type HoldAct, type ShownPages } from "../../src/lib/browser/bridge";
-
-const tools = createAgentTools({
-  ...tabDriver(),
-  // Always the saved session: an agent's handed-over page never opens incognito.
-  importCookies: (url, cookies) => importSiteCookies(pageSession, partitionFor(false), url, cookies),
-  notice: (page, url, text) => noticeOnPage(page.id, originOf(url) ?? url, text),
-});
 
 /** The Mac's name as its owner set it, for a machine with more than one Mac to tell them apart. */
 function macName(): string {
@@ -97,6 +90,14 @@ export function offerBrowser(hosts: Hosts): { stop(): void } {
   let say = () => {};
   let tell: Tell = () => Promise.reject(new Error("Not connected"));
   let sayPages = () => {};
+  const tools = createAgentTools({
+    ...tabDriver(),
+    // Always the saved session: an agent's handed-over page never opens incognito.
+    importCookies: (url, cookies) => importSiteCookies(pageSession, partitionFor(false), url, cookies),
+    notice: (page, url, text) => noticeOnPage(page.id, originOf(url) ?? url, text),
+    // What the person has on the clipboard is known before an agent does anything.
+    before: () => clip.look(),
+  });
   // What the person said stands also while no page of the window is there to say more.
   const guard = createGuard({
     whereIs: pageNow,
@@ -159,7 +160,7 @@ export function offerBrowser(hosts: Hosts): { stop(): void } {
   ipcMain.on(CHANNELS.ready, ({ sender }) => {
     if (running || !isAppWindow(sender)) return;
     let said = "";
-    const hosting = startHosting(hosts, guard, clip.look);
+    const hosting = startHosting(hosts, guard, tools, clip.look);
     const mine = (running = hosting);
     ({ tell, sayPages } = hosting);
     say = () => {
@@ -226,7 +227,7 @@ export function offerBrowser(hosts: Hosts): { stop(): void } {
 
 type Tell = (machine: string, method: string, params: object) => Promise<unknown>;
 
-function startHosting({ info, machines, onMachinesChanged }: Hosts, guard: Guard, look: () => Promise<void>) {
+function startHosting({ info, machines, onMachinesChanged }: Hosts, guard: Guard, tools: AgentTools, look: () => Promise<void>) {
   const tellFocus = (link: HostLink) => {
     if (BrowserWindow.getFocusedWindow() !== null) void link.request("browser_host_focus").catch(() => {});
   };

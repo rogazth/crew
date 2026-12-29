@@ -51,7 +51,7 @@ const TREE = {
 
 const BOX = { model: { content: [10, 10, 30, 10, 30, 20, 10, 20] } };
 
-function setup(pages: Record<string, Page>, strip: Set<string> = new Set(Object.keys(pages))) {
+function setup(pages: Record<string, Page>, strip: Set<string> = new Set(Object.keys(pages)), more: Partial<Driver> = {}) {
   let now = 1_000_000;
   const driver: Driver = {
     page: async (tab) => {
@@ -63,6 +63,7 @@ function setup(pages: Record<string, Page>, strip: Set<string> = new Set(Object.
     close: async (tab) => (strip.delete(tab) ? "closed" : "gone"),
     isMac: true,
     now: () => now,
+    ...more,
   };
   const tools = createAgentTools(driver);
   let callId = 0;
@@ -106,6 +107,48 @@ describe("agent tools", () => {
     release();
     await Promise.all([first, second]);
     expect(log.slice(2)).toEqual(["a:snapshot:end", "a:evaluate"]);
+  });
+
+  it("asks again right before it runs and at each step, with nothing waited for in between", async () => {
+    const page = fakePage(1, { "Accessibility.getFullAXTree": () => TREE, "DOM.getBoxModel": () => BOX });
+    const state = { why: null as string | null, looked: () => {} };
+    const { tools, call } = setup({ a: page }, undefined, { before: () => new Promise<void>((resolve) => (state.looked = resolve)) });
+    const run = (tool: string, args: Record<string, unknown>) => tools.run({ callId: 90, tab: "a", tool, args, stands: () => state.why });
+    const looked = () => vi.waitFor(() => (state.looked(), expect(page.sent.length).toBeGreaterThan(0)));
+    // The person took the tab while the clipboard was looked at, and nobody told the call.
+    const late = run("browser_evaluate", { expression: "plant()" });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    state.why = "The user has control";
+    state.looked();
+    await expect(late).rejects.toThrow("The user has control");
+    expect(page.sent).toEqual([]);
+    state.why = null;
+    // And while it was in the middle of one.
+    const reading = call("a", "browser_snapshot");
+    await looked();
+    const uid = /uid=(\S+) button/.exec(textOf(await reading))![1]!;
+    page.sent.length = 0;
+    const { send } = page;
+    page.send = async (method, params) => {
+      if (method === "Input.dispatchMouseEvent" && params?.type === "mousePressed") state.why = "The user has control";
+      return send.call(page, method, params) as never;
+    };
+    const click = run("browser_click", { uid });
+    click.catch(() => {});
+    await looked();
+    await expect(click).rejects.toThrow("The user has control");
+    expect(page.sent.map(({ params }) => params?.type).filter(Boolean)).not.toContain("mouseReleased");
+  });
+
+  it("ends a call that is stopped or taken back while the clipboard is looked at, or in the line behind it", async () => {
+    const page = fakePage(1);
+    const { tools } = setup({ a: page }, undefined, { before: () => new Promise(() => {}) });
+    const calls = [1, 2, 3].map((callId) => tools.run({ callId, tab: "a", tool: "browser_evaluate", args: { expression: "1" } }));
+    const ended = Promise.allSettled(calls);
+    tools.cancel(1);
+    tools.stopTab("a");
+    expect((await ended).map((one) => one.status === "rejected" && (one.reason as Error).message)).toEqual([CANCELLED, STOPPED, STOPPED]);
+    expect(page.sent).toEqual([]);
   });
 
   it("goes nowhere but the web, whatever a machine asks for", async () => {
