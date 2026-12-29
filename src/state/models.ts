@@ -53,8 +53,7 @@ async function readListed(env: string, provider: string) {
 }
 
 function putFast(env: string, { availability }: FastMode) {
-  // Cooling down, it is back by itself: what was picked stays.
-  const fast = availability === "available" || availability === "cooldown";
+  const fast = availability === "available";
   put(env, ({ listed }) => ({ fast, ...(listed.claude && { listed: { ...listed, claude: withFast(listed.claude, fast) } }) }));
 }
 
