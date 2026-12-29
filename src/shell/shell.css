@@ -800,8 +800,9 @@
   -webkit-app-region: no-drag;
 }
 /* While a menu, a card or a dialog is open nothing drags the window: on a Mac the system keeps the press of a region that does, the page never hears
-   it, and what a press outside closes would stay. */
-:root:has(:is(.floats, [role="dialog"])[data-open], .sheet) :is(.win-head, .win-strip) {
+   it, and what a press outside closes would stay. `data-floating` says so (floating.ts), and `data-listing` of the composer's own list, which is in the
+   page (Sheet.tsx). */
+:is([data-floating], [data-listing]) :is(.win-head, .win-strip) {
   -webkit-app-region: no-drag;
 }
 

@@ -119,6 +119,14 @@ function Commands({ sessionId, asked, query, onPick, onReady }: ListProps) {
   return <Rows label="Commands and skills" of={asked} ready={entries !== undefined} onReady={onReady} rows={rows} />;
 }
 
+let listing = 0;
+/** While one is there the window is not dragged by its head (shell/shell.css). Each side may have its own. */
+function sayListing() {
+  const say = (by: 1 | -1) => document.documentElement.toggleAttribute("data-listing", (listing += by) > 0);
+  say(1);
+  return () => void say(-1);
+}
+
 /** The first row is lit each time the list is another. */
 function Rows({ label, of, ready, onReady, rows }: { label: string; of: Asked | "add"; ready: boolean; onReady: () => void; rows: readonly Row[] }) {
   const list = useRef<HTMLDivElement>(null);
@@ -131,6 +139,7 @@ function Rows({ label, of, ready, onReady, rows }: { label: string; of: Asked | 
     first?.scrollIntoView({ block: "nearest" });
   }, [said]);
   useLayoutEffect(() => (some ? lead(list.current!) : undefined), [some]);
+  useLayoutEffect(() => (some ? sayListing() : undefined), [some]);
   const tell = useEffectEvent(onReady);
   useEffect(() => {
     if (ready) tell();

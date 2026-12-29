@@ -352,6 +352,16 @@ test("someone named in a message is pressed to go there, whoever wrote it", asyn
   await waitFor(async () => (await crew.window.getByRole("tab", { name: "Ada", selected: true }).count()) === 1, { message: "its chat is open" });
 });
 
+test("nothing drags the window by its head while the list of who can be named is open", async () => {
+  const drags = () => crew.window.evaluate(() => [...document.querySelectorAll(".win-head, .win-strip")].map((element) => getComputedStyle(element).getPropertyValue("-webkit-app-region")).join(" "));
+  assert.match(await drags(), /^drag( drag)+$/);
+  await keys().type("@Ad");
+  await lit("Ada").waitFor();
+  await waitFor(async () => /^no-drag( no-drag)+$/.test(await drags()), { message: "nothing drags" });
+  await press("Escape");
+  await waitFor(async () => /^drag( drag)+$/.test(await drags()), { message: "it drags again" });
+});
+
 test("files go with a message as cards, and one that is gone says so", async () => {
   await show("Pelican notes");
   const folder = path.join(crew.root, "picked");
