@@ -72,17 +72,17 @@ test("what to fix comes first, and signing in again puts it with those that work
   assert.equal(await toFix().count(), 0);
 });
 
-test("each account says what is used of the window that runs now, and the default one has a star", async () => {
+test("each account says what is left of the window that runs now, and the default one has a star", async () => {
   const first = card("Claude", "ana@acme.com");
   await first.waitFor();
-  assert.equal(await first.getByRole("meter", { name: "Claude, 5 hours, used" }).getAttribute("aria-valuenow"), "38");
+  assert.equal(await first.getByRole("meter", { name: "Claude, 5 hours, left" }).getAttribute("aria-valuenow"), "62");
   assert.equal(await first.getByRole("meter").count(), 1);
   await first.getByText("(Max)").waitFor();
-  await first.getByText("38% used").waitFor();
+  await first.getByText("62% left").waitFor();
   await star(first).waitFor();
   const other = card("Claude", "ana@example.com");
   // Its week is spent, and it is the 5 hours that are said.
-  await other.getByText("9% used").waitFor();
+  await other.getByText("91% left").waitFor();
   await other.getByText("(Pro)").waitFor();
   assert.equal(await star(other).count(), 0);
   // Of a provider with one account there is no default to say, and what one is not signed in to is not here.
@@ -92,8 +92,8 @@ test("each account says what is used of the window that runs now, and the defaul
   assert.equal(await button("Add").count(), 1);
 });
 
-test("what is used leads to all of it, in Usage", async () => {
-  await button("Usage of Claude, ana@acme.com: 5 hours, 38% used").click();
+test("what is left leads to all of it, in Usage", async () => {
+  await button("Usage of Claude, ana@acme.com: 5 hours, 62% left").click();
   await page().getByRole("heading", { name: "Usage", level: 1 }).waitFor();
   await sections(crew).getByRole("button", { name: "Providers" }).click();
   await card("Claude", "ana@acme.com").waitFor();

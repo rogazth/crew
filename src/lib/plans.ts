@@ -99,11 +99,6 @@ export const glanceOf = (inUse: readonly Left[]): Glance[] =>
 /** In whole points. It is none only when there is none. */
 export const pointsOf = (left: number): number => (left <= 0 ? 0 : Math.max(1, Math.round(left * 100)));
 
-/** What is drawn and said of a limit is what was used of it, everywhere: full is spent. With `pointsOf` it makes a hundred. */
-export const usedPoints = (left: number): number => 100 - pointsOf(left);
-
-export const usedSaid = (left: number): string => (left <= 0 ? "Limit reached" : `${usedPoints(left)}% used`);
-
 export const leftSaid = (left: number): string => (left <= 0 ? "Limit reached" : `${pointsOf(left)}% left`);
 
 /** "at 2:10 am" of a window that lasts hours, whatever the day it falls on. Of a longer one "today at 8:00 pm" or "Friday": the hour matters only today. */
@@ -112,6 +107,6 @@ export const renewalSaid = (at: number, lasts: number | null, now: number): stri
   return (dayName(at, now) === "Today" ? momentOf(at, now) : dayName(at, now)).replace(/^To/, "to");
 };
 
-/** "Claude, 5 hours: 38% used", or until when it is out. */
+/** "Claude, 5 hours: 62% left", or until when it is out. */
 export const glanceSaid = ({ provider, limit: { label, left, renewsAt, lasts } }: Glance, now: number): string =>
-  `${providerName(provider)}, ${label}: ${left > 0 ? usedSaid(left) : renewsAt !== null ? `out until ${renewalSaid(renewsAt, lasts, now).replace(/^at /, "")}` : "out"}`;
+  `${providerName(provider)}, ${label}: ${left > 0 ? leftSaid(left) : renewsAt !== null ? `out until ${renewalSaid(renewsAt, lasts, now).replace(/^at /, "")}` : "out"}`;

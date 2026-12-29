@@ -4,7 +4,7 @@ import { Icon } from "../../kit/Icon";
 import { PopCard } from "../../kit/PopCard";
 import { Mark } from "../../kit/Mark";
 import { providerName } from "../../lib/models";
-import { glanceOf, glanceSaid, inkOf, plansInUse, usedPoints, type Left } from "../../lib/plans";
+import { glanceOf, glanceSaid, inkOf, plansInUse, pointsOf, type Left } from "../../lib/plans";
 import { useLeft, watchPlans } from "../../state/plans";
 import { useProviders, watchProviders } from "../../state/providerAccounts";
 import { openSettings } from "../../state/settings";
@@ -22,8 +22,8 @@ const LOOK = {
 };
 
 /**
- * What is used of the providers' plans: the window that runs now as rings (UsageRings.tsx), and all their accounts and limits on a press. Until something is
- * known there is nothing. As a `pill`, over a phone's list, whose each ring is and how much of it is used are beside them: elsewhere a tip says it.
+ * What is left of the providers' plans: the window that runs now as rings (UsageRings.tsx), and all their accounts and limits on a press. Until something is
+ * known there is nothing. As a `pill`, over a phone's list, whose each ring is and how much of it is left are beside them: elsewhere a tip says it.
  */
 export function UsageButton({ workspaceId, look }: { workspaceId: string; look: keyof typeof LOOK }) {
   const [open, setOpen] = useState(false);
@@ -50,7 +50,7 @@ export function UsageButton({ workspaceId, look }: { workspaceId: string; look: 
           drawn.map(({ provider, limit }) => (
             <span key={provider} aria-hidden className="flex items-center gap-1.5">
               <Mark provider={provider} size={18} ink={inkOf(provider)} />
-              {usedPoints(limit.left)}%
+              {pointsOf(limit.left)}%
             </span>
           ))}
       </Popover.Trigger>

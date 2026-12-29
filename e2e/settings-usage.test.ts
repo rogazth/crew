@@ -1,4 +1,4 @@
-// Settings' Usage: what is used of each account limit by limit, what the tokens went to by model and by day, the days and the providers that are asked for, and the ways that lead here.
+// Settings' Usage: what is left of each account limit by limit, what the tokens went to by model and by day, the days and the providers that are asked for, and the ways that lead here.
 // The limits and the tokens are acted out (src/state/providerUse.pretend.ts). With E2E_SHOTS=<dir> it leaves pictures there.
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
@@ -42,7 +42,7 @@ test("each account has all its limits, and when each starts over", async () => {
   const claude = page().getByRole("region", { name: "Claude, ana@acme.com", exact: true });
   await claude.waitFor();
   assert.equal(await claude.getByRole("meter").count(), 3);
-  assert.equal(await claude.getByRole("meter", { name: "Claude, ana@acme.com, 5 hours, used" }).getAttribute("aria-valuenow"), "38");
+  assert.equal(await claude.getByRole("meter", { name: "Claude, ana@acme.com, 5 hours, left" }).getAttribute("aria-valuenow"), "62");
   await claude.getByText("62% left", { exact: true }).waitFor();
   await claude.getByText(/^Renews at \d+:\d\d [ap]m$/).waitFor();
   // Its week is spent: it is said in words.

@@ -1,12 +1,10 @@
 import type { ReactNode } from "react";
 import { Meter } from "../../../kit/Meter";
 import type { Provider } from "../../../lib/models";
-import { glanceOf, inkOf, usedSaid, type Left } from "../../../lib/plans";
-import { ago } from "../../../lib/time";
+import { glanceOf, inkOf, leftSaid, type Left } from "../../../lib/plans";
 import { flowKeyOf, useProviders, type ProviderAccount } from "../../../state/providerAccounts";
 import { openSettings } from "../../../state/settings";
-import { UsedSaid } from "../../usage/LimitUse";
-import { STALE_MS } from "../../usage/stale";
+import { LeftSaid } from "../../usage/LimitUse";
 import { AccountMore } from "./AccountMore";
 import { AccountName } from "./AccountName";
 import { ProviderTile } from "./ProviderTile";
@@ -19,23 +17,22 @@ type ProviderTrayProps = {
   accounts: readonly ProviderAccount[];
   /** There are more than one, with those that do not. */
   several: boolean;
-  /** What is used of each, by its id. */
+  /** What is left of each, by its id. */
   left: ReadonlyMap<string, Left>;
-  now: number;
 };
 
-/** A provider the person is signed in to: what is used of each of its accounts. */
-export function ProviderTray({ provider: { name }, accounts, several, left, now }: ProviderTrayProps) {
+/** A provider the person is signed in to: what is left of each of its accounts. */
+export function ProviderTray({ provider: { name }, accounts, several, left }: ProviderTrayProps) {
   return (
     <section aria-label={name} className="flex flex-col gap-1 rounded-[16px] bg-box p-1">
       {accounts.map((account) => (
-        <Account key={account.id} account={account} name={name} several={several} left={left.get(account.id)} now={now} />
+        <Account key={account.id} account={account} name={name} several={several} left={left.get(account.id)} />
       ))}
     </section>
   );
 }
 
-function Account({ account, name, several, left, now }: { account: ProviderAccount; name: string; several: boolean; left: Left | undefined; now: number }) {
+function Account({ account, name, several, left }: { account: ProviderAccount; name: string; several: boolean; left: Left | undefined }) {
   const { provider, plan } = account;
   // The window that runs now, or, of a plan with none within the day, the limit that is nearest.
   const limit = left && glanceOf([left])[0]?.limit;
@@ -53,17 +50,16 @@ function Account({ account, name, several, left, now }: { account: ProviderAccou
           // The way to all of its limits. In a narrow page it has a line of its own, under the words.
           <button
             type="button"
-            aria-label={`Usage of ${name}, ${whoOf(account)}: ${limit.label}, ${usedSaid(limit.left)}`}
+            aria-label={`Usage of ${name}, ${whoOf(account)}: ${limit.label}, ${leftSaid(limit.left)}`}
             className="relative order-last ml-9 flex min-h-7 flex-1 basis-full items-center gap-2.5 rounded-r2 px-2 text-left transition-colors duration-120 outline-none hover:bg-on focus-visible:shadow-[var(--focusring)] no-mouse:after:absolute no-mouse:after:inset-x-0 no-mouse:after:-inset-y-2 @min-[520px]:order-none @min-[520px]:ml-0 @min-[520px]:flex-none @min-[520px]:basis-auto"
             onClick={() => openSettings("usage")}
           >
-            {now - left.readAt > STALE_MS && <span className="order-last text-label text-t3 @min-[520px]:-order-2">Read {ago(left.readAt, now)}</span>}
             <span data-tip={limit.label} className="block w-20 flex-none py-1" style={{ color: inkOf(provider) }}>
-              <Meter label={`${name}, ${limit.label}, used`} filled={1 - limit.left} />
+              <Meter label={`${name}, ${limit.label}, left`} filled={limit.left} />
             </span>
             {/* Before the bar where they are on the card’s own line: the bars of all the cards then end alike, whatever each says. */}
             <span className="flex-none @min-[520px]:-order-1 @min-[520px]:w-20 @min-[520px]:text-right">
-              <UsedSaid left={limit.left} />
+              <LeftSaid left={limit.left} />
             </span>
           </button>
         )}

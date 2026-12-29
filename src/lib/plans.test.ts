@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { glanceOf, glanceSaid, leftSaid, plansInUse, plansLeft, renewalSaid, usedSaid } from "./plans";
+import { glanceOf, glanceSaid, leftSaid, plansInUse, plansLeft, renewalSaid } from "./plans";
 import type { PlanUsage } from "./protocol";
 import type { ProviderAccount } from "./providerAccounts";
 
@@ -40,7 +40,6 @@ it("keeps the providers in one order, whichever was read first", () => {
 
 it("says the limit is reached only when nothing is left", () => {
   expect([1, 0.59, 0.002, 0].map(leftSaid)).toEqual(["100% left", "59% left", "1% left", "Limit reached"]);
-  expect([1, 0.59, 0.002, 0].map(usedSaid)).toEqual(["0% used", "41% used", "99% used", "Limit reached"]);
 });
 
 const lasting = (id: string, usedPercent: number, windowMinutes?: number) => ({ id, label: id, usedPercent, resetsAt: NOW + HOUR, ...(windowMinutes && { windowMinutes }) });
@@ -63,7 +62,7 @@ it("says a window in words, and until when it is out", () => {
   const at = new Date(2026, 11, 28, 18, 10).getTime();
   const said = (left: number, renewsAt: number | null) => glanceSaid({ provider: "claude", limit: { id: "", label: "5 hours", left, renewsAt, lasts: 5 * HOUR } }, at - HOUR);
   const weekly = (renewsIn: number) => glanceSaid({ provider: "grok", limit: { id: "", label: "Weekly", left: 0, renewsAt: at + renewsIn, lasts: 7 * 24 * HOUR } }, at);
-  expect([said(0.62, at), said(0, at), said(0, null)]).toEqual(["Claude, 5 hours: 38% used", "Claude, 5 hours: out until 6:10 pm", "Claude, 5 hours: out"]);
+  expect([said(0.62, at), said(0, at), said(0, null)]).toEqual(["Claude, 5 hours: 62% left", "Claude, 5 hours: out until 6:10 pm", "Claude, 5 hours: out"]);
   expect([weekly(HOUR), weekly(72 * HOUR)]).toEqual(["Grok, Weekly: out until today at 7:10 pm", "Grok, Weekly: out until Thursday"]);
 });
 

@@ -89,7 +89,7 @@ function Listed() {
             </div>
           )}
           {on.map((provider) => (
-            <ProviderTray key={provider.id} provider={provider} accounts={of(provider.id).filter(({ out }) => !out)} several={of(provider.id).length > 1} left={left} now={now} />
+            <ProviderTray key={provider.id} provider={provider} accounts={of(provider.id).filter(({ out }) => !out)} several={of(provider.id).length > 1} left={left} />
           ))}
         </div>
       )}
