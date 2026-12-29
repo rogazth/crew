@@ -1,5 +1,4 @@
 // The speed of a chat's model, picked from its composer where its provider can go faster.
-import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { after, before, test } from "node:test";
