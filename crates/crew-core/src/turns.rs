@@ -7615,15 +7615,21 @@ mod mailbox_tests {
         let say = |text: &str, nonce: &str| -> TurnStart {
             serde_json::from_value(serde_json::json!({ "sessionId": chat.id, "cwd": "", "text": text, "nonce": nonce })).unwrap()
         };
+        world.host.start_by_user(TurnStart { hidden: Some(true), ..say("by Crew", "n0") }).unwrap();
+        settle(&world, &chat.id);
+        assert!(heard.lock().unwrap().is_empty(), "what is hidden is not the user writing");
         world.host.start_by_user(say("SLEEP 1", "n1")).unwrap();
         // It waits for the turn, and is told now.
         world.host.start_by_user(TurnStart { mode: Some("queue".into()), ..say("next", "n2") }).unwrap();
         let sent = || vec![(chat.id.clone(), Some("n1".to_string())), (chat.id.clone(), Some("n2".to_string()))];
         assert_eq!(*heard.lock().unwrap(), sent());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !mailbox::pending(world.host.test_store(), &chat.id).unwrap().is_empty() {
+            assert!(std::time::Instant::now() < deadline, "the queue was never read");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         settle(&world, &chat.id);
-        world.host.start_by_user(TurnStart { hidden: Some(true), ..say("by Crew", "n3") }).unwrap();
-        settle(&world, &chat.id);
-        assert_eq!(*heard.lock().unwrap(), sent(), "neither the queue being read nor what is hidden is the user writing");
+        assert_eq!(*heard.lock().unwrap(), sent(), "nor is the queue being read");
     }
 
     /// Only the user's own doors mark a turn as theirs: what they type, a card
