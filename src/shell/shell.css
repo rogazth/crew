@@ -220,13 +220,13 @@
   grid-area: 1 / 1;
   padding: 0 var(--side-r) 0 10px;
   transition:
-    translate var(--turn, 180ms) var(--ease),
+    translate 180ms var(--ease),
     visibility 0s;
 }
 .win:not([data-settings]) .win-turn > :last-child,
 .win[data-settings] .win-turn > :first-child {
   visibility: hidden;
-  transition-delay: 0s, var(--turn, 180ms);
+  transition-delay: 0s, 180ms;
 }
 .win:not([data-settings]) .win-turn > :last-child {
   translate: 100%;

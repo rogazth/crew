@@ -107,6 +107,7 @@ export function Shell() {
     >
       <main className="win-main" inert={inSettings || (phone && seen)} onPointerDown={closeOver}>
         <Middle workspaceId={workspaceId} />
+        {phone && <PhoneBack />}
       </main>
       {!sideOn && !phone && <div className="win-edge" onPointerEnter={(event) => byMouse(event) && startPeek()} />}
       <aside aria-label="Sidebar" className="win-side" inert={!seen} onPointerLeave={(event) => byMouse(event) && leavePeek()}>
@@ -146,9 +147,7 @@ export function Shell() {
       )}
       {sideOn && <Grip of="side" />}
       {panelAt === "on" && !inSettings && <Grip of="panel" />}
-      {phone ? (
-        !seen && !inSettings && <PhoneBack />
-      ) : (
+      {!phone && (
         <span className="win-switch" data-of="side">
           <IconButton icon="sidebar" label={sideOn ? "Hide sidebar" : "Show sidebar"} onClick={() => toggleSidebar(narrow)} />
         </span>

@@ -9,14 +9,23 @@ import { closeSettings, useSettings } from "../../state/settings";
 import { goBack, showInside, subviewOf, useSubviews } from "../../state/subviews";
 import { activeTab, openTab, sidesOf, useTabs } from "../../state/tabs";
 import { activateWorkspace, useWorkspaces } from "../../state/workspaces";
-import { atOnce, bySwipe, pass, watchEdges } from "./pass";
-import { fateOf, LIST, moveTo, same, type Fate, type Screen, type Step } from "./stack";
+import { useViewer } from "../../state/viewer";
+import { watchScrolls, type Copy } from "./copies";
+import { edges } from "./edge";
+import { bySwipe, carry, clearNow, clearSoon, lookOf, pass, under, watchEdges, type Carried } from "./pass";
+import { LIST, moveTo, nameOf, same, tookPlace, type Fate, type Screen, type Step } from "./stack";
 
 /**
  * The screens of a phone, one over the other: the list, what is opened from it, and what is opened from that. What is open is said by the same
  * state as in the desktop's window, which any part changes as it always did: this follows it, with a step of the browser's history for each
  * screen, so the button, the swipe from the edge and the phone's own way back are all one.
+ *
+ * As an app of its own on an iPhone all of them are one step (`ONE`). While there is a page behind this one WebKit moves them itself from the edge, with a
+ * picture of what was there, and lets no page hear that finger (WKContentViewInteraction.mm, `_touchEventsMustRequireGestureRecognizerToFail`); with
+ * none it does not (ViewGestureController::canSwipeInDirection). There is no button of the browser there that would need them.
  */
+const ONE = (navigator as { standalone?: boolean }).standalone === true;
+
 type Kept = { i: number; way: Step[]; /** How many drawers were over it. */ drawers: number };
 
 const START: Kept = { i: 0, way: [{ screen: LIST, at: 0 }], drawers: 0 };
@@ -29,8 +38,15 @@ let at: Kept = START;
 /** The page that was under everything, and which time what is open of its place was opened. */
 let behind: Screen | null = null;
 let visit = 0;
-/** The history was told to go somewhere, which it does later: `follow` what is on screen already, from what it was then; `ask` first, back where it was. */
-let going: { to: "follow"; from: Screen | null } | { to: "ask" } | { to: "back" } | null = null;
+/** The history was told to go somewhere, which it does later: `follow` what is on screen already, from what it was then; `ask` first, back where it was.
+ *  `moving`: the one in front is on its way out, or in a finger, and what is under it is not on yet. */
+let going: { to: "follow"; from: Screen | null } | { to: "ask" } | { to: "back" } | { to: "moving" } | null = null;
+/** How each step looked as another went over it, by its place in the way. */
+const looks = new Map<number, Copy>();
+/** So many are kept: they are whole pages. */
+const LOOKS = 6;
+/** How the one in front looked before it was changed. */
+let looked: Copy | null = null;
 
 const top = () => at.way.at(-1)!.screen;
 
@@ -84,9 +100,17 @@ function fateNow(from: Screen, to: Screen): Fate {
     return (behind && same(to, behind, nameNow)) || (from.workspace && !spaceOf(from.workspace)) ? "gone" : "stays";
   }
   if (from.on === "list" || to.on !== "page") return "stays";
-  const key = nameNow(from.tab.key);
   if (from.workspaceId !== to.workspaceId) return "stays";
-  if (key !== to.tab.key) return key === "new" || sidesOf(useTabs.getState(), from.workspaceId).middle.tabs.some((tab) => tab.key === key) ? "stays" : "gone";
+  const mine = sidesOf(useTabs.getState(), from.workspaceId).middle.tabs;
+  // Its own key. An older new tab may still be called what it became, and that one can be open.
+  if (tookPlace(from.tab.key, to.tab.kind, mine.some((tab) => tab.key === "new"))) return "became";
+  const key = nameNow(from.tab.key);
+  if (key !== to.tab.key) {
+    const there = mine.some((tab) => tab.key === key);
+    // A new tab that is no longer there became the page now open, so the way does not keep it underneath.
+    if (key === "new" && !there) return "became";
+    return there ? "stays" : "gone";
+  }
   if (!from.inside) return "stays";
   const view = viewOf(to)!.view;
   if (view.id === null || view.from === from.inside.id) return "gone";
@@ -98,9 +122,17 @@ function remember() {
   visit = viewOf(behind)?.view.visit ?? 0;
 }
 
-function put(to: Kept, over: boolean) {
+/** Whether there is somewhere to go back to. */
+let arm = (_: boolean) => {};
+function stand(to: Kept) {
   at = to;
-  if (over) window.history.pushState(to, "");
+  for (const step of looks.keys()) if (step >= to.way.length - 1) looks.delete(step);
+  arm(to.way.length > 1);
+}
+
+function put(to: Kept, over: boolean) {
+  stand(to);
+  if (over && !ONE) window.history.pushState(to, "");
   else window.history.replaceState(to, "");
 }
 
@@ -108,18 +140,35 @@ function put(to: Kept, over: boolean) {
 const LATE = 700;
 function travel(why: NonNullable<typeof going>, step: Step, way: Step[]) {
   going = why;
-  window.history.go(step.at - at.i);
-  setTimeout(() => {
+  const here = () => {
     if (going !== why) return;
     going = null;
     put({ i: at.i, way: way.with(-1, { ...step, at: at.i }), drawers: 0 }, false);
-    show(step.screen);
-    remember();
-  }, LATE);
+    if (why.to === "follow") return;
+    land(step.screen);
+  };
+  if (ONE) return here();
+  window.history.go(step.at - at.i);
+  setTimeout(here, LATE);
 }
 
+/** What is under the one that went is on. */
+function land(screen: Screen) {
+  show(screen);
+  remember();
+  clearSoon();
+}
+
+/** What is seen of a step of the way while the one in front goes from over it. */
+const beneath = (way: readonly Step[], step: number, front: Screen) => {
+  const { screen } = way[step]!;
+  return under(screen, front, looks.get(step), () => same(screen, pageNow() ?? LIST, nameNow));
+};
+
 /** The history goes after what is on screen. */
-function follow(given?: Fate) {
+function follow(given?: Fate, isDrawn = false) {
+  const look = looked;
+  looked = null;
   if (going || !matches(PHONE)) return;
   const screen = now();
   if (!screen) return;
@@ -128,10 +177,8 @@ function follow(given?: Fate) {
   remember();
   // The same one, which may go by another name.
   if (!move) return put({ ...at, way: way.with(-1, { ...way.at(-1)!, screen }) }, false);
-  // One that came out of a drawer was seen as that went down.
-  if (move.to === "on" && (at.drawers === 0 || top().on !== "page")) pass(top(), screen, "on");
+  if (move.to !== "place") pass(top(), screen, move.to, look, isDrawn);
   if (move.to === "back") {
-    pass(top(), screen, "back");
     return travel({ to: "follow", from: screen }, way[move.step]!, way.slice(0, move.step + 1));
   }
   if (move.to === "place") return put({ ...at, way: way.with(-1, { ...way.at(-1)!, screen }) }, false);
@@ -139,20 +186,35 @@ function follow(given?: Fate) {
   const over = at.drawers === 0 || drawersOpen() > 0;
   const next = over ? i + 1 : i;
   put({ i: next, way: [...way, { screen, at: next }], drawers: 0 }, over);
+  keepLook(way.length - 1, look);
+}
+
+function keepLook(step: number, look: Copy | null) {
+  if (!look) return;
+  looks.set(step, look);
+  const [oldest] = looks.keys();
+  if (looks.size > LOOKS) looks.delete(oldest!);
 }
 
 let told = false;
 /** Once whoever changes it is done: a page may be opened in more than one step. */
 function tell() {
+  // Nothing of what is said is drawn yet: that is how it was.
+  if (!looked && !going && matches(PHONE)) {
+    const screen = now();
+    if (screen && !same(top(), screen, nameNow)) looked = lookOf(top(), screen);
+  }
   if (told) return;
   told = true;
-  const go = () => {
+  const go = (isDrawn: boolean) => {
+    if (!told) return;
     told = false;
-    follow();
+    follow(undefined, isDrawn);
   };
-  // What is pressed in a drawer opens a page before that has closed, and the page takes its step.
-  if (at.drawers > 0) setTimeout(go);
-  else queueMicrotask(go);
+  if (at.drawers === 0) return queueMicrotask(() => go(false));
+  // What is pressed in a drawer opens a page before that has closed, and the page takes its step. Never seen before it moves.
+  setTimeout(go, 0, true);
+  requestAnimationFrame(() => go(true));
 }
 
 /** Puts a screen on, as it was left. */
@@ -202,12 +264,41 @@ function asks(): boolean {
   return true;
 }
 
+/** Takes the one in front off what is under it, which is on once it is out: until then all is as it was, so nothing else is done while it moves. */
+function lift(way: readonly Step[], step: number): Carried | null {
+  clearNow();
+  const held = carry(top(), beneath(way, step, top()));
+  if (held) going = { to: "moving" };
+  return held;
+}
+/** The one there is to go back to: what is gone since is not. */
+const underTop = () => at.way.findLastIndex(({ screen }, step) => step < at.way.length - 1 && !isGone(screen));
+function goTo(step: number) {
+  // The keyboard goes with what it wrote in.
+  (document.activeElement as HTMLElement | null)?.blur();
+  travel({ to: "back" }, at.way[step]!, at.way.slice(0, step + 1));
+}
+
 /** Back to the screen under this one, as a swipe from the edge goes. */
 export function goBackScreen() {
-  const under = at.way.at(-2);
-  if (going || !under || asks()) return;
-  travel({ to: "back" }, under, at.way.slice(0, -1));
+  const step = underTop();
+  if (going || step < 0 || asks()) return;
+  const held = lift(at.way, step);
+  if (held) held.letGo(true, 0, () => goTo(step));
+  else goTo(step);
 }
+
+/** The finger that takes it from the edge. */
+const byFinger = {
+  carry: () => (going || !matches(PHONE) || underTop() < 0 || drawersOpen() > 0 || useViewer.getState().open ? null : lift(at.way, underTop())),
+  mayGo: () => !holds(),
+  asks: () => void asks(),
+  left: () => goTo(underTop()),
+  stayed() {
+    going = null;
+    tell();
+  },
+};
 
 /** By then one that was told to close has closed, unless it asked first. */
 const ANSWERED = 100;
@@ -219,8 +310,11 @@ function stepIn() {
 
 function came(event: PopStateEvent) {
   const { state } = event;
-  const was = going;
+  // While one was on its way out: the browser's own way back is done at once.
+  const midway = going?.to === "moving";
+  const was = midway ? null : going;
   going = null;
+  if (midway) clearNow();
   if (!matches(PHONE)) return;
   const to = keptIn(state);
   if (was?.to === "ask") {
@@ -228,15 +322,18 @@ function came(event: PopStateEvent) {
     return stepIn();
   }
   if (!was && drawersOpen() > to.drawers) {
-    at = to;
+    stand(to);
     closeDrawer();
     return void setTimeout(stepIn, ANSWERED);
   }
   const from = top();
   const older = to.i < at.i;
   const screen = to.way.at(-1)!.screen;
+  // Before those that are gone are let go of.
+  const below = older && !was && !midway && !bySwipe(event) && !same(from, screen, nameNow) ? to.way.length - 1 : -1;
+  const look = below < 0 ? undefined : looks.get(below);
   if (was?.to === "follow") {
-    at = to;
+    stand(to);
     const here = now();
     // Something else was opened since: it goes over what was come back to.
     if (here && was.from && !same(here, was.from, nameNow)) return follow("stays");
@@ -245,20 +342,33 @@ function came(event: PopStateEvent) {
       going = { to: "ask" };
       return window.history.go(at.i - to.i);
     }
-    at = to;
+    stand(to);
     // The step of a drawer that closed by itself is no screen.
     if (older && same(from, screen, nameNow) && screen.on !== "list") return window.history.back();
   }
   if (isGone(screen)) return window.history.go(to.way.at(-2)!.at - to.i);
-  if (!was && bySwipe(event)) atOnce();
-  else if (was?.to !== "follow" && !same(from, screen, nameNow)) pass(from, screen, older ? "back" : "on");
-  show(screen);
-  remember();
-  stepIn();
+  const done = () => {
+    going = null;
+    land(screen);
+    stepIn();
+  };
+  const held = below < 0 ? null : carry(from, under(screen, from, look, () => same(screen, pageNow() ?? LIST, nameNow)));
+  if (held) {
+    going = { to: "moving" };
+    return held.letGo(true, 0, done);
+  }
+  const on = !was && !older && !midway && !bySwipe(event) && !same(from, screen, nameNow);
+  const left = on ? lookOf(from, screen) : null;
+  done();
+  if (!on) return;
+  keepLook(to.way.length - 2, left);
+  pass(from, screen, "on", left, false);
 }
 
 /** A page loaded again is where it was. */
 export function startWays() {
+  arm = edges(byFinger);
+  watchScrolls();
   if (matches(PHONE)) {
     put({ ...keptIn(window.history.state), drawers: 0 }, false);
     show(top());
@@ -266,6 +376,8 @@ export function startWays() {
   }
   onMedia(PHONE, () => {
     // Turned into a window with room for its sidebar, or back.
+    going = null;
+    clearNow();
     if (!matches(PHONE)) return closeOver();
     put(START, false);
     tell();
@@ -275,9 +387,11 @@ export function startWays() {
       const old = before.strips[id]?.middle;
       if (!old || old === middle) continue;
       for (const { key } of old.tabs) {
-        const { as } = fateOf(key, old.tabs, middle.tabs);
+        const as = nameOf(key, old.tabs, middle.tabs, middle.active);
         if (as) names.set(key, as);
       }
+      // Asked for again: it is not the tab that became a page.
+      if (middle.tabs.some((tab) => tab.key === "new")) names.delete("new");
     }
     tell();
   });

@@ -193,7 +193,6 @@
   --side-r: 16px;
   --pw: 100vw !important;
   --page-top: 0px;
-  --turn: 320ms;
   --before: 52px;
   --after: 52px;
 }
@@ -226,16 +225,25 @@
     padding-bottom: 0 !important;
     left: 0 !important;
     translate: 0;
-    visibility: visible;
-    /* Over the one it has in a window, where it is shown for a moment. */
-    transition:
-      translate var(--turn) var(--ease),
-      visibility 0s !important;
+    visibility: visible !important;
+    transition: none !important;
   }
+  /* Out of the window, and not hidden: that would be to style again all there is in it, just as it starts to move. */
   .win:not([data-peek="yes"]) .win-side {
     translate: -100%;
-    visibility: hidden;
-    transition-delay: 0s, var(--turn) !important;
+  }
+  /* Its two are one over the other, as the rest. */
+  .win-turn {
+    isolation: isolate;
+  }
+  .win-turn > div {
+    background: var(--ground);
+    visibility: visible !important;
+    transition: none !important;
+    translate: none !important;
+  }
+  .win-turn > [inert] {
+    z-index: -1;
   }
   .win-list {
     --row: 44px;
@@ -251,14 +259,39 @@
   }
 }
 
-/* The phone moved the screens itself, or nothing is to move (pass.ts). */
-[data-phone][data-at-once] .win :is(.win-side, .win-turn > *) {
-  transition: none !important;
+/* What is opened from the list is out of the window while that is in front, where it is laid out and stays as it was. */
+[data-phone] .win[data-peek="yes"] > :is(.win-main, .win-settings) {
+  transform: translateX(100%);
 }
-@media (prefers-reduced-motion: reduce) {
-  [data-phone] .win :is(.win-side, .win-turn > *) {
-    transition: none !important;
-  }
+[data-phone] .win[data-peek="yes"] > .win-main:not([data-pass]) .phone-back {
+  visibility: hidden;
+}
+/* One over another, as they pass (pass.ts). */
+[data-phone] [data-pass] {
+  translate: none !important;
+  will-change: transform;
+}
+[data-phone] .win-settings[data-pass] {
+  visibility: visible !important;
+}
+[data-phone] [data-pass="under"] {
+  z-index: 5 !important;
+}
+[data-phone] [data-pass="over"] {
+  z-index: 6 !important;
+  box-shadow:
+    0 0 0 0.5px var(--line),
+    0 0 28px rgb(0 0 0 / 0.14);
+}
+[data-phone] .win-turn > [data-shown] {
+  z-index: 1;
+}
+.phone-dim {
+  position: absolute;
+  z-index: 20;
+  inset: 0;
+  background: light-dark(rgb(0 0 0 / 0.12), rgb(0 0 0 / 0.45));
+  pointer-events: none;
 }
 
 /* What is opened from it. */

@@ -109,6 +109,23 @@ const PHONE = {
       await page.waitForTimeout(600);
     });
   },
+  /** From the edge with a finger: there and back, let go of where it was, and then out. */
+  "phone: swipe": async (page) => {
+    const cdp = await page.context().newCDPSession(page);
+    const finger = async (type, x) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: x === undefined ? [] : [{ x, y: 420 }] });
+    const over = async (xs) => {
+      await finger("touchStart", 4);
+      for (const x of xs) (await finger("touchMove", x), await page.waitForTimeout(8));
+      await finger("touchEnd");
+      await page.waitForTimeout(600);
+    };
+    const out = Array.from({ length: 30 }, (_, at) => 12 + at * 10);
+    await over([...out, ...out.toReversed()]);
+    await over(out);
+    await page.locator(".win-list button[title]").nth(2).tap();
+    await page.waitForTimeout(600);
+    await cdp.detach();
+  },
   "phone: drawer": async (page) => {
     await times(2, async () => {
       await page.locator(".win-main .write-tools [aria-haspopup]").first().tap();

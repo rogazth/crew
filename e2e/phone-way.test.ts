@@ -309,7 +309,7 @@ type Moved = { css: string[]; own: string[]; length: number[] };
 async function watch(press: () => Promise<unknown>): Promise<Moved> {
   await phone.evaluate(() => {
     const moved: Moved = { css: [], own: [], length: [] };
-    const screens = ".win-side, .win-turn > *, .win-main > *, .win-settings > *";
+    const screens = ".win-side, .win-main, .win-settings, .win-turn > *, .win-main > *, .win-settings > *, .phone-dim";
     const run = ({ target, propertyName }: TransitionEvent) => {
       if ((target as Element).matches(screens)) moved.css.push(propertyName);
     };
@@ -329,26 +329,25 @@ async function watch(press: () => Promise<unknown>): Promise<Moved> {
     };
   });
   await press();
-  await phone.waitForTimeout(700);
+  await phone.waitForTimeout(900);
   return phone.evaluate(() => (window as unknown as { moved: () => Moved }).moved());
 }
-const SAFE = ["transform", "translate", "opacity", "visibility"];
 
-test("one screen gives its place to another by where it is drawn alone", async () => {
-  await inSide("Services");
-  await wayIs("list", "page place:services");
+test("one screen goes over another, which darkens, by where they are drawn alone", async () => {
   for (const [what, press] of [
+    ["the list to Services", () => inSide("Services")],
     ["into a service", () => button(names[0]!).first().tap()],
     ["back to Services", back],
+    ["back to the list", back],
+    ["to the settings", () => inSide("Settings")],
+    ["to a section", () => sections().getByRole("button", { name: "Devices", exact: true }).tap()],
+    ["back to the settings", back],
+    ["back from them", back],
   ] as const) {
     const { css, own, length } = await watch(press);
-    assert.ok(own.includes("transform") && own.includes("opacity"), `${what}: it moves, and is seen little by little: ${own.join()}`);
-    assert.deepEqual([...css, ...own].filter((one) => !SAFE.includes(one)), [], what);
-    assert.deepEqual([...new Set(length)], [320], what);
+    assert.deepEqual([css.filter((one) => one !== "visibility"), own.toSorted(), [...new Set(length)]], [[], ["opacity", "transform", "transform"], [420]], what);
+    assert.equal(await phone.locator("[data-pass], [data-copy], .phone-dim").count(), 0, `${what}: nothing is left of it`);
   }
-  const { css } = await watch(back);
-  assert.ok(css.includes("transform") || css.includes("translate"), `the list comes over it: ${css.join()}`);
-  assert.deepEqual(css.filter((one) => !SAFE.includes(one)), []);
   await wayIs("list");
 });
 
