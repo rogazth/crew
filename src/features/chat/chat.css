@@ -113,7 +113,7 @@
 .talk-view {
   min-height: 0;
   flex: 1;
-  overflow-y: auto;
+  overflow: hidden auto; /* What is wide goes sideways inside itself. */
   overscroll-behavior: contain;
   padding: 18px 28px 0;
   outline: none;
