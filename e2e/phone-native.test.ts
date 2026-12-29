@@ -59,3 +59,21 @@ test("a tap is seen, and leaves nothing lit", async () => {
   await phone.getByRole("button", { name: "Back", exact: true }).tap();
   await side().getByRole("button", { name: "Trip 24", exact: true }).waitFor();
 });
+
+test("a tap on the row at the top goes to the start of the page", async () => {
+  await side().getByRole("button", { name: "Library", exact: true }).tap();
+  const page = phone.locator(".win-main");
+  await page.getByRole("button", { name: "Back", exact: true }).waitFor();
+  const view = page.getByRole("region").first();
+  await view.waitFor();
+  // As long as one with much in it.
+  await view.evaluate((one) => {
+    (one.lastElementChild as HTMLElement).style.paddingBottom = "3000px";
+    one.scrollTop = 1200;
+  });
+  assert.equal(await view.evaluate((one) => one.scrollTop), 1200);
+  await phone.touchscreen.tap(195, 26);
+  await waitFor(() => view.evaluate((one) => one.scrollTop === 0), { message: "it is at its start" });
+  await page.getByRole("button", { name: "Back", exact: true }).tap();
+  await side().getByRole("button", { name: "Trip 24", exact: true }).waitFor();
+});

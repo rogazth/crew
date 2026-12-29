@@ -3,6 +3,7 @@ import { ON_PHONE } from "../../lib/phoneHost";
 import { startComingBack } from "./comeBack";
 import { followKeyboard } from "./keyboard";
 import { startRenewing } from "./renew";
+import { startToStart } from "./toStart";
 import { startTouches } from "./touches";
 import { startWays } from "./ways";
 import "./phone.css";
@@ -14,6 +15,7 @@ export function startPhone() {
   onMedia(PHONE, look);
   followKeyboard();
   startTouches();
+  startToStart();
   startWays();
   if (!ON_PHONE) return;
   startComingBack();
