@@ -415,7 +415,8 @@ test("a card that waits for an answer is never under them: they go over it, or t
   // Under the right side the card is not seen, and in nobody's way.
   await window.getByRole("button", { name: "Show the right side" }).click();
   await fail("Beside");
-  await isAt(overFoot, "it stands where it does");
+  // Where they stand with no card: on the foot of the chat that lies over, if there is one, a pixel lower than the one under it.
+  await isAt(async () => (await rect(".win-notices")).bottom, "it stands where it does");
   await hide.click();
   await isAt(overCard, "it is over the card once that is seen");
   await window.locator(card).getByRole("button", { name: "Deny", exact: true }).click();
