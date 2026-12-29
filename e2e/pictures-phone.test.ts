@@ -46,19 +46,24 @@ after(async () => {
 });
 
 type At = [x: number, y: number];
-const touch = (type: "touchStart" | "touchMove" | "touchEnd", ...at: At[]) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: at.map(([x, y], id) => ({ x, y, id })) });
+let clock = 0;
+/** `after`: how long after the last one it says it was, in ms, so a finger is as fast on a busy machine. Without it, when it is. */
+const touch = (type: "touchStart" | "touchMove" | "touchEnd", at: At[], after?: number) => {
+  clock = after === undefined ? Math.max(clock, Date.now()) : clock + after;
+  return cdp.send("Input.dispatchTouchEvent", { type, touchPoints: at.map(([x, y], id) => ({ x, y, id })), timestamp: clock / 1000 });
+};
 /** Fingers from some places to others, a frame at a time. They stay down unless they are `lifted`. */
 async function drag(from: At[], to: At[], { steps = 8, lifted = true } = {}) {
-  await touch("touchStart", ...from);
+  await touch("touchStart", from);
   for (let step = 1; step <= steps; step += 1) {
-    await touch("touchMove", ...from.map(([x, y], at): At => [x + ((to[at]![0] - x) * step) / steps, y + ((to[at]![1] - y) * step) / steps]));
+    await touch("touchMove", from.map(([x, y], at): At => [x + ((to[at]![0] - x) * step) / steps, y + ((to[at]![1] - y) * step) / steps]), 16);
     await phone.waitForTimeout(16);
   }
-  if (lifted) await touch("touchEnd");
+  if (lifted) await touch("touchEnd", [], 16);
 }
 const tap = async (x: number, y: number) => {
-  await touch("touchStart", [x, y]);
-  await touch("touchEnd");
+  await touch("touchStart", [[x, y]]);
+  await touch("touchEnd", []);
 };
 
 const viewer = () => phone.locator(".viewer");
@@ -97,7 +102,7 @@ test("a finger takes the picture aside, with the one beside it coming in, and le
   assert.equal(Math.round(next.x - here.x - here.width), 24);
   // A finger that rests throws nothing.
   await phone.waitForTimeout(120);
-  await touch("touchEnd");
+  await touch("touchEnd", []);
   await rests();
   await isOn("One");
 
@@ -118,7 +123,7 @@ test("a finger takes the picture aside, with the one beside it coming in, and le
   await drag([[60, 400]], [[360, 400]], { lifted: false });
   const { x } = await box(".viewer-hold");
   assert.ok(x > 40 && x < 160, `it gives ${x}`);
-  await touch("touchEnd");
+  await touch("touchEnd", []);
   await rests();
   await isOn("One");
 });
@@ -159,14 +164,14 @@ test("two fingers zoom around what is between them", async () => {
 test("lowered it closes and goes back to its place, and the chat stays", async () => {
   await drag([[200, 400]], [[200, 440]], { lifted: false });
   await phone.waitForTimeout(120);
-  await touch("touchEnd");
+  await touch("touchEnd", []);
   await rests();
   await isOn("One");
   await drag([[200, 300]], [[220, 520]], { lifted: false });
   const { y, width } = await box(".viewer-hold");
   assert.ok(y > 400 && width < 380);
   assert.ok(Number(await viewer().evaluate((one) => getComputedStyle(one, "::before").opacity)) < 0.7);
-  await touch("touchEnd");
+  await touch("touchEnd", []);
   await isGone();
   await button("Open One").waitFor();
   assert.equal(await phone.locator("img").evaluateAll((all) => all.filter((one) => (one as HTMLElement).style.visibility === "hidden").length), 0);

@@ -11,7 +11,7 @@ it("goes to the one beside it when it was dragged far enough", () => {
 });
 
 it("goes with a short quick drag, and back when it is thrown back", () => {
-  expect([aside(-40, -1), aside(40, 1)]).toEqual(["next", "before"]);
+  expect([aside(-40, -1), aside(40, 1), aside(-40, -0.5), aside(-40, -0.3)]).toEqual(["next", "before", "next", "back"]);
   expect([aside(-200, 0.6), aside(-60, 3), aside(60, -3)]).toEqual(["back", "back", "back"]);
 });
 

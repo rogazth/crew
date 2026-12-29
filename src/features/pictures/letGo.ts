@@ -1,6 +1,6 @@
 import type { Point, Size } from "./zoom";
 
-/** For how long what is let go of would go on, in ms: a quick short drag counts as a long one. */
+/** For how long what is let go of would go on, in ms. */
 const GOES_ON = 180;
 /** How much of the window it has to cross. */
 const ASIDE = 0.4;
@@ -25,8 +25,8 @@ export type Drag = {
 /** What a finger that lets go of a whole picture asks for: the next one, the one before, to close it, or nothing, and it goes back to its place. */
 export function letGo({ way, by, from, speed, stage, before, after }: Drag): "next" | "before" | "close" | "back" {
   if (way === "down") return by.y + speed.y * GOES_ON > stage.height * DOWN && by.y > 0 ? "close" : "back";
-  // Quick ones in a row: each goes one further, wherever the last one had got to.
-  if (from !== 0 && Math.abs(speed.x) > THROWN && speed.x * (by.x - from) > 0) return speed.x < 0 ? (after ? "next" : "back") : before ? "before" : "back";
+  // Thrown, it goes to the one on that side however short the way. Of quick ones in a row each goes one further, wherever the last one had got to.
+  if (Math.abs(speed.x) > THROWN && speed.x * (by.x - from) > 0) return speed.x < 0 ? (after ? "next" : "back") : before ? "before" : "back";
   const to = by.x + speed.x * GOES_ON;
   // Thrown the other way it only goes back: the one on that side is not what was coming.
   if (to < -stage.width * ASIDE && by.x < 0 && after) return "next";
