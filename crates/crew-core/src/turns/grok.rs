@@ -1085,7 +1085,7 @@ pub(crate) fn fake_grok(dir: &std::path::Path) -> (String, std::path::PathBuf) {
     let tag = uuid::Uuid::new_v4().simple().to_string();
     let log = dir.join(format!("fake-grok-{tag}.log"));
     let script = r##"#!/usr/bin/env python3
-import json, os, sys, threading, time, uuid
+import json, os, signal, sys, threading, time, uuid
 HERE = os.path.dirname(os.path.abspath(sys.argv[0]))
 TAG = os.path.basename(sys.argv[0])[len("fake-grok-"):]
 LOG = os.path.join(HERE, "fake-grok-" + TAG + ".log")
@@ -1102,6 +1102,14 @@ KEYS = ["CREW_SOCKET","CREW_TOKEN","GROK_CLAUDE_HOOKS_ENABLED","GROK_CLAUDE_MCPS
 log({"argv": sys.argv[1:], "env": {k: os.environ.get(k) for k in KEYS}})
 state = {"next": 0, "turn": None}
 answers = {}
+def term(*_):
+    # As the real one: a turn it is told to die under is said to be cancelled, then it goes.
+    turn = state["turn"]
+    if turn:
+        turn["cancelled"].set()
+        time.sleep(0.1)
+    os._exit(143)
+signal.signal(signal.SIGTERM, term)
 def update(sid, u):
     out({"method": "session/update", "params": {"sessionId": sid, "update": u}})
 def ask(method, params):

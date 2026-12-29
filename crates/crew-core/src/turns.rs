@@ -307,6 +307,9 @@ fn carries_conversation(session: &crate::session::Session) -> bool {
 pub(crate) const CARRY_ON_MAX: usize = 3;
 const CARRY_ON_WINDOW: Duration = Duration::from_secs(5 * 60);
 
+/// How long a turn that ended badly with nobody asking waits to see whether the daemon is going.
+const SHUTDOWN_BEAT: Duration = Duration::from_millis(200);
+
 /// Why a turn was cut short, the first line of the hidden message it carries on with.
 const CUT_BY_RESTART: &str = "Crew restarted while you were working, which cut your last turn short.";
 const CUT_BY_LOSS: &str = "Your process stopped while you were working, which cut your last turn short.";
@@ -3590,6 +3593,13 @@ impl TurnHost {
     fn finish_turn(&self, row: crate::session::Session, outcome: TurnOutcome, carried: Vec<String>) {
         let session_id = row.id.clone();
         let outcome = self.limited(&row, outcome);
+        if self.cut_by_shutdown(&session_id, &outcome) {
+            // Nothing of its end is told or written: the row stays `working` and its letters claimed, which
+            // is how the next start knows it (`settle_open_turns`) and carries it on (`resume_interrupted`).
+            self.transcripts.flush(&session_id);
+            tracing::info!(session_id = %session_id, "turn.left_for_restart");
+            return;
+        }
         // A loss this turn did not carry on from (a turn the CLI started by
         // itself) is not the next turn's.
         self.lost.lock().unwrap_or_else(|e| e.into_inner()).remove(&session_id);
@@ -3658,6 +3668,25 @@ impl TurnHost {
         self.watch_title(&row);
     }
 
+    /// Whether a turn ended only because the daemon is going. The signal that stops crewd reaches its CLIs
+    /// too (systemd signals the whole unit), and each ends its turn its own way: Grok says it was cancelled,
+    /// as it does for a stop of the user's, others just exit. A turn that completed, or that somebody
+    /// stopped, is over all the same.
+    fn cut_by_shutdown(&self, session_id: &str, outcome: &TurnOutcome) -> bool {
+        if !matches!(outcome, TurnOutcome::Stopped | TurnOutcome::Failed(_))
+            || self.stop_requested(session_id)
+            || self.exiting.lock().unwrap_or_else(|e| e.into_inner()).contains_key(session_id)
+        {
+            return false;
+        }
+        // The CLI may act on the signal a moment before crewd does.
+        let until = Instant::now() + SHUTDOWN_BEAT;
+        while !self.agents.closing() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(10));
+        }
+        self.agents.closing()
+    }
+
     /// The end of a turn has been told. A turn the CLI started by itself
     /// meanwhile, for the last end being told to watch.
     fn closed(&self, session_id: &str) -> Option<oneshot::Receiver<TurnOutcome>> {
@@ -3707,6 +3736,10 @@ impl TurnHost {
     ) -> Option<(crate::session::Session, TurnStart, Option<Memory>)> {
         let lost = self.lost.lock().unwrap_or_else(|e| e.into_inner()).remove(session_id);
         let unread = lost.filter(|_| matches!(outcome, TurnOutcome::Failed(_)))?;
+        // The next daemon carries it on (`cut_by_shutdown`).
+        if self.agents.closing() {
+            return None;
+        }
         if self.stop_requested(session_id) || self.exiting.lock().unwrap_or_else(|e| e.into_inner()).contains_key(session_id) {
             return None;
         }
@@ -3931,6 +3964,10 @@ impl TurnHost {
         // leaves `running` before its end drains, so one of the two sees it.
         if self.is_running(session_id) {
             return if ahead.is_some() { Err(ALREADY_RUNNING.into()) } else { Ok(false) };
+        }
+        // The daemon is going: the box keeps them for the next start (`deliver_waiting`).
+        if ahead.is_none() && self.agents.closing() {
+            return Ok(false);
         }
         let user_wrote = |letters: &[mailbox::Letter]| letters.iter().any(|letter| letter.from.kind.as_deref() == Some("user"));
         // A session whose last turn failed before reading its letters is
@@ -4548,8 +4585,26 @@ impl TurnHost {
                 self.transcripts.set_status(&row.id, "exited", None);
                 continue;
             }
+            if conversation_to_resume(&row).is_some() {
+                self.settle_read_letters(&row.id);
+            }
             self.start_again(&row, CUT_BY_RESTART);
         }
+    }
+
+    /// The letters a turn cut by a restart had begun on went back in the box with the rest (`release_unfinished`).
+    /// The conversation it carries on in has them: handed over after it, they would be its job done twice. One
+    /// the provider said nothing after may not have reached it, and stays.
+    fn settle_read_letters(&self, session_id: &str) {
+        use crew_protocol::BlockRole;
+        let waiting = mailbox::waiting(&self.store, session_id).unwrap_or_default();
+        let read: Vec<String> = self.transcripts.read(session_id, |blocks| {
+            let answered = blocks.iter().rposition(|block| !matches!(block.role, BlockRole::User | BlockRole::System));
+            let read = &blocks[..answered.unwrap_or(0)];
+            let shown = |id: &str| read.iter().any(|block| block.letter_id.as_deref() == Some(id));
+            waiting.into_iter().map(|letter| letter.id).filter(|id| shown(id)).collect()
+        });
+        let _ = mailbox::delivered(&self.store, &read);
     }
 
     /// A turn cut short for `why` carries on in its conversation; a first turn

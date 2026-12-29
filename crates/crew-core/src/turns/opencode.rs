@@ -1775,7 +1775,8 @@ PASSWORD = os.environ.get("OPENCODE_SERVER_PASSWORD", "")
 CONFIG = read(os.environ.get("OPENCODE_CONFIG", "/nonexistent"), "{}")
 lock = threading.RLock()
 subscribers = []
-sessions = {}
+# BASE.kept, when there is one, is its database: the next server has the sessions made in this one.
+sessions = {s["id"]: s for s in map(json.loads, (read(BASE + ".kept") or "").splitlines())}
 waits = {}
 state = {"migration": int(read(BASE + ".migrating", "0") or 0), "menus": set()}
 # The MCP servers, from BASE.mcp when there is one: {name, status, error?, integrationID?, mode?, completes?, connects?}.
@@ -2029,6 +2030,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/session" and method == "POST":
             s = {"id": hexid("ses_"), "created": now(), "title": (body or {}).get("title", ""), "location": (body or {}).get("location"), "model": (body or {}).get("model"), "permissions": (body or {}).get("permissions"), "instructions": {}, "env": {}, "turns": 0, "busy": None, "held": []}
             sessions[s["id"]] = s
+            if os.path.exists(BASE + ".kept"): append(BASE + ".kept", s)
             emit("session.created", {"sessionID": s["id"]})
             return self.reply(200, {"data": info(s)})
         if path in ("/api/command", "/api/skill", "/api/model"):

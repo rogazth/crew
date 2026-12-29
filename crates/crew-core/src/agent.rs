@@ -256,6 +256,11 @@ impl AgentHost {
             return Err(format!("Working directory does not exist: {cwd}"));
         }
 
+        // Launched now, it could outlive the daemon with nobody reading it.
+        if self.closing() {
+            return Err(SPAWN_CANCELLED.to_string());
+        }
+
         let (epoch, kill_all, prev) = self.begin_spawn(&session_id);
         if let Some(prev) = prev {
             let _ = terminate(&prev);

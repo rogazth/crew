@@ -1141,7 +1141,7 @@ pub fn set_order(conn: &Connection, table: &str, ids: &[String]) -> rusqlite::Re
 /// report. A bot's or the user's whose letter was still being carried goes back
 /// to idle instead: that letter is handed over again, and is the turn. So does
 /// any other session.
-fn settle_open_turns(conn: &Connection) -> rusqlite::Result<()> {
+pub(crate) fn settle_open_turns(conn: &Connection) -> rusqlite::Result<()> {
     let mut stmt = conn.prepare(
         "SELECT id, kind,
                 EXISTS (SELECT 1 FROM mailbox

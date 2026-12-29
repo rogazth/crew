@@ -8619,6 +8619,124 @@ time.sleep(600)
         assert!(!read["text"].as_str().unwrap().contains("Crew restarted mid-turn"), "{read}");
     }
 
+    /// The daemon stops with the signal reaching every CLI too, as systemd sends it, and the next one starts
+    /// on the same store: `w` as it is then.
+    fn daemon_replaced(w: World, id: &str, provider: &str, bin: String) -> World {
+        let agents = w.turns.test_agents();
+        agents.begin_shutdown();
+        let pids: Vec<u32> = agents.running().iter().filter_map(|id| agents.pid_of(id)).collect();
+        for pid in pids {
+            unsafe { libc::kill(-(pid as i32), libc::SIGTERM) };
+        }
+        crate::trace::capture::expect("turn.end", "session_id", id);
+        // Its end is told, if it is, right after that line.
+        std::thread::sleep(Duration::from_millis(300));
+        agents.kill_all();
+        w.turns.transcripts().flush_all();
+
+        let store = w.turns.store().clone();
+        // What opening the store does.
+        store.with(crate::mailbox::release_unfinished).unwrap();
+        store.with(crate::store::settle_open_turns).unwrap();
+        let transcripts = crate::transcript::TranscriptHub::new(store.clone());
+        let bridge = crate::bridge::Bridge::start(crate::test_dir::short()).expect("bridge");
+        let turns = TurnHost::new(crate::agent::AgentHost::new(), store, transcripts, bridge);
+        turns.test_agents().set_events(Arc::new(Fanout(turns.clone())));
+        turns.override_binary(provider, bin);
+        turns.override_claude_home(w.dir.join("home"));
+        let tools = Arc::new(SessionTools::new(turns.clone(), Arc::new(|_: &Session| {})));
+        turns.toolbox().register(tools.clone());
+        turns.test_bridge().set_handler(Arc::new(BridgeHost { turns: turns.clone() }));
+        World { turns, tools, ..w }
+    }
+
+    /// A subagent on `provider`, a few moments into a turn, and its CLI.
+    fn mid_turn(w: &World, parent: &Caller, provider: &str) -> (String, String) {
+        let (id, bin) = match provider {
+            "grok" | "codex" => {
+                let (id, log) = match provider {
+                    "grok" => w.grok(parent, "SLEEP 20"),
+                    _ => w.codex(parent, "SLEEP 20", None),
+                };
+                (id, log.with_extension("").to_string_lossy().into_owned())
+            }
+            "claude" => (w.claude(parent, "AGENTFG 20").0, fake_claude(&w.dir)),
+            _ => {
+                std::fs::write(format!("{}.kept", w.fake), "").expect("kept");
+                (w.start(parent, "SLEEP 20"), w.fake.clone())
+            }
+        };
+        until_tool(w, parent, &id);
+        (id, bin)
+    }
+
+    /// Whatever its CLI says as it is stopped with the daemon, a turn is not over: the next daemon carries it
+    /// on in its conversation, once, and only then does its parent hear of it.
+    fn carries_on_with_the_next_daemon(provider: &str) {
+        let w = world();
+        let parent = w.session("terminal", "shell", "full");
+        let (id, bin) = mid_turn(&w, &parent, provider);
+        let conversation = w.row(&id).provider_session_id;
+        assert!(conversation.is_some());
+        let w = daemon_replaced(w, &id, provider, bin);
+        let reports = |w: &World| crate::mailbox::waiting(w.turns.store(), parent.session_id().unwrap()).unwrap().len();
+        assert_eq!((w.row(&id).status.as_str(), reports(&w)), ("starting", 0), "{provider}: {:?}", w.blocks(&id));
+        w.turns.deliver_waiting();
+        w.turns.resume_interrupted();
+        until("its report", || reports(&w) > 0);
+        assert_eq!(w.settle(&id).status, "idle", "{provider}");
+        let blocks = w.blocks(&id);
+        assert_eq!(blocks.iter().filter(|b| b.text.starts_with("Crew restarted")).count(), 1, "{provider}: {blocks:?}");
+        assert!(!blocks.iter().any(|b| b.text == "Stopped"), "{provider}: {blocks:?}");
+        assert_eq!(w.row(&id).provider_session_id, conversation, "{provider}: another conversation");
+        assert_eq!(reports(&w), 1, "{provider}: {blocks:?}");
+        assert_eq!(w.queue(&id), [], "{provider}: its job waits to be sent again");
+        w.turns.release(&id);
+    }
+
+    #[test]
+    fn a_grok_turn_the_daemons_stop_cut_carries_on_with_the_next_one() {
+        carries_on_with_the_next_daemon("grok");
+    }
+
+    #[test]
+    fn a_codex_turn_the_daemons_stop_cut_carries_on_with_the_next_one() {
+        carries_on_with_the_next_daemon("codex");
+    }
+
+    #[test]
+    fn an_opencode_turn_the_daemons_stop_cut_carries_on_with_the_next_one() {
+        carries_on_with_the_next_daemon("opencode");
+    }
+
+    #[test]
+    fn a_claude_turn_the_daemons_stop_cut_carries_on_with_the_next_one() {
+        carries_on_with_the_next_daemon("claude");
+    }
+
+    /// A turn that completed, and one somebody stopped, before the daemon went are over: neither starts again.
+    #[test]
+    fn a_turn_that_was_over_before_the_daemon_went_is_not_carried_on() {
+        for stopped in [false, true] {
+            let w = world();
+            let parent = w.session("terminal", "shell", "full");
+            let (id, log) = w.grok(&parent, if stopped { "SLEEP 20" } else { "hello" });
+            if stopped {
+                until_tool(&w, &parent, &id);
+                w.turns.test_agents().begin_shutdown();
+                w.turns.stop(&id).expect("stop");
+            }
+            assert_eq!(w.settle(&id).status, "idle");
+            let bin = log.with_extension("").to_string_lossy().into_owned();
+            let w = daemon_replaced(w, &id, "grok", bin);
+            assert_eq!(w.row(&id).status, "idle");
+            w.turns.deliver_waiting();
+            w.turns.resume_interrupted();
+            assert!(!w.turns.is_running(&id));
+            assert_eq!(sent(&log, "session/prompt").len(), 1);
+        }
+    }
+
     /// A Claude subagent whose process is killed from outside halfway through
     /// its turn carries on in the same conversation, on a new process, told
     /// why in a hidden message: its parent gets the report, not an error, and
