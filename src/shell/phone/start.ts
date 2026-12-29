@@ -2,6 +2,7 @@ import { matches, onMedia, PHONE } from "../../lib/media";
 import { ON_PHONE } from "../../lib/phoneHost";
 import { startComingBack } from "./comeBack";
 import { followKeyboard } from "./keyboard";
+import { startLastList } from "./lastList";
 import { startRenewing } from "./renew";
 import { startToStart } from "./toStart";
 import { startTouches } from "./touches";
@@ -19,5 +20,6 @@ export function startPhone() {
   startWays();
   if (!ON_PHONE) return;
   startComingBack();
+  startLastList();
   startRenewing();
 }

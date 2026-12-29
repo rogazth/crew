@@ -12,5 +12,10 @@ export function dress(folder, name) {
   const viewport = /<meta name="viewport"[^>]*>/;
   if (!viewport.test(html)) throw new Error("index.html has no viewport to change");
   const head = `${readFileSync(join(KIT, "head.html"), "utf8").trim()}\n    <meta name="crew-release" content="${name}" />`;
-  writeFileSync(page, html.replace(viewport, () => head));
+  // Named by the release, it is kept by the phone as the rest of its code is.
+  const last = `assets/last-${name}.js`;
+  copyFileSync(join(KIT, "last.js"), join(folder, last));
+  const root = '<div id="root"></div>';
+  if (!html.includes(root)) throw new Error("index.html has no root to put the last list after");
+  writeFileSync(page, html.replace(viewport, () => head).replace(root, () => `${root}\n    <script src="/${last}"></script>`));
 }

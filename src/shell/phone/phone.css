@@ -276,6 +276,18 @@
   }
 }
 
+/* The list as it was left, over the window while that gets ready (lastList.ts). */
+#last-list {
+  position: fixed;
+  z-index: 100;
+  inset: 0;
+  background: var(--ground);
+  /* Nothing in it arrives: it was there. */
+  * {
+    transition: none;
+  }
+}
+
 /* What is opened from the list is out of the window while that is in front, where it is laid out and stays as it was. */
 [data-phone] .win[data-peek="yes"] > :is(.win-main, .win-settings) {
   transform: translateX(100%);

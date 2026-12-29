@@ -77,3 +77,18 @@ test("a tap on the row at the top goes to the start of the page", async () => {
   await page.getByRole("button", { name: "Back", exact: true }).tap();
   await side().getByRole("button", { name: "Trip 24", exact: true }).waitFor();
 });
+
+test("it opens on the list as it was left, until the real one is there", async () => {
+  await phone.addInitScript(() => {
+    addEventListener("DOMContentLoaded", () => ((window as unknown as { last?: string | null }).last = document.getElementById("last-list")?.textContent));
+  });
+  await phone.reload();
+  assert.match((await phone.evaluate(() => (window as unknown as { last?: string | null }).last)) ?? "none", /Trip 24/);
+  await waitFor(async () => (await phone.locator("#last-list").count()) === 0, { message: "the real one is in its place" });
+  await side().getByRole("button", { name: "Trip 24", exact: true }).tap();
+  await phone.locator(".win-main").getByRole("button", { name: "Back", exact: true }).waitFor();
+  // Loaded again inside of a chat, it is not over it.
+  await phone.reload();
+  await phone.locator(".win-main").getByRole("button", { name: "Back", exact: true }).waitFor();
+  assert.equal(await phone.evaluate(() => (window as unknown as { last?: string | null }).last), undefined);
+});
