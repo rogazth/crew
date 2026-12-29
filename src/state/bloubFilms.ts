@@ -25,6 +25,11 @@ const LATE_MS = 1200;
 const AT_ONCE = 4;
 /** What those that nobody waits for may take together. */
 const AT_ONCE_MS = 8;
+/**
+ * WebKit copies from a canvas the player hands its pictures to, what is on it before the last one: a bot got the face drawn before its own, or none, and kept it.
+ * There a pen has a context of its own and draws straight into it. One at a time: a page is given few of them.
+ */
+const OWN_CONTEXT = /AppleWebKit/.test(navigator.userAgent) && !/Chrom/.test(navigator.userAgent);
 /** How long the first face waits for the chats that are being opened. */
 const AFTER_CHATS_MS = 1000;
 /** Gaze look grid: 7 yaw steps × 3 pitch steps. */
@@ -348,7 +353,7 @@ async function quiet(awaited = false) {
 
 /** One at a time until it is known how long one takes, unless it is being waited for. */
 function atOnce(film: Film): number {
-  if (plain) return 1;
+  if (plain || OWN_CONTEXT) return 1;
   if (film.once && film.viewers.size) return AT_ONCE;
   return !isMeasured() ? 1 : Math.min(AT_ONCE, Math.max(1, Math.floor(AT_ONCE_MS / costs())));
 }
@@ -463,6 +468,8 @@ function penOf(coat: Face["coat"], size: number, nth: number): Pen {
   canvas.ariaHidden = "true";
   canvas.style.cssText = "position:fixed;left:0;top:0;opacity:0;pointer-events:none;z-index:-1";
   document.body.append(canvas);
+  // The player takes the context a canvas already has. These are the ones it asks for itself (bloub-core, webgl/device).
+  if (OWN_CONTEXT) canvas.getContext("webgl2", { depth: false, stencil: false, antialias: false, preserveDrawingBuffer: true });
   let resolve!: () => void;
   let reject!: (reason: Error) => void;
   const ready = new Promise<void>((done, fail) => {

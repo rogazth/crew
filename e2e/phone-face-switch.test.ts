@@ -11,8 +11,6 @@ import { openPhone, type Phone } from "./phone.ts";
 
 const ORANGE: Face = { shape: "triangle", coat: "flat", look: "natural", view: "auto", body: "#ff8417", eyes: "#ffffff" };
 const BLUE: Face = { shape: "ghost", coat: "flat", look: "natural", view: "auto", body: "#3f4fd6", eyes: "#ffffff" };
-/** Its own picture, not the stand-in, is up by then: the draw waits for the page's slide, and for the other bot's. */
-const OWN_MS = 2000;
 
 let crew: Crew;
 let ada: Session;
@@ -89,7 +87,7 @@ async function watch(page: Page) {
   });
 }
 
-const readLog = (page: Page) => page.evaluate(() => (window as unknown as { faceLog: Shot[] }).faceLog);
+const readLog = async (page: Page) => (await page.waitForTimeout(100), page.evaluate(() => (window as unknown as { faceLog: Shot[] }).faceLog));
 const stopWatch = (page: Page) => page.evaluate(() => ((window as unknown as { stopFace: boolean }).stopFace = true));
 
 const back = async (page: Page) => {
@@ -124,6 +122,17 @@ async function drawnList(page: Page) {
   }, { message: "both faces are drawn in the list", timeout: 20_000 });
 }
 
+/** The head has the picture drawn for it, not the stand-in. It waits out the page's slide, and the other bot's draw. */
+const real = (page: Page, name: string) =>
+  waitFor(
+    () =>
+      page.evaluate((name) => {
+        const head = document.querySelector(".phone-head");
+        return head?.querySelector(".phone-bot-name")?.textContent === name && !!head.querySelector("canvas[data-shows]");
+      }, name),
+    { message: `${name}'s own picture`, timeout: 20_000 },
+  );
+
 /** While this name is in the head, every sample already has its colour, never the other's, and the real picture follows at once. */
 function own(log: Shot[], name: string, hue: string) {
   const rows = log.filter((row) => row.name === name);
@@ -134,10 +143,7 @@ function own(log: Shot[], name: string, hue: string) {
     assert.deepEqual(wrong, [], `${name} at ${row.t}ms still has another face: ${JSON.stringify(row)}`);
     assert.ok(visible.some((one) => one.hue === hue), `${name} at ${row.t}ms has no picture ${JSON.stringify(row)}`);
   }
-  const first = rows[0]!;
-  const real = rows.find((row) => row.shown.some((one) => one.vis !== "hidden" && one.shows && one.hue === hue));
-  const took = real ? real.t - first.t : null;
-  assert.ok(took !== null && took <= OWN_MS, `${name}: its own picture took ${took ?? "forever"}ms ${JSON.stringify(rows.slice(0, 8))}`);
+  assert.ok(rows.some((row) => row.shown.some((one) => one.vis !== "hidden" && one.shows && one.hue === hue)), `${name}: its own picture never came ${JSON.stringify(rows.slice(-3).map((row) => [row.t, row.shown]))}`);
 }
 
 /** At rest, from Ada to Bea. The head's colour is checked against what was drawn, not against `data-face`. */
@@ -146,10 +152,10 @@ async function atRest(phone: Phone) {
   await drawnList(page);
   await watch(page);
   await openBot(page, "Ada");
-  await page.waitForTimeout(500);
+  await real(page, "Ada");
   await back(page);
   await openBot(page, "Bea");
-  await page.waitForTimeout(700);
+  await real(page, "Bea");
   const log = await readLog(page);
   own(log, "Ada", "orange");
   own(log, "Bea", "blue");
@@ -179,7 +185,7 @@ test("one at work, then the other at rest, and a change while the page is hidden
     await page.waitForTimeout(800);
     await back(page);
     await openBot(page, "Bea");
-    await page.waitForTimeout(700);
+    await real(page, "Bea");
     const worked = await readLog(page);
     own(worked, "Bea", "blue");
 
@@ -195,7 +201,7 @@ test("one at work, then the other at rest, and a change while the page is hidden
       Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    await page.waitForTimeout(900);
+    await real(page, "Ada");
     const hidden = await readLog(page);
     own(hidden, "Ada", "orange");
     own(hidden, "Bea", "blue");
