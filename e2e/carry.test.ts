@@ -199,7 +199,7 @@ test("a file carried to the other side opens there, and not where it comes from"
   const files = ["minutes.md", "totals.csv"].map((name) => path.join(papers, name));
   for (const file of files) await writeFile(file, "a,b\n");
   await sidebar().getByRole("button", { name: "Library", exact: true }).click();
-  await page("middle").getByLabel("Files to add").setInputFiles(files);
+  await page("middle").getByLabel("Files to add").first().setInputFiles(files);
   const card = (name: string) => page("middle").getByRole("button", { name: new RegExp(`^Open ${name}(, selected)?$`) });
   await card("minutes.md").waitFor();
 

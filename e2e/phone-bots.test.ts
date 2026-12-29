@@ -164,7 +164,8 @@ test("another finger, the system, or another app in front puts it back", async (
 test("a tap opens the chat, and with one behind the edge is no way back for the finger that lifted a bot", async () => {
   const { x, y } = await middle("Eve");
   await phone.touchscreen.tap(x, y);
-  const back = phone.getByRole("button", { name: "Back", exact: true });
+  // That of the screen in front: as one goes and the other comes, both are seen.
+  const back = phone.locator("button.phone-back:not([inert] *)").filter({ visible: true });
   await back.waitFor();
   await back.tap();
   await waitFor(async () => (await phone.locator(".win").getAttribute("data-peek")) === "yes", { message: "the list is back" });
