@@ -216,7 +216,7 @@
     display: none;
   }
   .win-head {
-    height: calc(var(--safe-top) + 10px) !important;
+    height: var(--safe-top) !important;
   }
   .win-first {
     height: 44px;
@@ -240,7 +240,14 @@
   .win-list {
     --row: 44px;
 
-    padding-bottom: calc(14px + var(--safe-foot));
+    display: flex;
+    flex-direction: column;
+    padding-top: 10px;
+    padding-bottom: var(--safe-foot);
+
+    > * {
+      flex: none;
+    }
   }
 }
 
@@ -261,10 +268,18 @@
     right: 0;
     border: 0;
   }
-  .win-strip,
-  .win-settings > .win-strip {
+  .win-strip {
     height: calc(var(--strip) + var(--safe-top));
     padding: var(--safe-top) 52px 0;
+  }
+  /* What goes up with the page is not seen under the clock. The way back goes with it (.phone-over). */
+  .win-settings > .win-strip {
+    height: var(--safe-top);
+    padding: 0;
+  }
+  /* Under their list nothing in them is to be reached. */
+  .win[data-peek="yes"] > .win-settings {
+    visibility: hidden;
   }
   .win-settings {
     left: 0;
@@ -288,10 +303,42 @@
     background: var(--sheet);
   }
 }
-/* Every page: a row with the way back alone, always in its place, and the title under it (kit/Page.tsx). Settings start in the list's own. */
+/* Every page: a row with the way back alone, and the title under it (kit/Page.tsx). Only the row of the main panel stays: over any other page it
+   goes up with what is under it (PhonePage.tsx). */
+.phone-over {
+  position: relative;
+  height: var(--strip);
+  flex: none;
+
+  > .phone-back {
+    top: 4px;
+  }
+}
+[role="region"] > .phone-over + * {
+  min-height: calc(100% - var(--strip));
+}
+/* Settings start in the list's own place, and this is what scrolls of it: what darkens it as it passes does not. */
+.phone-page {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  margin: var(--safe-top) -16px 0;
+  padding: 0 16px var(--safe-foot);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+
+  > .phone-over {
+    margin-inline: -16px;
+  }
+  > nav {
+    flex: none;
+  }
+}
 .phone-top {
   flex: none;
-  padding: calc(var(--strip) + var(--safe-top) + var(--page-top)) 0 12px;
+  padding-bottom: 12px;
 }
 /* A chat has its name in the row: it opens what there is to do with it. */
 .phone-head {
@@ -325,7 +372,6 @@
 }
 .phone-back {
   left: 6px;
-  z-index: 9; /* over the list of the settings, which is the sidebar shown over the window (8) */
 }
 .phone-new {
   right: 6px;

@@ -3,7 +3,7 @@ import { Button } from "../../kit/Button";
 import { Empty } from "../../kit/Empty";
 import { Icon } from "../../kit/Icon";
 import { fontsNow, onFonts } from "../../kit/textWidth";
-import { showAt, useRows } from "../../kit/useRows";
+import { overList, scrollerOf, showAt, useRows } from "../../kit/useRows";
 import { firstOf, isBare, rowsIn, type SearchRow } from "../../lib/searchRows";
 import { ALL, changeLook, downOf, HERE, isSettled, isShort, keepDown, lookFor, lookOf, moreMessages, searchAgain, useSearch, useSeveralWorkspaces } from "../../state/search";
 import type { TabSide } from "../../state/tabs";
@@ -55,15 +55,16 @@ export function Results({ workspaceId, side, Mark, field }: ResultsProps) {
   useLayoutEffect(() => {
     const before = laid.current;
     laid.current = { wide, tops };
-    const view = box.current!;
+    const view = scrollerOf(box.current!);
     if (before.wide === wide || before.tops.length !== tops.length || view.scrollTop === 0) return;
-    const first = before.tops.findLastIndex((top) => top <= view.scrollTop);
+    const down = view.scrollTop - overList(box.current!);
+    const first = before.tops.findLastIndex((top) => top <= down);
     if (first >= 0) view.scrollTop += tops[first]! - before.tops[first]!;
   });
   const id = `search-${side}`;
 
   useEffect(() => {
-    const view = box.current!;
+    const view = scrollerOf(box.current!);
     const keep = () => keepDown(workspaceId, view.scrollTop);
     view.addEventListener("scroll", keep, { passive: true });
     return () => view.removeEventListener("scroll", keep);
@@ -74,7 +75,7 @@ export function Results({ workspaceId, side, Mark, field }: ResultsProps) {
   useEffect(() => {
     if (seen.current.nth === nth && seen.current.kind === kind) return;
     seen.current = { nth, kind };
-    box.current!.scrollTop = 0;
+    scrollerOf(box.current!).scrollTop = 0;
   }, [nth, kind]);
 
   // Messages are the end of the list only when they are all there is in it.

@@ -1,7 +1,9 @@
 import { useEffect, useRef, type ReactNode } from "react";
+import { PHONE } from "../lib/media";
+import { useMedia } from "./useMedia";
 
 type EditFootProps = {
-  /** While the form goes on below the window, it stays at the window's end. */
+  /** While the form goes on below the window, it stays at the window's end. On a phone nothing does: it is where the form ends. */
   stays: boolean;
   /** Why it could not be saved, or what saving it left to do. */
   problem: string | undefined;
@@ -15,17 +17,20 @@ type EditFootProps = {
  *  light around one. */
 export function EditFoot({ stays, problem, notice, asking, children }: EditFootProps) {
   const foot = useRef<HTMLDivElement>(null);
+  const phone = useMedia(PHONE);
   const said = problem ?? notice;
-  // Below the window it is never; the person may have gone past it, down to what is under the form.
+  // The person may have gone past it, down to what is under the form, or on a phone not be there yet.
   useEffect(() => {
     const at = foot.current!;
     const view = at.closest("[role=region]");
-    if ((asking || problem) && view && at.getBoundingClientRect().top < view.getBoundingClientRect().top) at.scrollIntoView({ block: "center" });
+    if (!(asking || problem) || !view) return;
+    const [{ top }, seen] = [at.getBoundingClientRect(), view.getBoundingClientRect()];
+    if (top < seen.top || top > seen.bottom) at.scrollIntoView({ block: "center" });
   }, [asking, problem]);
   return (
     <div
       ref={foot}
-      data-foot={stays ? "" : undefined}
+      data-foot={stays && !phone ? "" : undefined}
       className="pointer-events-none -mx-1.5 px-1.5 pt-4 data-foot:sticky data-foot:bottom-0 data-foot:z-1 data-foot:-mb-4 data-foot:bg-linear-to-b data-foot:from-transparent data-foot:to-(--surface) data-foot:to-[20px] data-foot:pb-4"
     >
       {/* What is said is beside the buttons, or under them where there is little room: they stay where they were pressed. */}

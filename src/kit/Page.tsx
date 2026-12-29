@@ -3,6 +3,7 @@ import { Icon } from "./Icon";
 import { IconButton } from "./IconButton";
 import { InDialog } from "./inDialog";
 import { PHONE } from "../lib/media";
+import { OverPage } from "./overPage";
 import { sayCut } from "./sayCut";
 import { useLanding } from "./useLanding";
 import { useLeft } from "./useLeft";
@@ -26,18 +27,23 @@ export function Page({ label, of, lands = false, children }: { label: string; of
   const page = useLanding<HTMLDivElement>(lands);
   useLeft(page, of);
   const within = useContext(InDialog);
+  const over = useContext(OverPage);
   return (
     <div ref={page} data-first={within || undefined} role="region" aria-label={label} tabIndex={-1} className={`outline-none @container min-h-0 flex-1 overflow-y-auto has-data-foot:scroll-pb-22 ${within ? "[scrollbar-width:none]" : GUTTER}`}>
+      {!within && over}
       <div className={`relative min-h-full ${within ? `pb-6 ${WITHIN}` : `pb-16 ${COLUMN}`}`}>{children}</div>
     </div>
   );
 }
 
-/** A page whose list is long: it scrolls by itself (kit/lines.css, in the same column), and the `top` stays. */
+/** A page whose list is long: it scrolls by itself (kit/lines.css, in the same column), and the `top` stays. On a phone nothing does: all of it
+ *  scrolls (`data-scrolls`, which useRows.ts knows). */
 export function ListedPage({ label, top, children, ...rest }: { label?: string; top: ReactNode } & Omit<ComponentProps<"div">, "aria-label" | "className">) {
+  const phone = useMedia(PHONE);
   return (
     <div
       {...(label && { role: "region", "aria-label": label })}
+      data-scrolls={phone || undefined}
       className="@container flex min-h-0 w-full flex-1 flex-col [--column-width:var(--page-column,1158px)] [--inset:8px] @min-[560px]:[--inset:24px]"
       {...rest}
     >

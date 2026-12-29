@@ -8,7 +8,7 @@ import { Icon } from "../../kit/Icon";
 import { IconButton } from "../../kit/IconButton";
 import { MenuPopup } from "../../kit/Menu";
 import { Thing } from "../../kit/Thing";
-import { showRow, useLineHeight, useRows } from "../../kit/useRows";
+import { scrollerOf, showRow, useLineHeight, useRows } from "../../kit/useRows";
 import { Waiting } from "../../kit/Waiting";
 import { fileKey } from "../../lib/filePlace";
 import { folderOf } from "../../lib/paths";
@@ -84,7 +84,7 @@ export function Tree({ workspaceId, side, root }: { workspaceId: string; side: T
   // A folder asked for at the first level is named in the first row, wherever the tree was.
   const atTop = naming?.path === null && naming.holder === base;
   useLayoutEffect(() => {
-    if (atTop) box.current!.scrollTop = 0;
+    if (atTop) scrollerOf(box.current!).scrollTop = 0;
   }, [atTop]);
   const typed = useRef({ text: "", when: 0 });
 
@@ -96,7 +96,7 @@ export function Tree({ workspaceId, side, root }: { workspaceId: string; side: T
     if (on >= 0) showRow(box.current!, on, high);
   }, [shown, on, high]);
   useEffect(() => {
-    const view = box.current!;
+    const view = scrollerOf(box.current!);
     const { envId, path } = root;
     const keep = () => keepDownIn({ envId, path }, view.scrollTop);
     view.addEventListener("scroll", keep, { passive: true });
@@ -179,7 +179,7 @@ export function Tree({ workspaceId, side, root }: { workspaceId: string; side: T
     }
     if (keyToPick(event, list, paths, { from: null, to: null })) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
-    const move = treeMove(event.key, rows, on, Math.floor(box.current!.clientHeight / high) - 1);
+    const move = treeMove(event.key, rows, on, Math.floor(scrollerOf(box.current!).clientHeight / high) - 1);
     if (move) unpick(list);
     if (move && "go" in move) go(move.go);
     else if (move) openFolder(root, rows[move.turn]!.entry.path, move.open);

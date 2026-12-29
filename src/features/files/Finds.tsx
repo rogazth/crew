@@ -3,7 +3,7 @@ import { Button } from "../../kit/Button";
 import { Empty } from "../../kit/Empty";
 import { FoundFile, FoundHead, FoundLine, FoundRow } from "../../kit/FoundRows";
 import { Icon } from "../../kit/Icon";
-import { roomOver, showAt, topsOf, useLineHeight, useRows } from "../../kit/useRows";
+import { roomOver, scrollerOf, showAt, topsOf, useLineHeight, useRows } from "../../kit/useRows";
 import { findFiles } from "../../lib/fileFind";
 import { fileKey } from "../../lib/filePlace";
 import { sameMatching, type Matching } from "../../lib/matching";
@@ -76,7 +76,7 @@ export function Finds({ id, workspaceId, side, root, query, matching, field }: F
     if (sideOf(sidesOf(useTabs.getState(), workspaceId), filesTab().key)) lefts.set(of, { workspaceId, query, matching, found, lit, down });
   });
   useLayoutEffect(() => {
-    const view = box.current!;
+    const view = scrollerOf(box.current!);
     return () => keep(view.scrollTop);
   }, []);
 

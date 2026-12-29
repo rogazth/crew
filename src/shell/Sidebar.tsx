@@ -7,6 +7,7 @@ import { Icon } from "../kit/Icon";
 import { IconButton } from "../kit/IconButton";
 import { Row } from "../kit/Row";
 import { Thing } from "../kit/Thing";
+import { useMedia } from "../kit/useMedia";
 import { endPeek } from "../state/frame";
 import { usePlacesIn } from "../state/machineCan";
 import { matches, PHONE } from "../lib/media";
@@ -24,15 +25,42 @@ import { WorkspaceMenu } from "./WorkspaceMenu";
 /** Its page is on its way before the press ends. */
 const getSettings = () => void sectionOf(null).page.get().catch(() => {});
 
-/** The workspace, its places, and who works in it. */
+/** The workspace, its places, and who works in it. On a phone all of it is one list: nothing of it stays as it scrolls. */
 export function Sidebar({ workspaceId }: { workspaceId: string | null }) {
+  const phone = useMedia(PHONE);
+  const top = <Top workspaceId={workspaceId} />;
+  const foot = <Foot workspaceId={workspaceId} />;
   return (
     <>
       <div className="win-head" />
+      {!phone && top}
+      {workspaceId ? (
+        // On a phone the menu another workspace is picked from is in it.
+        <SessionList key={phone ? "" : workspaceId} workspaceId={workspaceId} {...(phone && { top, foot })} />
+      ) : (
+        phone && (
+          <div className="win-list">
+            {top}
+            {foot}
+          </div>
+        )
+      )}
+      {!phone && foot}
+    </>
+  );
+}
+
+function Top({ workspaceId }: { workspaceId: string | null }) {
+  const phone = useMedia(PHONE);
+  return (
+    <>
       <div className="flex flex-none flex-col gap-3 pb-3">
         <div className="win-first flex h-7 items-center justify-between gap-1.5">
           <WorkspaceMenu />
-          <IconButton icon="workspace-settings" label="Workspace settings" disabled={!workspaceId} onClick={openWorkspaceSettings} />
+          <div className="flex flex-none items-center">
+            <IconButton icon="workspace-settings" label="Workspace settings" disabled={!workspaceId} onClick={openWorkspaceSettings} />
+            {phone && <OfApp />}
+          </div>
         </div>
         <div className="flex gap-1.5">
           <button
@@ -51,24 +79,36 @@ export function Sidebar({ workspaceId }: { workspaceId: string | null }) {
           <AddMenu />
         </div>
       </div>
-      {workspaceId && (
-        <>
-          <Places workspaceId={workspaceId} />
-          <SessionList key={workspaceId} workspaceId={workspaceId} />
-        </>
-      )}
-      <div className="mt-auto flex flex-none flex-col pt-1.5 pb-(--side-r)">
-        <BrowserMark />
-        <UpdateNotice />
-        <div className="flex flex-wrap items-end justify-end py-px">
-          {workspaceId && <UsageButton workspaceId={workspaceId} />}
+      {workspaceId && <Places workspaceId={workspaceId} />}
+    </>
+  );
+}
+
+function Foot({ workspaceId }: { workspaceId: string | null }) {
+  const phone = useMedia(PHONE);
+  return (
+    <div className="mt-auto flex flex-none flex-col pt-1.5 pb-(--side-r)">
+      <BrowserMark />
+      <UpdateNotice />
+      <div className="flex flex-wrap items-end justify-end py-px">
+        {workspaceId && <UsageButton workspaceId={workspaceId} />}
+        {!phone && (
           <div className="flex h-8 flex-none items-center">
-            {/* Where Settings have a page for it, it is there. */}
-            {!DESIGNS && <AppearancePopover />}
-            <IconButton icon="settings" label="Settings" onPointerEnter={getSettings} onClick={() => openSettings()} />
+            <OfApp />
           </div>
-        </div>
+        )}
       </div>
+    </div>
+  );
+}
+
+/** What is of the app itself. On a phone it is at the list's start: its end may be a long way down. */
+function OfApp() {
+  return (
+    <>
+      {/* Where Settings have a page for it, it is there. */}
+      {!DESIGNS && <AppearancePopover />}
+      <IconButton icon="settings" label="Settings" onPointerEnter={getSettings} onClick={() => openSettings()} />
     </>
   );
 }

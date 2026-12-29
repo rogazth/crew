@@ -49,7 +49,7 @@ export default function Shortcuts() {
         )}
       </PageHead>
       {/* It stays over the list, and a little past its sides, for the light of what is under it. */}
-      <div className="sticky top-0 z-2 -mx-3 mt-4 flex flex-none bg-(--surface) px-3 pt-3 pb-3">
+      <div className="sticky top-0 z-2 [[data-phone]_&]:static -mx-3 mt-4 flex flex-none bg-(--surface) px-3 pt-3 pb-3">
         <SearchField
           small
           aria-label="Search shortcuts"

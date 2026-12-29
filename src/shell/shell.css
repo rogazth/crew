@@ -884,7 +884,7 @@
   mask-image: linear-gradient(transparent 6px, #000 16px, #000 calc(100% - 14px), transparent);
 }
 /* Rows out of sight are not laid out or painted. */
-.win-list button {
+.win-list section button {
   contain-intrinsic-size: auto 30px;
   content-visibility: auto;
 }

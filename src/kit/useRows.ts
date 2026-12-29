@@ -8,19 +8,26 @@ export const useLineHeight = () => (useMedia(PHONE) ? 44 : 28);
 /** How many more than fit are drawn on each side. */
 const MORE = 12;
 
+/** What scrolls a list: itself, or on a phone the page it is in (ListedPage). */
+export const scrollerOf = (list: HTMLElement): HTMLElement => list.closest<HTMLElement>("[data-scrolls]") ?? list;
+/** How far down its scroller the list starts. */
+export const overList = (list: HTMLElement) => (scrollerOf(list) === list ? 0 : list.offsetTop);
+
 /**
- * Which rows of a long list are drawn: those in sight and a few more. Every row is `height` high, and `watch` is the ref of what scrolls. `start`: how
+ * Which rows of a long list are drawn: those in sight and a few more. Every row is `height` high, and `watch` is the ref of the list. `start`: how
  * far down it is when it first shows. `tops`: where each one is, when there is room between some of them. It is drawn again only when it has moved by
  * a few rows.
  */
 export function useRows(count: number, height: number, start = 0, tops?: readonly number[]) {
   const [seen, setSeen] = useState({ first: Math.floor(start / height), fit: 40 });
   const [down] = useState(start);
-  const watch: RefCallback<HTMLElement> = (box) => {
-    if (!box) return;
-    if (down) box.scrollTop = down;
+  const watch: RefCallback<HTMLElement> = (list) => {
+    if (!list) return;
+    const box = scrollerOf(list);
+    // With what is over it in the same scroll, it does not go from under a field that is being typed in.
+    if (box === list ? down : !box.contains(document.activeElement)) box.scrollTop = down;
     const read = () => {
-      const first = Math.floor(box.scrollTop / height);
+      const first = Math.max(0, Math.floor((box.scrollTop - overList(list)) / height));
       const fit = Math.ceil(box.clientHeight / height) + 1;
       setSeen((held) => (Math.abs(first - held.first) < MORE / 2 && fit === held.fit ? held : { first, fit }));
     };
@@ -59,9 +66,11 @@ function rowAt(tops: readonly number[], down: number): number {
 }
 
 /** Scrolls as little as it takes for a row to be in sight, or puts it in the middle when it was far. */
-export const showRow = (box: HTMLElement, row: number, height: number) => showAt(box, row * height, height);
+export const showRow = (list: HTMLElement, row: number, height: number) => showAt(list, row * height, height);
 
-export function showAt(box: HTMLElement, top: number, height: number) {
+export function showAt(list: HTMLElement, at: number, height: number) {
+  const box = scrollerOf(list);
+  const top = at + overList(list);
   const [start, end] = [box.scrollTop, box.scrollTop + box.clientHeight];
   if (top >= start && top + height <= end) return;
   const far = top < start - box.clientHeight || top > end + box.clientHeight;

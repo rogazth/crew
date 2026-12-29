@@ -12,6 +12,20 @@
 [data-phone] .lines {
   --row: 44px; /* as useLineHeight says */
 }
+/* A page that scrolls whole, with its list in it (kit/Page.tsx). */
+[data-scrolls] {
+  position: relative;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+
+  > .lines {
+    flex: 1 0 auto;
+    overflow: visible;
+    mask: none;
+    animation: none;
+  }
+}
 /* The list scrolls from anywhere on its page, and its rows are in the page's column. */
 .lines-in {
   position: relative;

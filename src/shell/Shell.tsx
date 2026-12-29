@@ -7,6 +7,7 @@ import { openNewWorkspace } from "../features/workspace/new/open";
 import { WorkspaceSection, WorkspaceSections } from "../features/workspace/settings/onPhone";
 import { Boundary, FailedPlace } from "../kit/Failed";
 import { IconButton } from "../kit/IconButton";
+import { OverPage } from "../kit/overPage";
 import { crewHost } from "../lib/host";
 import { closeOver, leavePeek, startPeek, toggleSidebar, useFrame } from "../state/frame";
 import { useMedia } from "../kit/useMedia";
@@ -26,6 +27,7 @@ import { Notices } from "./Notices";
 import { Pages } from "./Pages";
 import { Panel } from "./Panel";
 import { PhoneBack } from "./phone/PhoneBack";
+import { PhoneOver, PhonePage } from "./phone/PhonePage";
 import { PLACE } from "./places";
 import { SessionMark } from "./SessionMark";
 import { Sidebar } from "./Sidebar";
@@ -85,6 +87,11 @@ export function Shell() {
   // Open or closed is the person's, whatever tab is open. Only a window with no workspace has no panel.
   const panelAt = !workspaceId ? "off" : tight ? (panelOver ? "over" : "off") : panel ? "on" : "off";
   const seen = sideOn || peek === "yes";
+  const sideSettings = (
+    <Suspense fallback={!phone && <div className="win-head" />}>
+      {ofWorkspace ? <WorkspaceSections shared={FOR_WORKSPACE} /> : <SettingsSide />}
+    </Suspense>
+  );
 
   return (
     <div
@@ -110,10 +117,8 @@ export function Shell() {
             </Boundary>
           </div>
           <div inert={!inSettings}>
-            <Boundary what="side:app" fallback={(retry) => <SideFailed onRetry={retry} />}>
-              <Suspense fallback={<div className="win-head" />}>
-                {ofWorkspace ? <WorkspaceSections shared={FOR_WORKSPACE} /> : <SettingsSide />}
-              </Suspense>
+            <Boundary what="side:app" fallback={(retry) => (phone ? <PhonePage open><FailedPlace title="Could not show Settings" onRetry={retry} /></PhonePage> : <SideFailed onRetry={retry} />)}>
+              {phone ? <PhonePage open={inSettings}>{sideSettings}</PhonePage> : sideSettings}
             </Boundary>
           </div>
         </div>
@@ -122,7 +127,9 @@ export function Shell() {
         {workspaceId && !phone && <Panel workspaceId={workspaceId} />}
       </aside>
       <Sheet open={inSettings}>
-        {inSettings && (ofWorkspace ? <WorkspaceSection shared={FOR_WORKSPACE} /> : <SettingsPage alone={!sideOn && !phone} />)}
+        <OverPage value={phone && <PhoneOver />}>
+          {inSettings && (ofWorkspace ? <WorkspaceSection shared={FOR_WORKSPACE} /> : <SettingsPage alone={!sideOn && !phone} />)}
+        </OverPage>
       </Sheet>
       <span aria-hidden className="win-cap" data-of="side" />
       <span aria-hidden className="win-cap" data-of="panel" />
@@ -140,7 +147,7 @@ export function Shell() {
       {sideOn && <Grip of="side" />}
       {panelAt === "on" && !inSettings && <Grip of="panel" />}
       {phone ? (
-        (!seen || inSettings) && <PhoneBack />
+        !seen && !inSettings && <PhoneBack />
       ) : (
         <span className="win-switch" data-of="side">
           <IconButton icon="sidebar" label={sideOn ? "Hide sidebar" : "Show sidebar"} onClick={() => toggleSidebar(narrow)} />
