@@ -20,6 +20,8 @@ vi.mock("./sessions", async () => ({
   onSessionsGone: () => {},
   useSessions: (await import("zustand")).create(() => ({ rows: { s: { id: "s", name: "Me", workspaceId: "w" }, b: { id: "b", name: "Lead", workspaceId: "w" }, x: { id: "x", name: "Far", workspaceId: "other" } } })),
 }));
+const wroteTo = vi.hoisted(() => vi.fn());
+vi.mock("./browserNos", () => ({ wroteTo }));
 vi.mock("./transcripts", () => ({ showEnd: () => {}, chatOf: () => ({ rows: [], row: new Map(), blocks: new Map() }) }));
 
 const { hasLanded, lastSent, openChatDraft, say, send, sendAgain, useComposing, watchLetters, writeAgain } = await import("./composer");
@@ -35,6 +37,7 @@ const down = Object.assign(new Error("That machine is off"), { name: "EnvDown" }
 beforeEach(() => {
   vi.useFakeTimers();
   Object.assign(fake, { answer: [], started: [] });
+  wroteTo.mockClear();
   useDrafts.setState({}, true);
 });
 
@@ -91,7 +94,9 @@ describe("sending", () => {
     await vi.advanceTimersByTimeAsync(10);
     expect(draft().out[0]!.problem).toBe("No room");
     fake.answer = [() => Promise.reject(new Error("Still none"))];
+    expect(wroteTo.mock.calls).toEqual([["s"]]);
     sendAgain("s", draft().out[0]!);
+    expect(wroteTo.mock.calls).toEqual([["s"], ["s"]]);
     expect(draft().out[0]!.problem).toBeNull();
     await vi.advanceTimersByTimeAsync(10);
     expect(draft().out[0]!.problem).toBe("Still none");
@@ -112,6 +117,8 @@ describe("a window that comes back", () => {
     void openChatDraft("s");
     await vi.advanceTimersByTimeAsync(10);
     expect(fake.started.map(({ nonce, text }) => [nonce, text])).toEqual([["n1", "look"]]);
+    // Nobody wrote it now: what they said no to since stands.
+    expect(wroteTo).not.toHaveBeenCalled();
     // One from long ago waits to be told.
     expect(draft()).toMatchObject({ text: "half", out: [{ nonce: "n1", taken: true }, { nonce: "n2", problem: expect.any(String) }] });
   });

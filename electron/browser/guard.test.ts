@@ -108,9 +108,11 @@ describe("a no", () => {
       for (const by of [chief.by, caller("child2", { parents: ["head"] }), caller("head")]) expect(await send("browser_snapshot", { by })).toBe(DECLINED);
     }
     expect(asks()).toEqual([]);
-    guard.wrote(new Set(["other"]));
+    guard.wrote("local", new Set(["other"]));
+    // Another machine may call its own sessions what it likes.
+    guard.wrote("devbox", new Set(["head"]));
     expect(await send("browser_snapshot", chief)).toBe(DECLINED);
-    guard.wrote(new Set(["head"]));
+    guard.wrote("local", new Set(["head"]));
     expect(guard.say().nos).toEqual([]);
     expect((await asked("allow", "browser_snapshot", chief)).came).toBe("runs");
   });
@@ -125,6 +127,18 @@ describe("a no", () => {
     guard.lost("devbox");
     page.url = "https://other.example/";
     expect((await asked("allow", "browser_snapshot", chief)).came).toBe("runs");
+  });
+
+  it("to a site is one to it with a sign-in too, and however its name is written", async () => {
+    const { guard, send, asked } = setup();
+    const open = (url: string, more: object = {}) => ({ tab: "browser:new", args: { url, ...more } });
+    const signedIn = { cookies: [{ name: "a", value: "b", host: "mail.example" }] };
+    expect((await asked("deny", "open_tab", open("https://mail.example/"))).came).toBe(DECLINED);
+    for (const sent of [open("https://mail.example/", signedIn), open("https://mail.example./"), open("https://www.mail.example./", signedIn)]) expect(await send("open_tab", sent)).toBe(DECLINED);
+    guard.wrote("local", new Set(["s1"]));
+    // To the sign-in alone, the site may still be asked for.
+    expect((await asked("deny", "open_tab", open("https://mail.example/", signedIn))).came).toBe(DECLINED);
+    expect((await asked("allow", "open_tab", open("https://mail.example/"))).came).toBe("runs");
   });
 
   it("to what a crewd asked is one to main too", async () => {
@@ -250,7 +264,7 @@ describe("a page the person is in", () => {
     guard.leases("local", []);
     expect((await asked("deny", "browser_snapshot")).ask.why).toBe("used");
     vi.advanceTimersByTime(1000);
-    guard.wrote(new Set(["s1"]));
+    guard.wrote("local", new Set(["s1"]));
     expect((await asked("allow", "browser_snapshot")).ask.why).toBe("used");
     expect(await send("browser_click")).toBe("runs");
     expect(told).toContain("local browser_tab_take_control");

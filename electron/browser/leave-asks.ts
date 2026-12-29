@@ -4,7 +4,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import type { LeaveAnswer, LeaveAsk, LeaveNo } from "../../src/lib/browser/bridge";
+import { answersToo, type LeaveAnswer, type LeaveAsk, type LeaveNo } from "../../src/lib/browser/bridge";
 
 /** What came of it. `later`: nobody answered while the call could wait; the card stays. `unknown`: the window has no such session. */
 export type Asked = LeaveAnswer | "unknown" | "later";
@@ -39,7 +39,8 @@ export function createAsks(changed: () => void, now: () => number = Date.now) {
     nos: (): LeaveNo[] => [...refused.values()].map(({ no }) => no),
     /** Waits for the person as long as the call may. `kin`: the session and whoever started it, the nearest first. `signal`: its crewd took the call back. `stays`: its card is there for the next call, once this one gave up. */
     ask: (asking: Asking, kin: readonly string[], waitMs: number, signal: AbortSignal, stays = true): Promise<Asked> => {
-      if (refused.has(JSON.stringify(noOf(asking, kin)))) return Promise.resolve("deny");
+      const mineNo = noOf(asking, kin);
+      if ([...refused.values()].some(({ no }) => answersToo(no, mineNo))) return Promise.resolve("deny");
       const key = keyOf(asking);
       let entry = [...open.values()].find((one) => one.key === key);
       if (!entry) {
@@ -79,7 +80,7 @@ export function createAsks(changed: () => void, now: () => number = Date.now) {
       const no = noOf(entry.ask, entry.kin);
       refuse(no, entry.kin);
       // Others of the same chat may wait for the same.
-      for (const other of [...open.values()]) if (JSON.stringify(noOf(other.ask, other.kin)) === JSON.stringify(no)) close(other, "deny");
+      for (const other of [...open.values()]) if (answersToo(no, noOf(other.ask, other.kin))) close(other, "deny");
       return true;
     },
     /** The person said no to what a crewd asked. */
@@ -87,9 +88,9 @@ export function createAsks(changed: () => void, now: () => number = Date.now) {
       refuse(noOf(no, kin), kin);
       changed();
     },
-    /** The person wrote to these: what they said no to there may be asked again. */
-    wrote: (sessions: ReadonlySet<string>) => {
-      for (const [key, { kin }] of refused) if (kin.some((id) => sessions.has(id))) refused.delete(key);
+    /** The person wrote to these, of that machine: what they said no to there may be asked again. */
+    wrote: (machine: string, sessions: ReadonlySet<string>) => {
+      for (const [key, { no, kin }] of refused) if (no.machine === machine && kin.some((id) => sessions.has(id))) refused.delete(key);
       changed();
     },
     /** Nobody asks these any more: their sessions were stopped, or their turns ended. */

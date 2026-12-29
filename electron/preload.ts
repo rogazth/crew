@@ -146,7 +146,7 @@ contextBridge.exposeInMainWorld("crewHost", {
     onAgents: (cb: (say: AgentsSay) => void) => listen(CHANNELS.agents, cb),
     allow: (given: GivenLeave) => ipcRenderer.invoke(CHANNELS.allow, given),
     refuse: (no: RefusedLeave) => ipcRenderer.invoke(CHANNELS.refuse, no),
-    wrote: (sessions: string[]) => ipcRenderer.send(CHANNELS.wrote, sessions),
+    wrote: (machine: string, sessions: string[]) => ipcRenderer.send(CHANNELS.wrote, machine, sessions),
     answerLeave: (id: string, answer: LeaveAnswer | "unknown") => ipcRenderer.invoke(CHANNELS.answerLeave, id, answer),
     revoke: (machine: string, sessionId: string) => ipcRenderer.invoke(CHANNELS.revoke, machine, sessionId),
     forgetLeave: (machine: string, sessionId: string) => ipcRenderer.invoke(CHANNELS.forgetLeave, machine, sessionId),

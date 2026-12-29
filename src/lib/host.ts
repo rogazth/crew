@@ -203,8 +203,8 @@ export type BrowserHost = {
   allow?(given: GivenLeave): Promise<boolean>;
   /** They said no to it: it is not asked again until they write in that chat. */
   refuse?(no: RefusedLeave): Promise<void>;
-  /** They wrote to these sessions. */
-  wrote?(sessions: string[]): void;
+  /** They wrote to these sessions of a machine. */
+  wrote?(machine: string, sessions: string[]): void;
   /** What they said to what main asked. */
   answerLeave?(id: string, answer: LeaveAnswer | "unknown"): Promise<boolean>;
   /** They take a session's leave back: it stops everywhere. */

@@ -32,7 +32,7 @@ export type Agent = {
 };
 
 /** What main hears when the person writes in a chat: what they said no to there may be asked again. */
-export const wroteIn = (crew: Crew, { session }: Agent) => crew.window.evaluate((id) => window.crewHost!.browser!.wrote!([id]), session.id);
+export const wroteIn = (crew: Crew, { session }: Agent) => crew.window.evaluate((id) => window.crewHost!.browser!.wrote!("local", [id]), session.id);
 
 let made = 0;
 let scripts = 0;
@@ -127,7 +127,7 @@ export async function agentAtWork(crew: Crew, { name = `Agent ${made + 1}`, kind
       await end();
       await waitFor(async () => !["starting", "working"].includes((await status())!), { message: `${name} is done` });
       if (free.has(crew)) await letIn(crew, mine);
-      await crew.window.evaluate((id) => window.crewHost!.browser!.wrote!([id]), session.id);
+      await crew.window.evaluate(([on, id]) => window.crewHost!.browser!.wrote!(on, [id]), [machine, session.id] as const);
       await work();
     },
   };

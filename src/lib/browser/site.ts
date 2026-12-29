@@ -8,7 +8,10 @@ export function siteOf(url: string): string | null {
   const inner = url.startsWith("blob:") ? url.slice("blob:".length) : url;
   if (!URL.canParse(inner)) return null;
   const parsed = new URL(inner);
-  return parsed.protocol === "http:" || parsed.protocol === "https:" ? hostLabel(parsed) : null;
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+  // `mail.example.` is `mail.example`, and not another site to be asked about.
+  parsed.hostname = parsed.hostname.replace(/\.$/, "");
+  return hostLabel(parsed);
 }
 
 /** Where a document is, and the origin its scripts have: `about:blank` has that of whoever opened it, and one its server shut in a box has none. */

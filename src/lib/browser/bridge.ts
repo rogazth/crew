@@ -78,7 +78,7 @@ export const CHANNELS = {
   allow: "browser:allow",
   /** window → main: the person said no to what a crewd asked (a `RefusedLeave`). */
   refuse: "browser:refuse",
-  /** window → main: the person wrote to these sessions, so a no they had may be asked again. */
+  /** window → main: the person wrote to these sessions of a machine, so a no they had may be asked again. */
   wrote: "browser:wrote",
   /** window → main: what the person pressed on a card main raised. */
   answerLeave: "browser:answer-leave",
@@ -208,6 +208,9 @@ export const LEAVE_MOST_MS = 2 * 60 * 60_000;
 export const LEAVE_LASTS = "30 minutes after its last use, 2 hours at most";
 /** What the person said no to, which is not asked again until they write in `chat`, that of whoever started the session. `tab`: only for a page (`used`). */
 export type LeaveNo = Pick<LeaveAsk, "machine" | "workspaceId" | "site" | "tab" | "why" | "signsIn"> & { chat: string };
+/** Whether a no answers what is asked as well. One to a site is also to going there with a sign-in; one to the sign-in leaves the site to be asked. */
+export const answersToo = (no: LeaveNo, asked: LeaveNo): boolean =>
+  no.machine === asked.machine && no.chat === asked.chat && no.workspaceId === asked.workspaceId && no.site === asked.site && no.tab === asked.tab && no.why === asked.why && (!no.signsIn || asked.signsIn);
 /** The person's no to what a crewd asked. `kin`: the session and whoever started it, the nearest first. */
 export type RefusedLeave = { machine: string; workspaceId: string; url: string; signsIn: boolean; kin: string[] };
 /** The person's yes to what a crewd asked, with what the card said. Main reads the site off the address itself. */

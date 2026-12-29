@@ -64,7 +64,6 @@ function forget(sessionId: string, nonce: string) {
 const lines = new Map<string, Promise<void>>();
 
 function deliver(sessionId: string, message: Outgoing) {
-  wroteTo(sessionId);
   lines.set(sessionId, (lines.get(sessionId) ?? Promise.resolve()).then(() => tryOnce(sessionId, message)));
 }
 
@@ -116,6 +115,8 @@ function post(sessionId: string, said: Pick<Outgoing, "text" | "files" | "named"
   showEnd(sessionId);
   const message: Outgoing = { ...said, nonce: crypto.randomUUID(), at: Date.now(), problem: null, taken: false, after: lastSaid(chatOf(sessionId)), during: chatOf(sessionId).working };
   changeDraft(sessionId, ({ out }) => ({ ...left, out: [...out, message] }));
+  // Here, and not as it is delivered: one from before goes by itself when the window opens.
+  wroteTo(sessionId);
   deliver(sessionId, message);
 }
 
@@ -158,6 +159,7 @@ export function sendWaiting(sessionId: string) {
 export function sendAgain(sessionId: string, message: Outgoing) {
   for (const file of message.files) if (file.problem) retryFile(sessionId, file.id);
   change(sessionId, message.nonce, { problem: null });
+  wroteTo(sessionId);
   deliver(sessionId, message);
 }
 

@@ -247,8 +247,8 @@ export function offerBrowser(hosts: Hosts): { stop(): void } {
     const no = refusedLeave(value);
     if (no && isAppWindow(sender)) guard.refuse(no);
   });
-  ipcMain.on(CHANNELS.wrote, ({ sender }, sessions: unknown) => {
-    if (isAppWindow(sender) && words(sessions)) guard.wrote(new Set(sessions));
+  ipcMain.on(CHANNELS.wrote, ({ sender }, machine: unknown, sessions: unknown) => {
+    if (isAppWindow(sender) && typeof machine === "string" && words(sessions)) guard.wrote(machine, new Set(sessions));
   });
   ipcMain.handle(CHANNELS.answerLeave, ({ sender }, id: unknown, answer: unknown) => {
     if (typeof id !== "string") return false;
