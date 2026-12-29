@@ -25,10 +25,9 @@ const ada = (page?: Page) => sidebar(page).getByRole("button", { name: /^Ada/ })
 const held = () => crew.window.evaluate(() => document.activeElement?.ariaLabel);
 /** To the settings of Ada on the phone, from its list or from its chat. */
 async function settingsOf(phone: Page) {
-  const menu = phone.locator(".phone-head button[aria-haspopup]");
-  if (!(await menu.isVisible())) await ada(phone).click();
-  await menu.click();
-  await phone.getByRole("menuitem", { name: "Profile" }).click();
+  const face = phone.locator(".phone-head").getByRole("button", { name: "Ada", exact: true });
+  if (!(await face.isVisible())) await ada(phone).click();
+  await face.click();
 }
 const press = (keys: string) => crew.window.keyboard.press(keys);
 

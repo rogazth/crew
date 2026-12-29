@@ -1,3 +1,4 @@
+import { findIn } from "../../state/chatFind";
 import { openFolder } from "../../state/libraryPlace";
 import { goFromProfile, talkTo } from "../../state/profiles";
 import { goBack, goInside, subviewOf, useSubviews } from "../../state/subviews";
@@ -15,6 +16,7 @@ function goTo(workspaceId: string, place: Place, open: () => void) {
 }
 
 export const goToChat = (workspaceId: string, sessionId: string) => goFromProfile(() => talkTo(workspaceId, sessionId));
+export const goToFind = (workspaceId: string, sessionId: string) => goFromProfile(() => findIn(workspaceId, sessionId));
 export const goToLibrary = (workspaceId: string, sessionId: string) => goTo(workspaceId, "library", () => openFolder(workspaceId, sessionId));
 /** The place lists those of everyone: the only one a bot has is opened itself. */
 export const goToRoutines = (workspaceId: string, ids: readonly string[]) =>

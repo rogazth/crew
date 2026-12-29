@@ -30,3 +30,11 @@ export function useFresh(sessionId: string): boolean {
   const asked = useAccess((state) => state.asks.some(({ chats }) => chats.includes(sessionId)));
   return (mine || quiet === "sure" || (quiet === "maybe" && read)) && empty && !saying && !asked;
 }
+
+/** Whether a chat has anything to look for. Until it is read, by what its machine lists of it. */
+export function useHasWords(sessionId: string): boolean {
+  const listed = useSessions((state) => Boolean(state.rows[sessionId]?.lastMessage));
+  const read = useChat(sessionId, isRead);
+  const empty = useChat(sessionId, isEmpty);
+  return read ? !empty : listed;
+}

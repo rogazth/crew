@@ -4,7 +4,10 @@ import { Icon } from "../../kit/Icon";
 import { Page } from "../../kit/Page";
 import { Thing } from "../../kit/Thing";
 import { useLanding } from "../../kit/useLanding";
+import { useMedia } from "../../kit/useMedia";
+import { PHONE } from "../../lib/media";
 import { useChatMachine } from "../../state/chatMachine";
+import { useHasWords } from "../../state/fresh";
 import { useHasLibrary } from "../../state/machineCan";
 import { useMemory, watchMemory } from "../../state/memory";
 import { changeProfile, goToMemory, saveName, type Profile } from "../../state/profiles";
@@ -12,7 +15,7 @@ import { useRoutines, watchRoutines } from "../../state/routines";
 import type { FaceEdit } from "../face/edit";
 import { FaceField } from "../face/FaceField";
 import { NameField } from "../newBot/NameField";
-import { goToLibrary, goToRoutines } from "./go";
+import { goToFind, goToLibrary, goToRoutines } from "./go";
 import { RunsWith } from "./RunsWith";
 import type { Running } from "./useRunning";
 
@@ -46,6 +49,9 @@ export function BotFields({ profile, name, taken, running, edit, faceLocked, lan
 /** What it knows, what it made and what it does by itself. */
 function Ways({ workspaceId, sessionId, back }: { workspaceId: string; sessionId: string; back: boolean }) {
   const library = useHasLibrary(workspaceId);
+  // A phone has no key for it, nor room for it over the chat.
+  const phone = useMedia(PHONE);
+  const words = useHasWords(sessionId);
   useEffect(() => watchMemory(sessionId), [sessionId]);
   useEffect(() => watchRoutines(workspaceId), [workspaceId]);
   const memories = useMemory((state) => state.rules[sessionId]?.length);
@@ -57,6 +63,7 @@ function Ways({ workspaceId, sessionId, back }: { workspaceId: string; sessionId
       <Way name="Memory" lead={<Icon name="thought" size={15} />} count={memories} back={back} onPress={goToMemory} />
       {library && <Way name="Library" lead={<Thing name="library" size={18} />} onPress={() => goToLibrary(workspaceId, sessionId)} />}
       <Way name="Routines" lead={<Thing name="routines" size={18} />} count={read ? ids.length : undefined} onPress={() => goToRoutines(workspaceId, ids)} />
+      {phone && words && <Way name="Find in chat" lead={<Icon name="search" size={15} />} onPress={() => goToFind(workspaceId, sessionId)} />}
     </Card>
   );
 }

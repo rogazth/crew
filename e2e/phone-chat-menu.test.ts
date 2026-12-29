@@ -1,4 +1,4 @@
-// What is done with a chat from a phone: a long press on its row opens it as a drawer.
+// What is done with a chat from a phone: a long press on its row opens it as a drawer, and a bot has its settings behind its name.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import type { Locator, Page } from "playwright-core";
@@ -82,5 +82,25 @@ test("its name over the chat is only its name", async () => {
   await row("Taxes").tap();
   await phone.locator(".phone-head").getByText("Taxes", { exact: true }).waitFor();
   assert.equal(await phone.locator(".phone-head").getByRole("button", { name: "Taxes", exact: true }).count(), 0);
+  assert.deepEqual(opened.errors, []);
+});
+
+test("a bot's face and name over its chat open its profile, where the search is once something was said", async () => {
+  const { id } = await crew.request<Session>("session_create", { workspaceId: crew.workspaces[0]!.id, kind: "bot", name: "Ada", provider: "claude", model: "", description: "", autonomy: "full", worktree: null });
+  await phone.locator(".win-main .phone-back").tap();
+  await phone.locator(".win-list").getByRole("button", { name: /^Ada/ }).tap();
+  const face = phone.locator(".phone-head").getByRole("button", { name: "Ada", exact: true });
+  const profile = phone.getByRole("dialog");
+  const find = profile.getByRole("button", { name: "Find in chat", exact: true });
+  await face.tap();
+  await profile.getByRole("button", { name: /^Memory/ }).waitFor();
+  assert.equal(await find.count(), 0, "nothing was said");
+  await shot("bot-profile-empty-390");
+  await crew.request("turn_start", { sessionId: id, cwd: "", text: "hello", nonce: crypto.randomUUID() });
+  await find.tap();
+  await profile.waitFor({ state: "detached" });
+  const words = phone.getByRole("search", { name: "Find in chat" }).getByRole("textbox");
+  await waitFor(() => words.evaluate((field) => field === document.activeElement), { message: "it is ready to be written in" });
+  await shot("bot-find-390");
   assert.deepEqual(opened.errors, []);
 });

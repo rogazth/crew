@@ -408,7 +408,7 @@
   flex: none;
   padding-bottom: 12px;
 }
-/* A chat has its name in the row: it opens what there is to do with it. */
+/* A chat has its name in the row. */
 .phone-head {
   position: relative;
   justify-content: center;
@@ -426,6 +426,53 @@
   font-weight: 500;
   line-height: 22px;
   color: var(--t1);
+}
+/* A bot has its face there, and its name hangs from it over the chat, which goes out under both: the row is as high as any other. */
+.phone-head[data-bot] {
+  z-index: 3;
+  align-items: flex-start;
+
+  &::after {
+    position: absolute;
+    inset: 100% 0 auto;
+    height: 28px;
+    background: linear-gradient(var(--sheet), transparent);
+    content: "";
+    pointer-events: none;
+  }
+}
+.phone-bot {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 2px;
+}
+/* The face is a little over the name. */
+.phone-bot > [data-bot-face] {
+  z-index: 1;
+}
+.phone-bot-name {
+  overflow: hidden;
+  max-width: 100%;
+  height: 30px;
+  margin-top: -7px;
+  padding-inline: 12px;
+  border-radius: 15px;
+  background: var(--pop);
+  box-shadow: var(--float);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 30px;
+  color: var(--t1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.phone-bot[data-held] > .phone-bot-name {
+  background-image: linear-gradient(var(--press), var(--press));
 }
 :is(.phone-back, .phone-new) {
   position: absolute;
@@ -536,12 +583,18 @@
       }
     }
   }
-  /* The title says who it is, and its menu goes to it. */
+  /* The head says who it is, and goes to it. What is at the top of its chat is clear of the name. */
   .chat-door {
     display: none;
   }
   .chat-door + .chat-body > .talk > .talk-view {
-    padding-top: 18px;
+    padding-top: 42px;
+  }
+  .chat-door + .chat-loading {
+    padding-top: 48px;
+  }
+  .chat-door + .chat-body > [data-find-bar] {
+    top: 30px;
   }
 
   /* A tap on what was said shows when, and Copy (touches.ts). They are under it: beside it there is no room. */
@@ -694,9 +747,12 @@
     display: none;
   }
 }
+[data-phone] .win:has(> .win-main > .phone-head[data-bot]) {
+  --hangs: 22px;
+}
 [data-phone] .win:not([data-peek="yes"]) {
   .win-notices {
-    inset: calc(var(--strip) + var(--safe-top) + 4px) 0 auto;
+    inset: calc(var(--strip) + var(--safe-top) + var(--hangs, 0px) + 4px) 0 auto;
   }
   .notices {
     inset: 0 8px auto;
