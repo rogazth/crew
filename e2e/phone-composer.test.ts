@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import type { Page } from "playwright-core";
 import type { Session } from "../src/lib/types.ts";
-import { launchCrew, type Crew } from "./harness.ts";
+import { launchCrew, waitFor, type Crew } from "./harness.ts";
 import { openPhone, type Phone } from "./phone.ts";
 
 let crew: Crew;
@@ -17,7 +17,8 @@ before(async () => {
   opened = await openPhone(crew);
   phone = opened.page;
   await phone.getByRole("complementary", { name: "Sidebar" }).getByRole("button", { name: "To write in", exact: true }).tap();
-  await phone.locator(".win-main .write-send").waitFor();
+  // The chat comes in from the side: what is measured is where it stays.
+  await waitFor(() => phone.locator(".win-main .write").evaluate((write) => write.getBoundingClientRect().left === 8), { message: "the chat is in its place" });
 });
 
 after(async () => {
