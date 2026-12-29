@@ -178,8 +178,11 @@ test("logos sit side by side under the composer, and the light is as wide as wor
   };
   const open = async () => {
     const listed = phone.getByRole("complementary", { name: "Sidebar" }).getByRole("button", { name: "Planner", exact: true });
-    if (!(await listed.isVisible())) await phone.locator("button.phone-back:not([inert] *)").filter({ visible: true }).tap();
+    // The list is inert while a chat is in front, and a tap on it never lands.
+    const there = await listed.evaluate((one) => one.getBoundingClientRect().left >= 0 && one.closest("[inert]") === null).catch(() => false);
+    if (!there) await phone.locator("button.phone-back:not([inert] *)").filter({ visible: true }).tap();
     await listed.tap();
+    await waitFor(() => phone.locator(".win-main .write").evaluate((write) => write.getBoundingClientRect().left === 8), { message: "the chat is in its place" });
     await phone.locator(".win-main .deck-chip:not([data-gone])").waitFor();
   };
   await start("One");
