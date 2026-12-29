@@ -41,6 +41,7 @@ pub mod github;
 pub mod history_import;
 pub mod http_local;
 pub mod last_message;
+mod launcher;
 pub mod letters_remote;
 pub mod library;
 pub mod link_preview;

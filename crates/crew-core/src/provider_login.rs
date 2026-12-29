@@ -345,7 +345,8 @@ impl ProviderLogins {
             command.env("BROWSER", browser.script());
         }
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut child = command.spawn().map_err(|e| format!("{name}: {e}"))?;
+        // Its page is shown and this thread ends; the CLI has to stay up until the code is approved.
+        let mut child = crate::launcher::spawn(command).map_err(|e| format!("{name}: {e}"))?;
         let (lines_tx, lines) = mpsc::channel::<Said>();
         for (pipe, err) in [
             (child.stdout.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>), false),

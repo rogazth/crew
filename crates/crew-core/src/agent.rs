@@ -276,7 +276,7 @@ impl AgentHost {
 
         // The program's name, never its arguments: those carry the prompt.
         let program = PathBuf::from(&command).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-        let mut child = cmd.spawn().map_err(|e| {
+        let mut child = crate::launcher::spawn(cmd).map_err(|e| {
             tracing::error!(session_id, %program, error = %crate::trace::error_text(&e.to_string()), "agent.spawn_failed");
             format!("Failed to start {command}: {e}")
         })?;
@@ -632,6 +632,30 @@ mod tests {
             pid > 0
         });
         pid
+    }
+
+    /// As `grok agent stdio` does: it asks for a signal when what forked it ends, which on Linux is
+    /// the thread, not the daemon.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_child_tied_to_its_parent_outlives_the_thread_that_started_it() {
+        let dir = temp_dir("pdeathsig");
+        let host = AgentHost::new();
+        let body = "exec python3 -c 'import ctypes, time; ctypes.CDLL(None).prctl(1, 15); \
+                    open(\"ready\", \"w\").close(); time.sleep(300)'";
+        let pid = thread::scope(|scope| {
+            let started = scope.spawn(|| {
+                let pid = spawn_script(&host, &dir, body);
+                until("the child never got ready", || dir.join("ready").exists());
+                pid
+            });
+            started.join().expect("the thread that starts it")
+        });
+        let _guard = KillOnDrop(pid as i32);
+
+        thread::sleep(Duration::from_millis(500));
+        assert_eq!(host.pid_of("s1"), Some(pid), "the child went with the thread that started it");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
