@@ -34,7 +34,7 @@ describe("parseBrowserPrefs", () => {
     expect(parseBrowserPrefs(raw)).toEqual({ ...DEFAULT_BROWSER_PREFS, openLinksInCrew: true });
     // The background pages setting is gone; a saved one is ignored.
     expect(parseBrowserPrefs(JSON.stringify({ keep: 10 }))).toEqual(DEFAULT_BROWSER_PREFS);
-    expect(parseBrowserPrefs(JSON.stringify({ openLinksInCrew: "yes" })).openLinksInCrew).toBe(false);
+    expect(parseBrowserPrefs(JSON.stringify({ openLinksInCrew: "yes" })).openLinksInCrew).toBe(true);
     expect(parseBrowserPrefs(JSON.stringify({ devtoolsDock: "top" })).devtoolsDock).toBe("bottom");
   });
 

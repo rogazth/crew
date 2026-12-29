@@ -28,7 +28,7 @@ export const DEVTOOLS_MIN = 200;
 
 export const DEFAULT_BROWSER_PREFS: BrowserPrefs = {
   searchTemplate: SEARCH_ENGINES[0].template,
-  openLinksInCrew: false,
+  openLinksInCrew: true,
   devtoolsDock: "bottom",
   devtoolsWidth: 480,
   devtoolsHeight: 320,

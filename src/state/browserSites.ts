@@ -31,6 +31,9 @@ export const useSitePermissions = permissions.useValue;
 export const decideSite = (origin: string, kinds: readonly SitePermission[], decision: SiteDecision | "ask") =>
   permissions.change((held) => (decision === "ask" ? kinds.reduce((left, kind) => forget(left, origin, kind), held) : decide(held, origin, kinds, decision)));
 
+/** Nothing that was decided of a site is left: it asks for each again. */
+export const forgetSite = (origin: string) => permissions.change((held) => forget(held, origin));
+
 export const useTrusted = (host: string | null): boolean => {
   const kept = certificates.useValue();
   const passing = usePassing((state) => state.hosts);

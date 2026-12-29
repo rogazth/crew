@@ -3,16 +3,15 @@ import { useState } from "react";
 import { Button } from "../../kit/Button";
 import { Icon, type IconName } from "../../kit/Icon";
 import { PopCard } from "../../kit/PopCard";
-import { Select, type Option } from "../../kit/Select";
 import { certificateHost, isCertificateError } from "../../lib/browser/certificates";
 import { aliasOfHost } from "../../lib/browser/machines";
-import { isNearPermission, originOf, PERMISSION_LABELS, SITE_PERMISSIONS, type SiteDecision } from "../../lib/browser/permissions";
+import { originOf } from "../../lib/browser/permissions";
 import { siteName, siteSecurity, type SiteSecurity } from "../../lib/browser/url";
 import { browserHost } from "../../lib/host";
 import { controlsOf, useAddress } from "../../state/browserControls";
 import { liveOf, useLive, usePages } from "../../state/browserPages";
-import { decideSite, distrustHost, useSitePermissions, useTrusted } from "../../state/browserSites";
-import { PERMISSION_ICON } from "./permissionIcons";
+import { distrustHost, useTrusted } from "../../state/browserSites";
+import { Permissions } from "./Permissions";
 
 const LOOKS: Partial<Record<SiteSecurity, IconName>> = { secure: "lock", insecure: "alert", local: "laptop" };
 
@@ -84,33 +83,13 @@ function About({ id, address, security, refused, trusted }: { id: string; addres
         </Button>
       )}
       {/* What a private page may use is kept by main, until it closes. */}
-      {origin && !refused && !secret && <Permissions origin={origin} />}
+      {origin && !refused && !secret && (
+        <div className="border-t border-line pt-1">
+          <Permissions origin={origin} />
+        </div>
+      )}
       {origin && !refused && <ClearSite id={id} origin={origin} secret={secret} />}
     </>
-  );
-}
-
-const CHOICES: Option<SiteDecision | "ask">[] = [
-  { value: "ask", label: "Ask" },
-  { value: "allow", label: "Allow" },
-  { value: "block", label: "Block" },
-];
-
-function Permissions({ origin }: { origin: string }) {
-  const decided = useSitePermissions()[origin] ?? {};
-  return (
-    <div role="group" aria-label="Permissions" className="flex flex-col gap-0.5 border-t border-line pt-1">
-      {SITE_PERMISSIONS.filter((kind) => !isNearPermission(kind) || decided[kind]).map((kind) => {
-        const { name } = PERMISSION_LABELS[kind];
-        return (
-          <div key={kind} className="flex h-9 items-center gap-2.5 pr-1 pl-2.5">
-            <Icon name={PERMISSION_ICON[kind]} size={15} className="text-t3" />
-            <span className="min-w-0 flex-1 truncate">{name}</span>
-            <Select label={name} options={CHOICES} value={decided[kind] ?? "ask"} className="h-7! w-23" onChange={(next) => void decideSite(origin, [kind], next)} />
-          </div>
-        );
-      })}
-    </div>
   );
 }
 

@@ -51,7 +51,7 @@ for (const on of [false, true])
         const said = new Set(await all());
         for (const method of ["browser_host_register", "browser_host_pages", "browser_ack", "browser_result", "browser_access_list", "agent_browser_tabs"]) assert.ok(said.has(method), method);
         // Off again, both lose it as the window opens.
-        await crew.window.evaluate(() => localStorage.removeItem("crew:browserForAgents"));
+        await crew.window.evaluate(() => localStorage.setItem("crew:browserForAgents", "off"));
         await crew.reload();
       }
       await waitFor(async () => /Open Crew to use the browser/.test(await here()), { timeout: 10_000, message: "its own crewd has no browser to give" });
