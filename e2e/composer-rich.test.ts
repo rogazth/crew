@@ -374,6 +374,7 @@ test("files go with a message as cards, and one that is gone says so", async () 
   await press("Enter");
   const card = page().locator('[data-by="me"]').getByRole("button", { name: "Open numbers.csv" });
   await card.waitFor();
-  assert.match(await card.innerText(), /numbers\.csv\s+8 B/);
+  // While it waits to be taken only its path is known, and the card says what kind it is: its size comes with the message.
+  await waitFor(async () => /numbers\.csv\s+8 B/.test(await card.innerText()), { message: "the card says how large it is" });
   await crew.window.screenshot({ path: path.join(crew.root, "..", "files.png") }).catch(() => {});
 });
