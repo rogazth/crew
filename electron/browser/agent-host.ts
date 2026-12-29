@@ -80,13 +80,15 @@ function givenLeave(value: unknown): GivenLeave | null {
 type Running = { setPages: (shown: ShownPages) => void; stop: () => void };
 
 /**
- * Lets agents use the window's browser from when the window says they may (`CHANNELS.ready`) until that page of it goes.
+ * Lets agents use the window's browser from when the window says they may (`CHANNELS.ready`) until it says they may not or that page of it goes.
+ * Once it said not, they are let in again only as the person presses there.
  * Nothing here dials any crewd before that. Only the app's own window is heard: neither a page nor one of its popups. And
  * what gives an agent anything is heard only as the person presses there: nothing a crewd sends the window, nor a page in
  * it, says yes for them.
  */
 export function offerBrowser(hosts: Hosts): { stop(): void } {
   let running: Running | null = null;
+  let turnedOff = false;
   let say = () => {};
   let tell: Tell = () => Promise.reject(new Error("Not connected"));
   let sayPages = () => {};
@@ -106,6 +108,7 @@ export function offerBrowser(hosts: Hosts): { stop(): void } {
     isNear,
     end: (tab, why) => tools.stopTab(tab, why),
     tell: (machine, method, params) => tell(machine, method, params),
+    closePopups: () => closeAgentPopups(),
     scripts: (changed) => createScripts({ guestOf, isTyped, wasPosted, hasPopups: hasAgentPopups, closePopups: closeAgentPopups, shut: shutPage, changed }),
     onHolds: (list) => {
       const locked = list.flatMap(({ tab, acting, control }) => (acting && !control ? [tab] : []));
@@ -157,8 +160,11 @@ export function offerBrowser(hosts: Hosts): { stop(): void } {
     strays: ofPage(guard.strays, false),
   });
 
-  ipcMain.on(CHANNELS.ready, ({ sender }) => {
-    if (running || !isAppWindow(sender)) return;
+  let shut = () => {};
+  ipcMain.handle(CHANNELS.ready, ({ sender }) => {
+    if (!isAppWindow(sender) || (!running && turnedOff && !presses.take(sender, YES_MS))) return false;
+    if (running) return true;
+    turnedOff = false;
     let said = "";
     const hosting = startHosting(hosts, guard, tools, clip.look);
     const mine = (running = hosting);
@@ -171,15 +177,26 @@ export function offerBrowser(hosts: Hosts): { stop(): void } {
       sender.send(CHANNELS.agents, now);
     };
     say();
-    const end = () => {
-      if (running !== mine) return;
-      running = null;
-      say = sayPages = () => {};
+    const stop = () => {
+      sayPages = () => {};
       mine.stop();
-      guard.clear();
+      running = null;
       sender.off("did-start-navigation", goes);
       sender.off("render-process-gone", end);
       sender.off("destroyed", end);
+    };
+    shut = () => {
+      if (running !== mine) return;
+      guard.shut();
+      say();
+      // It is still told of the pages that wait to load again.
+      stop();
+    };
+    const end = () => {
+      if (running !== mine) return;
+      say = () => {};
+      stop();
+      guard.clear();
     };
     const goes = ({ isMainFrame, isSameDocument }: { isMainFrame: boolean; isSameDocument: boolean }) => {
       if (isMainFrame && !isSameDocument) end();
@@ -188,6 +205,13 @@ export function offerBrowser(hosts: Hosts): { stop(): void } {
     sender.on("did-start-navigation", goes);
     sender.on("render-process-gone", end);
     sender.on("destroyed", end);
+    return true;
+  });
+  // It only takes away, so it needs no press.
+  ipcMain.on(CHANNELS.unready, ({ sender }) => {
+    if (!isAppWindow(sender)) return;
+    turnedOff = true;
+    shut();
   });
 
   ipcMain.on(CHANNELS.pages, ({ sender }, shown: unknown) => {
@@ -198,7 +222,7 @@ export function offerBrowser(hosts: Hosts): { stop(): void } {
   const pressed = (sender: WebContents) => running !== null && isAppWindow(sender) && presses.take(sender, YES_MS);
   /** What takes something from an agent needs no press. */
   ipcMain.handle(CHANNELS.hold, ({ sender }, tab: unknown, act: unknown) => {
-    if (!running || !isAppWindow(sender) || typeof tab !== "string" || !ACTS.includes(act as HoldAct)) return false;
+    if (!isAppWindow(sender) || typeof tab !== "string" || !ACTS.includes(act as HoldAct)) return false;
     return (act !== "back" || pressed(sender)) && guard.act(tab, act as HoldAct);
   });
   ipcMain.handle(CHANNELS.revoke, ({ sender }, machine: unknown, sessionId: unknown) => {

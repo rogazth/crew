@@ -139,7 +139,8 @@ contextBridge.exposeInMainWorld("crewHost", {
     cancel: () => ipcRenderer.invoke(UPDATE_CHANNELS.cancel),
   },
   browser: {
-    ready: () => ipcRenderer.send(CHANNELS.ready),
+    ready: () => ipcRenderer.invoke(CHANNELS.ready),
+    unready: () => ipcRenderer.send(CHANNELS.unready),
     setPages: (pages: unknown) => ipcRenderer.send(CHANNELS.pages, pages),
     onAgents: (cb: (say: AgentsSay) => void) => listen(CHANNELS.agents, cb),
     allow: (given: GivenLeave) => ipcRenderer.invoke(CHANNELS.allow, given),

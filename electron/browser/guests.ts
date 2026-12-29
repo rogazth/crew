@@ -922,11 +922,11 @@ export function isKeptFromFrame(contents: WebContents, frame: WebFrameMain | nul
   return true;
 }
 
-/** Closes the windows a page opened while an agent had it. */
-export function closeAgentPopups(contents: WebContents): void {
+/** Closes the windows a page opened while an agent had it, or every page. */
+export function closeAgentPopups(contents?: WebContents): void {
   for (const id of [...agentPopups]) {
     const popup = popupPages.get(id);
-    if (popup && popups.get(id)?.pageId === contents.id && !popup.isDestroyed()) BrowserWindow.fromWebContents(popup)?.destroy();
+    if (popup && (!contents || popups.get(id)?.pageId === contents.id) && !popup.isDestroyed()) BrowserWindow.fromWebContents(popup)?.destroy();
   }
 }
 

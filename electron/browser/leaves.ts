@@ -81,6 +81,7 @@ export function createLeaves(now: () => number = Date.now) {
     drop: (machine: string, sessions: ReadonlySet<string>) => {
       for (const [key, leave] of leaves) if (leave.machine === machine && sessions.has(leave.sessionId)) leaves.delete(key);
     },
+    clear: () => leaves.clear(),
     /** When the first of them ends; Infinity for none. */
     nextEnd: (): number => Math.min(...[...leaves.values()].flatMap(({ sites, any }) => [...sites.values(), ...(any > 0 ? [any] : [])])),
     list: (): AgentLeave[] => {

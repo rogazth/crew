@@ -64,8 +64,10 @@ export type DialogRequest = { type: DialogKind; text: string; value: string };
 export type DialogAnswer = { native: true } | { ok: boolean; value: string };
 
 export const CHANNELS = {
-  /** window → main: agents may use this window's browser, for as long as this page of the window is up. */
+  /** window → main: agents may use this window's browser, for as long as this page of the window is up. False if main needs to see the person press for it. */
   ready: "browser:ready",
+  /** window → main: they may no more. From then on `ready` needs a press. */
+  unready: "browser:unready",
   /** window → main: every page an agent could use, and the workspaces it shows (a `ShownPages`). Never a private one, nor a file. */
   pages: "browser:pages",
   /** main → window: all there is between agents and this browser now (an `AgentsSay`). */

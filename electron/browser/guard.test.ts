@@ -19,13 +19,15 @@ function setup() {
   const cleaned: string[] = [];
   const noted = new Map<string, Left>();
   const told: string[] = [];
+  const ended: string[] = [];
   const state: { used: number; stands: BrowserCall["stands"] } = { used: 0, stands: undefined };
   const guard = createGuard({
     whereIs: (tab) => (tab === TAB ? page : null),
     usedAt: () => state.used,
     aliasOf: (machine) => ({ local: null, devbox: "devbox" })[machine],
     isNear: async (host) => /localhost$|^127\.|^192\.168\./.test(host),
-    end: () => {},
+    end: (tab) => void ended.push(tab),
+    closePopups: () => void cleaned.push("windows"),
     tell: async (machine, method) => void told.push(`${machine} ${method}`),
     scripts: () => ({ note: (tab: string, left: Left) => noted.set(tab, left), clean: (tab: string) => (noted.delete(tab), cleaned.push(tab)), running: () => [...noted], has: (tab: string) => noted.has(tab), tabs: () => [...noted.keys()], of: (tab: string) => noted.get(tab), tabsOf: () => [], answer: () => {}, list: () => [] }) as never,
     onHolds: () => {},
@@ -48,7 +50,7 @@ function setup() {
     guard.answer(ask!.id, answer);
     return { ask: ask!, came: await sending };
   };
-  return { guard, page, state, send, asks, asked, cleaned, noted, told };
+  return { guard, page, state, send, asks, asked, cleaned, noted, told, ended };
 }
 
 describe("whom main lets in", () => {
@@ -287,6 +289,32 @@ describe("Stop", () => {
     expect(await waiting).toBe(BARRED);
     expect(guard.say()).toMatchObject({ holds: [], asks: [], leaves: [] });
     expect(told).toEqual(["local browser_grant_revoke", "local browser_tab_stop"]);
+  });
+});
+
+describe("turning it off", () => {
+  it("leaves nothing the person let agents do, and nothing of theirs in a page", async () => {
+    const { guard, send, asked, asks, page, state, cleaned, ended } = setup();
+    await asked("any", "browser_evaluate");
+    guard.expect("local", "https://came.example/");
+    const stands = state.stands!;
+    expect(stands()).toBeNull();
+    page.url = "https://other.example/";
+    const waits = send("open_tab", { by: caller("s2"), tab: "browser:b", args: { url: "https://other.example/" } });
+    await vi.waitFor(() => expect(asks()).toHaveLength(1));
+    guard.shut();
+    expect(await waits).toBe(NO_ANSWER);
+    expect(stands()).toBe(STOPPED);
+    expect(ended).toEqual([TAB]);
+    expect(cleaned).toEqual(["windows", TAB]);
+    expect(guard.say()).toMatchObject({ holds: [], asks: [], leaves: [] });
+    // On again, each is asked as at the start.
+    page.url = "https://mail.example/inbox";
+    const again = send("browser_snapshot");
+    await vi.waitFor(() => expect(asks()).toHaveLength(1));
+    expect(await send("open_tab", { by: null, tab: "browser:c", args: { url: "https://came.example/" } })).toBe(NOBODY);
+    guard.shut();
+    expect(await again).toBe(NO_ANSWER);
   });
 });
 

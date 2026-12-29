@@ -11,6 +11,7 @@ import { isDriven, useHolds, useLeftRunning } from "./browserHolds";
 import { load, pin, useLoaded } from "./browserLoaded";
 import { startBrowserMachines } from "./browserMachines";
 import { liveOf, openBrowser, useLive, usePages } from "./browserPages";
+import { runFeeds } from "./machineFeed";
 import { startOwnPages, wasAsked } from "./ownPagesLive";
 import { closeTab, openTab, useTabs, type Tab } from "./tabs";
 import { openAside } from "./tabsBehind";
@@ -35,6 +36,7 @@ export function pagesForAgents(): ShownPages {
   return { pages, workspaces: useWorkspaces.getState().list.map(({ id }) => id) };
 }
 
+/** What it answers says all of them again: main starts with none each time. */
 function sayPages(host: BrowserHost) {
   let said = "";
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -50,7 +52,10 @@ function sayPages(host: BrowserHost) {
   useTabs.subscribe((now, before) => now.strips !== before.strips && soon());
   usePages.subscribe(soon);
   useWorkspaces.subscribe((now, before) => now.list !== before.list && soon());
-  say();
+  return () => {
+    said = "";
+    say();
+  };
 }
 
 /** The pages agents hold stay loaded, whatever the memory. One that is not loaded waits for them to ask: it may be what took the window down. */
@@ -94,8 +99,8 @@ function close(host: BrowserHost, { id, tab }: CloseTabRequest) {
   host.answerCloseTab?.({ id, outcome: at ? "closed" : "gone" });
 }
 
-export function startBrowserAgents() {
-  const host = browserHost()!;
+/** Once for as long as the window is up: what main says of a page an agent left a script in is heard also after they were turned off. */
+function hear(host: BrowserHost) {
   const keys = keepFocus((page) => isDriven(page.closest<HTMLElement>("[data-page]")?.dataset.page ?? ""));
   host.onAgents?.((say) => {
     hearAgents(say);
@@ -117,6 +122,27 @@ export function startBrowserAgents() {
   startBrowserMachines();
   startAccess();
   startOwnPages();
-  host.ready();
-  sayPages(host);
+  return sayPages(host);
+}
+
+let sayAll: (() => void) | undefined;
+let wanted = false;
+/** Whether main lets them in: it may need to see the person press. */
+export async function startBrowserAgents(): Promise<boolean> {
+  const host = browserHost()!;
+  sayAll ??= hear(host);
+  wanted = true;
+  const isIn = await host.ready();
+  // They may have been turned off meanwhile.
+  if (!wanted) return true;
+  runFeeds(isIn);
+  if (isIn) sayAll();
+  return isIn;
+}
+
+/** Main stops all of them, wherever they are. */
+export function stopBrowserAgents() {
+  wanted = false;
+  browserHost()!.unready();
+  runFeeds(false);
 }

@@ -54,6 +54,8 @@ type Options = {
   end: (tab: string, why: string) => void;
   tell: (machine: string, method: string, params: object) => Promise<unknown>;
   scripts: (changed: () => void) => Scripts;
+  /** Closes every window that opened while an agent had the page it came of. */
+  closePopups: () => void;
   onHolds: (holds: BrowserHold[]) => void;
   /** Something the window draws changed, or what a machine may be told of. */
   changed: () => void;
@@ -72,7 +74,7 @@ function callerOf({ caller }: BrowserCall, now: number): Caller | null {
   };
 }
 
-export function createGuard({ now = Date.now, whereIs, usedAt, aliasOf, isNear, end, tell, scripts: makeScripts, onHolds, changed }: Options) {
+export function createGuard({ now = Date.now, whereIs, usedAt, aliasOf, isNear, end, tell, scripts: makeScripts, closePopups, onHolds, changed }: Options) {
   const leaves = createLeaves(now);
   const asks = createAsks(changed, now);
   const scripts = makeScripts(changed);
@@ -402,6 +404,16 @@ export function createGuard({ now = Date.now, whereIs, usedAt, aliasOf, isNear, 
     /** What ran out since it was last looked at. */
     look,
     say: (): AgentsSay => ({ holds: last, asks: asks.list(), leaves: leaves.list(), reloads: scripts.list() }),
+    /** The person lets agents in no more: nothing they were let do is left, nor anything of the agents' in a page. What they stopped stays so. */
+    shut: () => {
+      leaves.clear();
+      for (const kept of [yeses, brings, coming]) kept.clear();
+      asks.drop(() => true);
+      closePopups();
+      holds.shut();
+      for (const tab of scripts.tabs()) scripts.clean(tab);
+      look();
+    },
     /** The window went. */
     clear: () => {
       asks.drop(() => true);

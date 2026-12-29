@@ -190,8 +190,10 @@ export type UpdateHost = {
 
 /** The browser's main-process half. Absent outside Electron (the mock, the screenshot build). */
 export type BrowserHost = {
-  /** Agents may use this window's browser: only from then on, and until this page of the window goes, main offers it to every machine. */
-  ready(): void;
+  /** Agents may use this window's browser: only from then on, and until this page of the window goes, main offers it to every machine. Whether it does: once turned off, only as the person presses. */
+  ready(): Promise<boolean>;
+  /** They may no more: main stops them all, and leaves nothing of theirs in a page. */
+  unready(): void;
   /** Every page an agent could use, and the workspaces there are, each time one changes. */
   setPages?(shown: ShownPages): void;
   /** What agents do in the browser, have leave for and ask for, whole, each time it changes. */

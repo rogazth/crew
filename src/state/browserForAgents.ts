@@ -28,23 +28,34 @@ export function useBrowserForAgents(): boolean {
   return access.useValue() !== "never" && on;
 }
 
-let running = false;
-function settle() {
+function choose(on: boolean) {
+  localStorage.setItem(KEY, on ? "on" : "off");
+  useChosen.setState({ on });
+}
+
+let agents: typeof import("./browserAgents") | undefined;
+/** What main was last told. */
+let told: boolean | undefined;
+async function settle() {
   const on = useChosen.getState().on && access.now() !== "never";
-  if (on === running) return;
-  running = on;
-  if (on) void import("./browserAgents").then(({ startBrowserAgents }) => startBrowserAgents());
-  // Main stops all of them, wherever they are, as this page of the window goes.
-  else location.reload();
+  if (on === told) return;
+  told = on;
+  if (!on) return agents ? agents.stopBrowserAgents() : browserHost()!.unready();
+  agents ??= await import("./browserAgents");
+  if (!told || (await agents.startBrowserAgents()) || !told) return;
+  // Main did not see the person press: something else turned them on, and they stay off here until the person does.
+  choose(false);
+  return settle();
 }
 
 /** The person lets agents use the browser, or stops them. */
 export async function letAgentsBrowse(on: boolean) {
-  localStorage.setItem(KEY, on ? "on" : "off");
-  useChosen.setState({ on });
+  choose(on);
   // Every window hears it, and so does crewd, which then lets no agent in.
-  await access.change((said) => (on ? (said === "never" ? "ask" : said) : "never"));
-  settle();
+  const kept = access.change((said) => (on ? (said === "never" ? "ask" : said) : "never"));
+  // Main hears it at once, while the press is fresh.
+  void settle();
+  await kept;
 }
 
 /**

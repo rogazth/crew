@@ -22,7 +22,7 @@ let web: Web;
 
 before(async () => {
   web = await serveWeb();
-  crew = await launchBrowser({ browserForAgents: false });
+  crew = await launchBrowser();
   await crew.request("settings_set", { key: "browser:prefs", value: JSON.stringify(PREFS), scope: "global" });
   await crew.request("settings_set", { key: "browser:site-permissions", value: JSON.stringify(SITES), scope: "device" });
   await crew.request("settings_set", { key: "browser.user_access", value: "always", scope: "global" });
@@ -167,10 +167,8 @@ test("with nothing said an agent asks, works in sight once it is let in, gives t
   await crew.window.evaluate(() => Object.assign(window, { asItWas: true }));
   await agents().click();
   await waitFor(async () => (await kept("browser.user_access")) === "never", { message: "it is kept" });
-  await waitFor(() => crew.window.evaluate(() => !("asItWas" in window)).catch(() => false), { message: "the window starts again" });
-  await crew.window.getByRole("complementary", { name: "Sidebar" }).waitFor();
-  await open();
   await isOn(false);
+  assert.equal(await crew.window.evaluate(() => "asItWas" in window), true, "the window stays as it is");
   await leave();
   await crew.reload();
   await open();

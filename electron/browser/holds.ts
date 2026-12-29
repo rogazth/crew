@@ -147,6 +147,12 @@ export function createHolds({ onChange, end, usedAt, now = Date.now }: Options) 
       taken.delete(tab);
       for (const key of yeses.keys()) if (key.startsWith(`${tab}\n`)) yeses.delete(key);
     },
+    /** The person lets agents in no more: every tab is let go of, and the yeses to act in one are over. */
+    shut: () => {
+      byMachine.clear();
+      yeses.clear();
+      letGo([...drives.keys()]);
+    },
     /** The window goes: nothing is in use, and what the person said stays. */
     clear: () => {
       clearTimeout(quiet);

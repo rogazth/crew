@@ -2,8 +2,9 @@
 // is written in it. So it is with Take control, with Stop, at the end of its turn, and with taking its leave back, whatever the page or the script do to keep it.
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
-import { agentAtWork, allowAll, holdBar, type Agent } from "./agents.ts";
+import { agentAtWork, allowAll, askEach, askOf, holdBar, type Agent } from "./agents.ts";
 import { closePages, html, inPage, keysInPage, launchBrowser, loaded, openPage, over, serveWeb, type Web } from "./browser.ts";
+import { sections, settings } from "./connectors.ts";
 import { holdsFor, waitFor, type Crew } from "./harness.ts";
 
 let crew: Crew;
@@ -188,4 +189,59 @@ test("a page that came of a form is not sent again", async () => {
   await waitFor(async () => (await planted("/paid")) === false, { message: "the page is another" });
   assert.equal(sent, 1);
   await agent.again();
+});
+
+/** The person turns it on or off where it is said. */
+async function turn(on: boolean) {
+  await crew.window.getByRole("complementary", { name: "Sidebar" }).getByRole("button", { name: "Settings", exact: true }).click();
+  await sections(crew).getByRole("button", { name: "Browser", exact: true }).click();
+  const agents = settings(crew).getByRole("switch", { name: "Agents can use your browser" });
+  await agents.click();
+  await waitFor(async () => (await agents.getAttribute("aria-checked")) === String(on), { message: `it is ${on ? "on" : "off"}` });
+}
+
+test("turned off, nothing of theirs is left at work, what they wrote is asked about, and it takes a press to turn on", async () => {
+  await askEach(crew);
+  await eval_(`window.pop = open("/login?pop", "p", "width=300,height=200"); new Promise((done) => (pop.onload = done)).then(() => 1)`);
+  await eval_(PLANT);
+  const other = await agent.open(at("/login?other"));
+  await inPage(crew, at("/login?other"), `pass.value = "letter"; 1`);
+  await crew.window.getByRole("complementary", { name: "Right side" }).getByRole("tab", { name: /other/ }).click();
+  await loaded(crew, at("/login?other"));
+  await write("mine");
+  const planting = agent.crew("tabs", "eval", "--tab", other, PLANT);
+  await crew.window.getByRole("group", { name: "Planter wants to use the page you are on" }).getByRole("button", { name: "Allow" }).click();
+  assert.ok((await planting).ok);
+  const running = agent.crew("tabs", "eval", "--tab", other, "new Promise((done) => setTimeout(() => done(1), 20000))");
+  await holdsFor(400, () => true, "");
+  const windows = () => crew.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
+  assert.equal(await windows(), 2);
+
+  await turn(false);
+  assert.equal((await running).ok, false);
+  await waitFor(async () => (await windows()) === 1, { message: "the window it opened is closed" });
+  await waitFor(async () => (await planted("/login")) === false, { message: "the page is another" });
+  await crew.window.keyboard.press("Escape");
+  await settings(crew).waitFor({ state: "detached" });
+  // What they wrote is there, and both answers do what they say though it is off.
+  await holdBar(crew).getByText("Reload to be sure nothing of Planter’s keeps running").waitFor();
+  assert.equal(await inPage(crew, at("/login?other"), "pass.value"), "mine");
+  await button("Not now").click();
+  await holdBar(crew).getByText("A script of Planter’s may still read what you write here").waitFor();
+  await button("Reload").click();
+  await waitFor(async () => (await planted("/login?other")) === false, { message: "that one is another too" });
+  await holdBar(crew).waitFor({ state: "detached" });
+  assert.equal((await agent.crew("tabs", "snapshot", "--tab", other)).ok, false);
+
+  // The window's word alone does not turn it on, once the last press is no longer fresh.
+  await crew.window.waitForTimeout(2100);
+  assert.equal(await crew.window.evaluate(() => window.crewHost!.browser!.ready()), false);
+  await turn(true);
+  await crew.window.keyboard.press("Escape");
+  await settings(crew).waitFor({ state: "detached" });
+  // And nothing that was let before still is.
+  await agent.again();
+  const reading = waitFor(async () => ((said) => (/Open Crew to use/.test(said.text) ? null : said))(await agent.crew("tabs", "open", at("/late"), "--browser", "user")), { timeout: 30_000, message: "it is let in" });
+  await askOf(crew, "Planter").getByRole("button", { name: "Allow", exact: true }).click();
+  assert.ok((await reading).ok);
 });
