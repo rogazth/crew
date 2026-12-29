@@ -1,5 +1,5 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, type KeyboardEvent } from "react";
 import { DrawerGrip } from "../../kit/DrawerHead";
 import { useComes } from "../../kit/useComes";
 import { closePalette, usePalette } from "../../state/palette";
@@ -12,7 +12,6 @@ import { Finder } from "./Finder";
 import type { Window } from "./item";
 import { look } from "./offered";
 import { giveKeysBack } from "./open";
-import { Rename } from "./Rename";
 
 /** One field to go anywhere and do anything, over a veil. Its top stays where it is, whatever is found. */
 export default function PaletteDialog({ window }: { window: Window }) {
@@ -60,7 +59,7 @@ export default function PaletteDialog({ window }: { window: Window }) {
           className="no-drag fixed top-[14%] left-1/2 z-30 w-[min(600px,calc(100%-40px))] -translate-x-1/2 overflow-hidden rounded-r3 bg-sheet shadow-dialog outline-none transition-[opacity,scale] duration-160 ease-out data-ending-style:scale-98 data-ending-style:opacity-0 data-ending-style:duration-120 data-starting-style:scale-98 data-starting-style:opacity-0"
         >
           <DrawerGrip />
-          <Pages
+          <Finder
             key={time}
             window={window}
             onDone={(gone) => {
@@ -73,11 +72,4 @@ export default function PaletteDialog({ window }: { window: Window }) {
       </Dialog.Portal>
     </Dialog.Root>
   );
-}
-
-/** What it holds: the list, or another name for a chat. */
-function Pages({ window, onDone }: { window: Window; onDone: (gone: boolean) => void }) {
-  const [renaming, setRenaming] = useState<string | null>(null);
-  if (renaming) return <Rename id={renaming} onBack={() => setRenaming(null)} onDone={() => onDone(false)} />;
-  return <Finder window={window} onRename={setRenaming} onDone={onDone} />;
 }

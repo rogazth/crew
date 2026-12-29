@@ -16,7 +16,6 @@ import { walk } from "./walk";
 
 type FinderProps = {
   window: Window;
-  onRename: (sessionId: string) => void;
   /** `gone`: it left for somewhere else. */
   onDone: (gone: boolean) => void;
 };
@@ -27,7 +26,7 @@ const LABEL = "Search chats, files, places and actions";
 const sideOf = ({ metaKey, ctrlKey }: KeyboardEvent | MouseEvent): TabSide | undefined => (metaKey || ctrlKey ? "right" : undefined);
 
 /** The palette's field and what answers to it. The keys stay in the field; one row is lit, by them and by the pointer alike. */
-export function Finder({ window, onRename, onDone }: FinderProps) {
+export function Finder({ window, onDone }: FinderProps) {
   const listId = useId();
   const [text, setText] = useState("");
   const query = text.trim();
@@ -92,7 +91,6 @@ export function Finder({ window, onRename, onDone }: FinderProps) {
 
   const run = async ({ does }: Item, side?: TabSide) => {
     if (busy.current) return;
-    if ("rename" in does) return onRename(does.rename);
     busy.current = true;
     if ("go" in does) {
       onDone(true);

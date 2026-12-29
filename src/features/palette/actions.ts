@@ -16,7 +16,6 @@ import { useSessions } from "../../state/sessions";
 import { canMakeWorkspace } from "../../state/machineCan";
 import { NEW } from "../../state/subviews";
 import { activeTab, canReopen, openTerminal, reopenTab, stripOf, turnRightSide, useTabs } from "../../state/tabs";
-import { isHidden } from "../../state/unsaid";
 import { useWorkspaces } from "../../state/workspaces";
 import { goToThing } from "./go";
 import type { Does, Item, Window } from "./item";
@@ -63,7 +62,6 @@ export function chatNow(): Item[] {
   return [
     ...(chat?.kind === "bot" ? [action("profile", "profile", `Profile of ${chat.name}`, { go: () => openProfile(id, chat.id) }, "memory library files about")] : []),
     ...(talk ? [action("find", "search", "Find in chat", { go: () => askFind(talk) }, "search look for words messages")] : []),
-    ...(reached && !isHidden(chat.id) ? [action("rename", "edit", `Rename ${chat.name}`, { rename: chat.id })] : []),
     ...(busy ? [action("stop", "stop", `Stop ${chat.name}`, { act: () => stopChat(chat.id) })] : []),
   ];
 }

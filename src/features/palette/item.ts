@@ -8,7 +8,7 @@ import type { Place, TabSide } from "../../state/tabs";
 export type Lead = { chat: string } | { workspace: string } | { file: string } | { thing: ThingName } | { icon: IconName };
 
 /** `go` leaves for somewhere else, so the keys do not come back to where they were. `act` changes something here. */
-export type Does = { go: (side?: TabSide) => void } | { act: () => unknown } | { rename: string };
+export type Does = { go: (side?: TabSide) => void } | { act: () => unknown };
 
 export type Item = {
   key: string;

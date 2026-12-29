@@ -1,5 +1,5 @@
 // The command palette against the real daemon: it goes to a chat in any workspace, to a place and to a draft, finds what was said in a
-// chat, renames the open one, lists what comes late, and gives the keys back where they were.
+// chat, lists what comes late, and gives the keys back where they were.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import type { Session, Workspace } from "../src/lib/types.ts";
@@ -142,19 +142,6 @@ test("it finds what was said in a chat, also when Enter comes before the answer"
   await palette().getByText("Nothing found").first().waitFor();
   await press(`${MOD}+w`);
   await closed();
-});
-
-test("it renames the open chat", async () => {
-  await row("Alpha").click();
-  await open();
-  await type("rename");
-  await press("Enter");
-  const name = palette().getByRole("textbox", { name: "New name" });
-  await name.waitFor();
-  await type("Omega");
-  await press("Enter");
-  await closed();
-  await row("Omega").waitFor();
 });
 
 test("it lists what a machine has that connects while it is open, with nothing typed and after a search that found nothing", async (t) => {
