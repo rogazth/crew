@@ -26,7 +26,7 @@ import { WorkspaceMenu } from "./WorkspaceMenu";
 /** Its page is on its way before the press ends. */
 const getSettings = () => void sectionOf(null).page.get().catch(() => {});
 
-/** The workspace, its places, and who works in it. On a phone all of it is one list: nothing of it stays as it scrolls. */
+/** The workspace, its places, and who works in it. On a phone all of it is one list: nothing of it stays as it scrolls but the use of the plans, over it. */
 export function Sidebar({ workspaceId }: { workspaceId: string | null }) {
   const phone = useMedia(PHONE);
   const top = <Top workspaceId={workspaceId} />;
@@ -37,7 +37,7 @@ export function Sidebar({ workspaceId }: { workspaceId: string | null }) {
       {!phone && top}
       {workspaceId ? (
         // On a phone the menu another workspace is picked from is in it.
-        <SessionList key={phone ? "" : workspaceId} workspaceId={workspaceId} {...(phone && { top, foot })} />
+        <SessionList key={phone ? "" : workspaceId} workspaceId={workspaceId} {...(phone && { top, foot, over: <UsageButton workspaceId={workspaceId} look="pill" /> })} />
       ) : (
         phone && (
           <div className="win-list">
@@ -91,14 +91,12 @@ function Foot({ workspaceId }: { workspaceId: string | null }) {
     <div className="mt-auto flex flex-none flex-col pt-1.5 pb-(--side-r)">
       <BrowserMark />
       <UpdateNotice />
-      <div className="flex flex-wrap items-end justify-end py-px">
-        {workspaceId && <UsageButton workspaceId={workspaceId} />}
-        {!phone && (
-          <div className="flex h-8 flex-none items-center">
-            <OfApp />
-          </div>
-        )}
-      </div>
+      {!phone && (
+        <div className="flex items-center justify-end">
+          {workspaceId && <UsageButton workspaceId={workspaceId} look="rings" />}
+          <OfApp />
+        </div>
+      )}
     </div>
   );
 }

@@ -17,8 +17,8 @@ import { dropOnList } from "./dropPlaces";
 import { readIntent } from "./readIntent";
 import { useHeldOrder } from "./shownRows";
 
-/** The workspace's bots, then its sessions, the one that moved last first. `top` and `foot`: what scrolls with them. */
-export function SessionList({ workspaceId, top, foot }: { workspaceId: string; top?: ReactNode; foot?: ReactNode }) {
+/** The workspace's bots, then its sessions, the one that moved last first. `top` and `foot`: what scrolls with them. `over`: what does not. */
+export function SessionList({ workspaceId, top, foot, over }: { workspaceId: string; top?: ReactNode; foot?: ReactNode; over?: ReactNode }) {
   const list = useSessions((state) => state.lists[workspaceId]);
   const pins = usePinned((state) => state[workspaceId]);
   const [under, setUnder] = useState(false);
@@ -42,6 +42,7 @@ export function SessionList({ workspaceId, top, foot }: { workspaceId: string; t
         </Fragment>
         {foot}
       </div>
+      {over}
       <Beyond list={box} />
     </div>
   );

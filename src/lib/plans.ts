@@ -28,6 +28,9 @@ const OLD_MS = 7 * DAY_MS;
 /** Under this there is little. */
 export const LITTLE = 0.25;
 
+/** It is over within the day. */
+const isShort = ({ lasts }: Pick<Limit, "lasts">) => lasts !== null && lasts < DAY_MS;
+
 /** A limit on one model alone (`seven_day_opus`): spent, the rest of the plan goes on. */
 const isOfModel = ({ id }: Limit) => id.startsWith("seven_day_");
 
@@ -79,13 +82,17 @@ export function plansInUse(plans: readonly Left[], accounts: readonly ProviderAc
   });
 }
 
-/** What is said of a plan at a glance: the window that runs now. */
+/** What is said of a plan at a glance: the window that runs now, or the limit it has. */
 export type Glance = { provider: string; limit: Limit };
 
-/** Of each plan the window that is over within the day, the 5 hours of Claude and Codex, however little is left of a longer one. A plan with none is not there. */
+/**
+ * Of each plan the window that is over within the day, the 5 hours of Claude and Codex, however little is left of a longer one. Of a plan with none, as
+ * Grok's, the limit it has: what says it in words says which.
+ */
 export const glanceOf = (inUse: readonly Left[]): Glance[] =>
   inUse.flatMap(({ provider, limits }) => {
-    const [limit] = nearestOf(limits.filter(({ lasts }) => lasts !== null && lasts < DAY_MS));
+    const short = limits.filter(isShort);
+    const [limit] = nearestOf(short.length > 0 ? short : limits);
     return limit ? [{ provider, limit }] : [];
   });
 
@@ -117,17 +124,22 @@ export function aboutLong(ms: number): string {
 /** In whole points. It is none only when there is none. */
 export const pointsOf = (left: number): number => (left <= 0 ? 0 : Math.max(1, Math.round(left * 100)));
 
+/** What is drawn and said of a limit is what was used of it, everywhere: full is spent. With `pointsOf` it makes a hundred. */
+export const usedPoints = (left: number): number => 100 - pointsOf(left);
+
+export const usedSaid = (left: number): string => (left <= 0 ? "Limit reached" : `${usedPoints(left)}% used`);
+
 export const leftSaid = (left: number): string => (left <= 0 ? "Limit reached" : `${pointsOf(left)}% left`);
 
 /** "at 2:10 am" of a window that lasts hours, whatever the day it falls on. Of a longer one "today at 8:00 pm" or "Friday": the hour matters only today. */
 export const renewalSaid = (at: number, lasts: number | null, now: number): string => {
-  if (lasts !== null && lasts < DAY_MS) return `at ${timeOfDay(at)}`;
+  if (isShort({ lasts })) return `at ${timeOfDay(at)}`;
   return (dayName(at, now) === "Today" ? momentOf(at, now) : dayName(at, now)).replace(/^To/, "to");
 };
 
-/** "Claude, 5 hours: 62% left", or until when it is out: within the day, so the hour says it. */
-export const glanceSaid = ({ provider, limit: { label, left, renewsAt } }: Glance): string =>
-  `${providerName(provider)}, ${label}: ${left > 0 ? leftSaid(left) : renewsAt !== null ? `out until ${timeOfDay(renewsAt)}` : "out"}`;
+/** "Claude, 5 hours: 38% used", or until when it is out. */
+export const glanceSaid = ({ provider, limit: { label, left, renewsAt, lasts } }: Glance, now: number): string =>
+  `${providerName(provider)}, ${label}: ${left > 0 ? usedSaid(left) : renewsAt !== null ? `out until ${renewalSaid(renewsAt, lasts, now).replace(/^at /, "")}` : "out"}`;
 
 /** What the mark on a bar is. */
 export const paceTip = (pace: Pace | null) => (pace ? `An even pace would leave ${pointsOf(pace.even)}%` : undefined);

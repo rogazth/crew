@@ -1,7 +1,9 @@
 import { sayWordsShown } from "../../kit/ahead";
+import { envsOf } from "../../lib/client/registry";
 import { matches, PHONE } from "../../lib/media";
 import { PHONE_RELEASE } from "../../lib/phoneHost";
 import { usePinned } from "../../state/pinned";
+import { usePlans } from "../../state/plans";
 import { useSessions } from "../../state/sessions";
 import { useWorkspaces } from "../../state/workspaces";
 import { copyOf } from "./copies";
@@ -51,6 +53,9 @@ function isKnown(): boolean {
   return !!activeId && !!useSessions.getState().lists[activeId] && !!usePinned.getState()[activeId];
 }
 
+/** A machine said how its plans are used, though it is nothing. */
+const isUsageKnown = () => envsOf(useWorkspaces.getState().activeId!).some((envId) => usePlans.getState()[envId]);
+
 /** Those in sight have their faces too. */
 const isWhole = (list: Element) =>
   isKnown() && [...list.querySelectorAll("[data-bot-face]")].every((face) => face.querySelector("canvas[data-shows]") || face.getBoundingClientRect().top > innerHeight);
@@ -61,6 +66,7 @@ export function startLastList() {
   const last = document.getElementById("last-list");
   if (!last) return;
   const until = performance.now() + LATE_MS;
+  const hadUsage = last.querySelector(".phone-usage") !== null;
   const leave = () => {
     last.remove();
     removeEventListener("pointerdown", touched, true);
@@ -71,7 +77,7 @@ export function startLastList() {
   const look = () => {
     if (!last.isConnected) return;
     const list = listNow();
-    if ((list && isWhole(list)) || performance.now() > until) leave();
+    if ((list && isWhole(list) && (!hadUsage || isUsageKnown())) || performance.now() > until) leave();
     else requestAnimationFrame(look);
   };
   addEventListener("pointerdown", touched, true);
