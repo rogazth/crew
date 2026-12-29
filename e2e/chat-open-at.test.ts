@@ -247,13 +247,14 @@ test("the end of a long run of calls is there before its beginning, which comes 
   await crew.window.locator('.win-list button[title="Runner"]').click();
   const line = talk().locator("[data-row]").last().getByRole("button").first();
   await line.waitFor();
-  assert.equal((await line.textContent())!.trim(), "Worked");
+  // What is not yet in is not counted: the line says the last of what is, and how many when all of it is.
+  assert.match((await line.textContent())!, /^Ran a command\s*step-259$/);
   const bottom = async () => line.evaluate((one) => Math.round(one.getBoundingClientRect().bottom));
   const was = await bottom();
   await line.evaluate((one) => Object.assign(one, { same: true }));
   letGo();
   await message("Run them all").waitFor();
-  assert.match((await line.textContent())!, /^Ran 260 commands/);
+  assert.match((await line.textContent())!, /^Ran a command\s*step-259\s*260 steps/);
   assert.ok(await line.evaluate((one) => (one as unknown as { same?: boolean }).same), "it is the same line");
   assert.equal(await bottom(), was);
 });
