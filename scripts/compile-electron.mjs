@@ -18,6 +18,7 @@ export async function compileElectron({ release = false, updateFeed = null, outd
       { in: "electron/preload.ts", out: "preload" },
       { in: "electron/browser/guest-preload.ts", out: "guest-preload" },
       { in: "electron/browser/popup-preload.ts", out: "popup-preload" },
+      { in: "electron/browser/worker-preload.ts", out: "worker-preload" },
     ],
     outdir,
     outExtension: { ".js": ".cjs" },

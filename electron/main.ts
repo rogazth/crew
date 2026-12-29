@@ -171,6 +171,9 @@ const fromDist = app.isPackaged || process.env.CREW_RENDERER === "dist";
 const e2e = process.env.CREW_E2E === "1";
 // e2e plays no sound: specs finish turns and ring bells all day, in the background.
 if (e2e) app.commandLine.appendSwitch("mute-audio");
+// A shared worker is of no page: its sockets never come by `webRequest`, and one from `data:` says nobody's name, so it would reach what
+// runs on this computer unasked. No page has them, nor any frame in it.
+app.commandLine.appendSwitch("disable-blink-features", "SharedWorker");
 // A dev build takes DevTools connections on CREW_CDP_PORT (scripts/app.mjs always
 // sets one), so an agent can drive the window the maintainer has open, and the
 // other way round. e2e attaches its own way.

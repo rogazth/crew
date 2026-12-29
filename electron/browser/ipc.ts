@@ -10,6 +10,7 @@ import { memoryPressure } from "./memory";
 import {
   clearData,
   clearSite,
+  fetchAsMain,
   isAppWindow,
   isKeptFromFrame,
   mayAskFor,
@@ -39,7 +40,7 @@ const FAVICON_MS = 15_000;
 async function fetchFavicon(url: string, partition: string): Promise<string | null> {
   if (url.startsWith("data:image/")) return url.length <= FAVICON_BYTES * 2 ? url : null;
   if (!/^https?:\/\//i.test(url)) return null;
-  const response = await pageSession(partition).fetch(url, { signal: AbortSignal.timeout(FAVICON_MS) });
+  const response = await fetchAsMain(url, partition, { signal: AbortSignal.timeout(FAVICON_MS) });
   if (!response.ok) return null;
   const body = Buffer.from(await response.arrayBuffer());
   const type = body.byteLength > FAVICON_BYTES ? null : iconType(body);

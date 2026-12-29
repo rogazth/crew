@@ -81,6 +81,7 @@ const IS_MAC = process.platform === "darwin";
  * `__dirname` there is that directory. import.meta.url is empty in the cjs bundle.
  */
 const GUEST_PRELOAD = path.join(__dirname, "guest-preload.cjs");
+const WORKER_PRELOAD = path.join(__dirname, "worker-preload.cjs");
 /** A login popup's: the sign-in disguise without the close guard, so it can still close itself. */
 const POPUP_PRELOAD = path.join(__dirname, "popup-preload.cjs");
 /** A snapshot handed over for restore waits this long for its webview to attach. */
@@ -380,6 +381,17 @@ export function mayAskFor(url: string, page: string, partition: string): Promise
   return networks.get(partition)?.isWithin(url, page) ?? Promise.resolve(false);
 }
 
+/** Main's own request through the pages' session, which the rules for theirs would stop. */
+export async function fetchAsMain(url: string, partition: string, init: RequestInit): Promise<Response> {
+  const ses = pageSession(partition);
+  const over = networks.get(partition)?.expect(url);
+  try {
+    return await ses.fetch(url, init);
+  } finally {
+    over?.();
+  }
+}
+
 /**
  * The pages' session, the incognito one, or the previews': none of the app
  * window's CSP, and the same guards for each.
@@ -390,6 +402,7 @@ export function pageSession(partition: string): Session {
   const ses = session.fromPartition(partition);
   if (partition === FILES_PARTITION) serveFiles(ses);
   else routeToMachines(ses, localNetwork(ses, partition));
+  ses.registerPreloadScript({ type: "service-worker", filePath: WORKER_PRELOAD });
   // The only onBeforeSendHeaders on a page session: Electron keeps one listener per event.
   ses.webRequest.onBeforeSendHeaders((details, callback) =>
     callback({

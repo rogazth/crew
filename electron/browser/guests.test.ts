@@ -68,6 +68,7 @@ vi.mock("electron", () => {
     setPermissionCheckHandler: (handler: (...args: unknown[]) => boolean) => {
       electron.permissionCheck = handler;
     },
+    registerPreloadScript: vi.fn(),
     setDisplayMediaRequestHandler: vi.fn(),
     webRequest: {
       onBeforeSendHeaders: (handler: (details: unknown, callback: (response: unknown) => void) => void) => {

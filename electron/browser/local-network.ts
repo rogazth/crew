@@ -111,6 +111,8 @@ export class LocalNetwork {
   private readonly asked = new Map<string, Promise<boolean>>();
   /** Refused, this once, until the page goes: some ask again each second. */
   private readonly refused = new Map<number, Set<string>>();
+  /** What main is about to ask for itself. */
+  private readonly expected: string[] = [];
   /** Where main's own requests set out to, as a site's icon, by their id: one that is sent on to somewhere nearer is stopped. */
   private readonly ours = new Map<number, { space: Promise<Space>; machine: string | null }>();
 
@@ -131,7 +133,7 @@ export class LocalNetwork {
       return true;
     }
     const asker = askerOf(request, this.rules.pageUrl(request));
-    if (!asker) return request.webContentsId === undefined ? this.mayOurs(request.id, host) : Promise.resolve(false);
+    if (!asker) return this.mayNobodys(request, host);
     const from = hostOf(asker)!;
     const theirs = this.rules.machineAt(from);
     if (!theirs && ((from === host && spaceOfHost(host)) || spaceOfHost(from) === "own")) return true;
@@ -146,6 +148,13 @@ export class LocalNetwork {
     const theirs = this.rules.machineAt(from);
     if (theirs) return this.rules.machineAt(host) === theirs || (await this.rules.places.of(host)) === "web";
     return !isNearer(await this.rules.places.of(host), await this.rules.places.ofPage(from));
+  }
+
+  /** Main asks for this itself, for as long as it takes. Nothing else tells its requests from those of a worker that says nobody's name. */
+  expect(url: string): () => void {
+    const { href } = new URL(url);
+    this.expected.push(href);
+    return () => void this.taken(href);
   }
 
   /** The page went, and what it was refused with it. */
@@ -174,11 +183,23 @@ export class LocalNetwork {
     return answer;
   }
 
-  private async mayOurs(id: number, host: string): Promise<boolean> {
+  private taken(href: string): boolean {
+    const at = this.expected.indexOf(href);
+    if (at >= 0) this.expected.splice(at, 1);
+    return at >= 0;
+  }
+
+  /** One that says nobody's name. Main's own goes where it set out to; any other to the web, and no nearer. */
+  private async mayNobodys({ id, url, webContentsId, initiatorOrigin }: Going, host: string): Promise<boolean> {
+    if (webContentsId !== undefined) return false;
     const to = { space: Promise.resolve(this.rules.places.of(host)), machine: this.rules.machineAt(host) };
     const first = this.ours.get(id);
-    if (!first) keep(this.ours, id, to);
-    if (!first || (first.machine && first.machine === to.machine)) return true;
+    if (!first) {
+      if (initiatorOrigin !== undefined || !this.taken(new URL(url).href)) return (await to.space) === "web";
+      keep(this.ours, id, to);
+      return true;
+    }
+    if (first.machine && first.machine === to.machine) return true;
     return !isNearer(await to.space, first.machine ? "web" : await first.space);
   }
 }

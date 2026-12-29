@@ -12,9 +12,12 @@ let web: Web;
 /** What people run on their computer: it answers whoever asks. */
 let local: Web;
 
+/** A service worker that says what it can open a socket with, and what came of trying. */
+const SERVICE = `let tried = "opened"; try { new WebSocket("LOCAL/from-a-worker"); } catch (error) { tried = error.name; } oninstall = () => skipWaiting(); onmessage = (event) => event.source.postMessage([typeof WebSocket, typeof WebTransport, tried].join(" "));`;
+
 before(async () => {
-  web = await serveWeb({ "/boxed": html("Boxed", `<iframe id="f" sandbox="allow-scripts allow-same-origin" src="/inner"></iframe>`), "/popup": html("Sign in - Google Accounts") });
-  local = await serveWeb({}, (answer) => createServer((request, response) => (response.setHeader("access-control-allow-origin", "*"), answer(request, response))));
+  web = await serveWeb({ "/boxed": html("Boxed", `<iframe id="f" sandbox="allow-scripts allow-same-origin" src="/inner"></iframe>`), "/popup": html("Sign in - Google Accounts"), "/service.js": (_, response) => void response.writeHead(200, { "content-type": "text/javascript" }).end(SERVICE.replace("LOCAL", local.origin.replace("http", "ws"))) });
+  local = await serveWeb({ "/shares": html("Shares", `<script>parent.postMessage(typeof SharedWorker, "*")</script>`) }, (answer) => createServer((request, response) => (response.setHeader("access-control-allow-origin", "*"), answer(request, response))));
   crew = await launchBrowser();
 });
 after(async () => {
@@ -94,6 +97,21 @@ test("a page from elsewhere reaches this computer only if it is let", async (t) 
   // And what runs here talks to what runs here.
   assert.equal(await inPage(crew, local.origin, `fetch("${web.origin}/x", { mode: "no-cors" }).then(() => "yes", () => "no")`), "yes");
   assert.equal(await card().count(), 0);
+});
+
+// A worker with no page: its sockets are not seen as they go, so it has none, and there is none that several pages share.
+test("a worker of no page does not reach this computer", async () => {
+  const socket = `${local.origin.replace("http", "ws")}/from-a-worker`;
+  await goTo(crew, at("/workers"));
+  await loaded(crew, at("/workers"));
+  const shared = `(() => { try { new SharedWorker("data:text/javascript," + encodeURIComponent('new WebSocket("${socket}"); fetch("${local.origin}/from-a-worker")')); return "made"; } catch (error) { return error.name; } })()`;
+  assert.equal(await inPage(crew, at("/workers"), shared), "ReferenceError");
+  // One of another site has its own process.
+  const elsewhere = `new Promise((done) => { const frame = document.createElement("iframe"); frame.src = "http://localhost:${local.port}/shares"; onmessage = (event) => done(event.data); document.body.append(frame); })`;
+  assert.equal(await inPage(crew, at("/workers"), elsewhere), "undefined");
+  const service = `navigator.serviceWorker.register("/service.js").then(() => new Promise((done) => { navigator.serviceWorker.onmessage = (event) => done(event.data); navigator.serviceWorker.ready.then((it) => it.active.postMessage("say")); }))`;
+  assert.equal(await inPage(crew, at("/workers"), service), "undefined undefined ReferenceError");
+  assert.ok(!local.asked.includes("/from-a-worker"));
 });
 
 test("a tab for each press, and the rest is held back in sight", async () => {

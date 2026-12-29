@@ -120,6 +120,7 @@ describe("a page of another machine", () => {
     expect(await network.isWithin("https://cdn.net/x.png", page)).toBe(true);
     for (const url of ["http://localhost:1/x.png", "http://192.168.1.1/x.png", "http://falcon.localhost/x.png"]) expect(await network.isWithin(url, page)).toBe(false);
     const ours = { webContentsId: undefined, id: 902 };
+    network.expect("http://devbox.localhost/x");
     expect(await from(undefined, "http://devbox.localhost/x", ours)).toBe(true);
     expect(await from(undefined, "http://devbox.localhost/y", ours)).toBe(true);
     expect(await from(undefined, "http://localhost:1/x", ours)).toBe(false);
@@ -137,7 +138,34 @@ it("does not send main to a nearer place than a page is in", async () => {
   expect(await network.isWithin("http://localhost:1/x.png", "http://localhost:3000/")).toBe(true);
   expect(await network.isWithin("https://cdn.net/x.png", "https://shop.com/")).toBe(true);
   const ours = { webContentsId: undefined };
+  for (const url of ["https://cdn.net/x.png", "http://localhost:1/x"]) network.expect(url);
   expect(await from(undefined, "https://cdn.net/x.png", { ...ours, id: 900 })).toBe(true);
   expect(await from(undefined, "http://localhost:1/x", { ...ours, id: 900 })).toBe(false);
   expect(await from(undefined, "http://localhost:1/x", { ...ours, id: 901 })).toBe(true);
+});
+
+describe("a request that says nobody's name", () => {
+  const near = ["http://127.0.0.1:9000/", "ws://127.0.0.1:9000/", "http://localhost:3000/", "http://127.0.0.1.nip.io/", "http://192.168.1.1/", "http://100.100.4.4/", "http://169.254.169.254/latest", "http://devbox.localhost/"];
+
+  it("goes to the web and no nearer, as one of a worker made from `data:`", async () => {
+    for (const initiatorOrigin of ["null", "", undefined]) {
+      for (const url of near) expect([initiatorOrigin, url, await from(initiatorOrigin, url, { webContentsId: undefined })]).toEqual([initiatorOrigin, url, false]);
+      expect(await from(initiatorOrigin, "https://cdn.net/x.js", { webContentsId: undefined })).toBe(true);
+    }
+    // Sent on from the web, under the same id.
+    expect(await from(undefined, "https://cdn.net/x.js", { webContentsId: undefined, id: 910 })).toBe(true);
+    expect(await from(undefined, "http://localhost:3000/", { webContentsId: undefined, id: 910 })).toBe(false);
+    expect(asked).toEqual([]);
+  });
+
+  it("is main's own only when main said so, once and while it asks", async () => {
+    const icon = "http://localhost:3000/icon.png";
+    const over = network.expect(icon);
+    expect(await from("null", icon, { webContentsId: undefined })).toBe(false);
+    expect(await from(undefined, icon, { webContentsId: undefined })).toBe(true);
+    expect(await from(undefined, icon, { webContentsId: undefined })).toBe(false);
+    over();
+    network.expect(icon)();
+    expect(await from(undefined, icon, { webContentsId: undefined })).toBe(false);
+  });
 });
