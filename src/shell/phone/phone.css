@@ -263,7 +263,9 @@
 [data-phone] .win[data-peek="yes"] > :is(.win-main, .win-settings) {
   transform: translateX(100%);
 }
-[data-phone] .win[data-peek="yes"] > .win-main:not([data-pass]) .phone-back {
+/* One way back at a time: that of what is out of sight is not there. */
+[data-phone] .win:is([data-peek="yes"], [data-settings]) > .win-main:not([data-pass]) .phone-back,
+[data-phone] .win:not([data-peek="yes"]) > .win-side:not([data-pass]) .phone-back {
   visibility: hidden;
 }
 /* One over another, as they pass (pass.ts). */
