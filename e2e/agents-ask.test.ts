@@ -51,6 +51,13 @@ test("a no lasts until they write in that chat again, and a yes until it is take
   await messageField(crew.window).press("Enter");
   await waitFor(async () => (await messageField(crew.window).textContent())!.trim() !== "Try again", { message: "what they wrote is sent" });
   assert.ok(!web.asked.some((path) => path.startsWith("/no")));
+  // Also from a phone, or another window: it is not this one that sends it.
+  const again = agent.crew("tabs", "open", at("/no"), "--browser", "user");
+  await askOf(crew, "Asker").getByRole("button", { name: "Deny" }).click();
+  assert.match((await again).text, /Declined by the user/);
+  assert.match((await agent.crew("tabs", "open", at("/no"), "--browser", "user")).text, /Declined by the user/);
+  assert.equal(await askOf(crew, "Asker").count(), 0);
+  await crew.request("turn_start", { sessionId: agent.session.id, cwd: "", text: "Go on, from the phone", nonce: crypto.randomUUID() });
 
   const opening = agent.open(at("/yes"));
   await askOf(crew, "Asker").getByText("30 minutes after its last use, 2 hours at most").waitFor();

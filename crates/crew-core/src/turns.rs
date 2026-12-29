@@ -1760,6 +1760,9 @@ impl TurnHost {
         // A window goes by the workspace's folder, which the session may be older than: a provider
         // keeps a conversation by the folder it runs in, and would not find it in another.
         params.cwd = session::cwd(&self.store, &session)?;
+        if params.hidden != Some(true) && params.from_bot.is_none() {
+            self.store.user_wrote(&session.id, params.nonce.as_deref());
+        }
         let drive = driven(&session);
         if drive.is_none() || params.hidden == Some(true) || params.from_bot.is_some() {
             return self.start(params);
@@ -7594,6 +7597,33 @@ mod mailbox_tests {
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
         panic!("the turn never started");
+    }
+
+    /// The window is told as the user sends, whatever becomes of the message, and of nothing else that starts a turn.
+    #[test]
+    fn a_message_of_the_users_is_told_as_it_is_sent() {
+        let world = world();
+        let ws = workspace(&world);
+        let chat = bot(&world, &ws, "Chat");
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let told = heard.clone();
+        world.host.test_store().set_listener(Arc::new(move |what| {
+            if let crate::store::Changed::UserWrote { session, nonce } = what {
+                told.lock().unwrap().push((session.to_string(), nonce.map(str::to_string)));
+            }
+        }));
+        let say = |text: &str, nonce: &str| -> TurnStart {
+            serde_json::from_value(serde_json::json!({ "sessionId": chat.id, "cwd": "", "text": text, "nonce": nonce })).unwrap()
+        };
+        world.host.start_by_user(say("SLEEP 1", "n1")).unwrap();
+        // It waits for the turn, and is told now.
+        world.host.start_by_user(TurnStart { mode: Some("queue".into()), ..say("next", "n2") }).unwrap();
+        let sent = || vec![(chat.id.clone(), Some("n1".to_string())), (chat.id.clone(), Some("n2".to_string()))];
+        assert_eq!(*heard.lock().unwrap(), sent());
+        settle(&world, &chat.id);
+        world.host.start_by_user(TurnStart { hidden: Some(true), ..say("by Crew", "n3") }).unwrap();
+        settle(&world, &chat.id);
+        assert_eq!(*heard.lock().unwrap(), sent(), "neither the queue being read nor what is hidden is the user writing");
     }
 
     /// Only the user's own doors mark a turn as theirs: what they type, a card

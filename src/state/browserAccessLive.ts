@@ -6,10 +6,10 @@ import { client } from "../lib/client";
 import { LOCAL } from "../lib/client/registry";
 import { failureText } from "../lib/failure";
 import { browserHost } from "../lib/host";
-import type { BrowserAccess, BrowserAccessRequest } from "../lib/protocol";
+import type { BrowserAccess, BrowserAccessRequest, UserWrote } from "../lib/protocol";
 import { useAccess, type AccessAnswer, type AccessAsk, type AccessEnd } from "./browserAccess";
 import { aliasOf } from "./browserMachines";
-import { hearNos, isRefused, refuse } from "./browserNos";
+import { hearNos, hearWrote, isRefused, refuse } from "./browserNos";
 import { usePages } from "./browserPages";
 import { onKin, withHead } from "./chatsOf";
 import { machineFeed } from "./machineFeed";
@@ -131,6 +131,7 @@ export function startAccess() {
     ofCrewds = [...byMachine].flatMap(([envId, { requests }]) => requests.flatMap((request) => (request.parentId ? [] : [ofCrewds.find(({ id }) => id === request.id) ?? fromCrewd(envId, request)])));
     settle();
   });
+  client.on("user-wrote", (payload, envId) => hearWrote(payload as UserWrote, envId));
   onKin(() => {
     const now = (asks: readonly AccessAsk[]) => asks.map(withHead);
     [ofCrewds, ofMain] = [now(ofCrewds), now(ofMain)];

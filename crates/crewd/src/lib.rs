@@ -1009,6 +1009,9 @@ pub fn serve_on(mut config: Config, listen: Listen) -> Result<Handle, String> {
                 text: text.to_string(),
             },
         ),
+        crew_core::store::Changed::UserWrote { session, nonce } => {
+            heard.emit("user-wrote", proto::UserWrote { session_id: session.to_string(), nonce: nonce.map(Into::into) })
+        }
     }));
     let transcripts = crew_core::transcript::TranscriptHub::new(config.store.clone());
     transcripts.set_events(hub.clone());

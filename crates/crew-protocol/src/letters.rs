@@ -139,6 +139,20 @@ pub struct UserAsked {
     pub text: String,
 }
 
+/// The user sent a message to a session, from any of their windows. It comes
+/// as they send it, whether a turn reads it now or it waits. Pushed as
+/// `user-wrote`.
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct UserWrote {
+    pub session_id: String,
+    /// The one its window gave the message, which that window knows as its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub nonce: Option<String>,
+}
+
 /// The user has read a session up to `cursor`; absent, up to its last event.
 #[derive(Serialize, Deserialize, Clone, Debug, TS)]
 #[serde(rename_all = "camelCase")]

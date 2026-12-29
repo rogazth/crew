@@ -56,6 +56,11 @@ pub enum Changed<'a> {
         kind: &'a str,
         text: &'a str,
     },
+    /// The user sent a message to a session, from any window. `nonce`: the one that window gave it.
+    UserWrote {
+        session: &'a str,
+        nonce: Option<&'a str>,
+    },
 }
 
 /// Told what changed (see [`Store::set_listener`]).
@@ -272,6 +277,11 @@ impl Store {
     /// What a subagent waits on has reached the user.
     pub fn user_asked(&self, session: &str, subagent: &str, kind: &str, text: &str) {
         self.changed(Changed::UserAsked { session, subagent, kind, text });
+    }
+
+    /// The user sent a message to a session, before anything is done with it.
+    pub fn user_wrote(&self, session: &str, nonce: Option<&str>) {
+        self.changed(Changed::UserWrote { session, nonce });
     }
 
     /// The workspace's description or rules changed. Called once the write is done.

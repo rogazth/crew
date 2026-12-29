@@ -3162,6 +3162,17 @@ subagentId: string,
  */
 kind: string, text: string, };
 
+/**
+ * The user sent a message to a session, from any of their windows. It comes
+ * as they send it, whether a turn reads it now or it waits. Pushed as
+ * `user-wrote`.
+ */
+export type UserWrote = { sessionId: string, 
+/**
+ * The one its window gave the message, which that window knows as its own.
+ */
+nonce?: string, };
+
 export type VaultCallback = { state: string, 
 /**
  * The redirect the tab caught, whole: `http://127.0.0.1:…/callback?code=…&state=…`.
