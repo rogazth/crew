@@ -619,6 +619,40 @@ async fn a_parent_passes_on_only_the_leave_it_has() {
     }
 }
 
+/// The user is asked in the chat at the top, however deep the subagent, and
+/// the yes is still only the one's who asked.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subagent_asks_in_the_chat_at_the_top_and_only_it_gets_the_leave() {
+    let daemon = daemon("asked-in");
+    daemon.handle.browser().access().set_call_wait(Duration::from_secs(20));
+    let mut window = Window::open(&daemon.handle, &daemon.workspace).await;
+    let (ada_id, ada) = daemon.session("Ada");
+    let (mid_id, mid) = daemon.child(&ada_id, "Middle");
+    let (leaf_id, leaf) = daemon.child(&mid_id, "Leaf");
+    let (other_id, other) = daemon.child(&ada_id, "Other");
+    let asking = |token: &str| {
+        let (socket, token) = (daemon.bridge.socket_path(), token.to_string());
+        tokio::task::spawn_blocking(move || call(&socket, &token, "browser_snapshot", snapshot()))
+    };
+    let access = daemon.handle.browser().access().clone();
+    let its = asking(&leaf);
+    let request = window.asked_for_session(&leaf_id).await;
+    assert_eq!(request["askedIn"], ada_id.as_str(), "{request}");
+    assert!(access.asked_in(&ada_id) && !access.asked_in(&leaf_id) && !access.asked_in(&mid_id));
+    window.answer(&request, true).await;
+    its.await.expect("join").expect("allowed");
+    daemon.call(&leaf, "release_tab", json!({})).await.expect("release");
+    for (id, token) in [(&mid_id, &mid), (&other_id, &other), (&ada_id, &ada)] {
+        let its = asking(token);
+        let request = window.asked_for_session(id).await;
+        let shown = request.get("askedIn").and_then(Value::as_str);
+        assert_eq!(shown, (id != &ada_id).then_some(ada_id.as_str()), "{request}");
+        window.answer(&request, false).await;
+        its.await.expect("join").expect_err("the leaf's leave covered it");
+    }
+    assert!(!access.asked_in(&ada_id));
+}
+
 /// A request waits as long as the turn that made it: when the turn ends,
 /// it leaves the user's screen and the call waiting on it is let go.
 #[tokio::test(flavor = "multi_thread")]

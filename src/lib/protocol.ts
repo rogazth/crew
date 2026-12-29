@@ -431,6 +431,11 @@ id: string, sessionId: string, sessionName: string, workspaceId: string,
  */
 parentId?: string, 
 /**
+ * The chat at the top, for a subagent's request: where the user is asked.
+ * A yes covers `sessionId` and what is under it, not that chat.
+ */
+askedIn?: string, 
+/**
  * The tab it wants to read or drive; none when it wants to open one.
  */
 tab?: string, title: string, 

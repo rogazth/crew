@@ -9,7 +9,9 @@
 //!
 //! Only the user gives leave. A session passes on what it has to those it
 //! starts, and nothing it does not have: with none above it, a subagent's
-//! request is the user's to answer, whatever its parent's autonomy.
+//! request is the user's to answer, whatever its parent's autonomy. They are
+//! asked in the chat at the top (`asked_in`), and a yes still covers only the
+//! subagent that asked and those under it.
 //!
 //! This is a courtesy, so an agent asks in its own turn and hears why not. What
 //! holds is the list the window keeps (`electron/browser/leaves.ts`), which goes
@@ -174,6 +176,15 @@ impl Access {
         lock(lock_).pending.get(session_id).map(|pending| pending.request.clone())
     }
 
+    /// Whether the user has a request to answer in `chat`: its own, or one of a subagent under it.
+    pub fn asked_in(&self, chat: &str) -> bool {
+        let (lock_, _) = &*self.shared;
+        lock(lock_)
+            .pending
+            .values()
+            .any(|pending| pending.request.asked_in.as_deref().unwrap_or(&pending.request.session_id) == chat)
+    }
+
     /// Ok when `holder` may use the user's browser for `want`, asking first
     /// the user when it has to; the call waits for the answer.
     /// The first call to see a yes given to this session gets [`granted`] to
@@ -231,6 +242,7 @@ impl Access {
                     session_name: holder.label.clone(),
                     workspace_id: workspace_id.to_string(),
                     parent_id: None,
+                    asked_in: (root != session).then(|| root.clone()),
                     tab: want.tab.clone(),
                     title: want.title.clone(),
                     url: want.url.clone(),

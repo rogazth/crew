@@ -2265,6 +2265,11 @@ pub struct BrowserAccessRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub parent_id: Option<String>,
+    /// The chat at the top, for a subagent's request: where the user is asked.
+    /// A yes covers `sessionId` and what is under it, not that chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub asked_in: Option<String>,
     /// The tab it wants to read or drive; none when it wants to open one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
