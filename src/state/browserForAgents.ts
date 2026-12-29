@@ -4,7 +4,7 @@ import { defineSetting } from "../lib/settingsEngine/define";
 import { keptSetting } from "./keptSetting";
 
 /** Whether agents may use the browser of a window where nobody has said. */
-const UNSAID = false;
+const UNSAID = true;
 const KEY = "crew:browserForAgents";
 
 /** What crewd does as an agent asks for the person's browser. Main asks for itself, also with `always`. */
@@ -42,7 +42,7 @@ function settle() {
 export async function letAgentsBrowse(on: boolean) {
   localStorage.setItem(KEY, on ? "on" : "off");
   useChosen.setState({ on });
-  // An agent that asks hears from its crewd that it may not, and not that there is no window.
+  // Every window hears it, and so does crewd, which then lets no agent in.
   await access.change((said) => (on ? (said === "never" ? "ask" : said) : "never"));
   settle();
 }

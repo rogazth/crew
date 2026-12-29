@@ -1,4 +1,4 @@
-// As the app ships, no agent on any machine may use this window's browser: with the switch off (src/state/browserForAgents.ts) neither the window nor main says a
+// Once the person turns it off, no agent on any machine may use this window's browser: with the switch off (src/state/browserForAgents.ts) neither the window nor main says a
 // word of it to any crewd, whatever is open and whichever machines are linked. Every message that leaves is watched.
 import assert from "node:assert/strict";
 import { test } from "node:test";

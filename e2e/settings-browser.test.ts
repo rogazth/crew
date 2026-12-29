@@ -57,13 +57,13 @@ async function shot(name: string) {
   await crew.window.screenshot({ path: path.join(SHOTS, `${name}.png`) });
 }
 
-test("it is as it was left in 0.13.1, but for the agents, which are off until the person says so here", async () => {
+test("it is as it was left in 0.13.1, and agents may use it where nobody has said", async () => {
   await open();
   const names = await sections(crew).getByRole("region", { name: "App" }).getByRole("button").allTextContents();
   assert.equal(names[names.indexOf("Notifications") + 1], "Browser");
   await page().getByRole("combobox", { name: "Search engine" }).filter({ hasText: "DuckDuckGo" }).waitFor();
   assert.equal(await page().getByRole("switch", { name: "Open links in your default browser" }).getAttribute("aria-checked"), "true");
-  await isOn(false);
+  await isOn(true);
   assert.deepEqual(await page().getByRole("list", { name: "Sites" }).getByRole("listitem").allInnerTexts().then((all) => all.map((text) => text.split("\n").filter(Boolean).join("|"))), [
     "maps.example|Location",
     "meet.example|Camera, Microphone · Blocked: Location",
@@ -140,10 +140,9 @@ test("browsing data is cleared from here", async () => {
   assert.equal(await visits(), 0);
 });
 
-test("an agent is let in here: it asks, works in sight, gives the page back, and is out once it is off", async () => {
-  await agents().click();
+test("with nothing said an agent asks, works in sight once it is let in, gives the page back, and is out once it is off", async () => {
   await isOn(true);
-  assert.equal(await crew.window.evaluate(() => localStorage.getItem("crew:browserForAgents")), "on");
+  assert.equal(await crew.window.evaluate(() => localStorage.getItem("crew:browserForAgents")), null);
   // What was said of it before is only what its crewd does: this window asks all the same.
   assert.equal(await kept("browser.user_access"), "always");
   await leave();
@@ -170,6 +169,9 @@ test("an agent is let in here: it asks, works in sight, gives the page back, and
   await waitFor(async () => (await kept("browser.user_access")) === "never", { message: "it is kept" });
   await waitFor(() => crew.window.evaluate(() => !("asItWas" in window)).catch(() => false), { message: "the window starts again" });
   await crew.window.getByRole("complementary", { name: "Sidebar" }).waitFor();
+  await open();
+  await isOn(false);
+  await crew.reload();
   await open();
   await isOn(false);
   await agent.again();

@@ -77,7 +77,7 @@ export type LaunchOptions = {
    * that makes a bot through the dialog finds its chat empty.
    */
   greeting?: boolean;
-  /** Whether agents may use the window's browser (src/state/browserForAgents.ts): here they may, unless a spec says no. As the app ships it is off. */
+  /** Whether agents may use the window's browser (src/state/browserForAgents.ts): here they may, unless a spec says no, as in the app. */
   browserForAgents?: boolean;
 };
 
