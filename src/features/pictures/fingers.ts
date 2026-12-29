@@ -205,15 +205,16 @@ export function followFingers(stage: HTMLElement, reel: HTMLElement, held: Held,
   };
   /** A finger that stayed asked for its menu. */
   const menu = () => fingers.size > 0 && doing === null && void (doing = "over");
-  // What it did is done: no click comes of it.
-  const ended = (event: TouchEvent) => event.cancelable && event.preventDefault();
+  // What they do is done here: no click comes of it, nor a scroll of the browser's. One that was thrown would go on for Chrome, and the next tap only stop it.
+  const ours = (event: TouchEvent) => event.cancelable && event.preventDefault();
 
   stage.addEventListener("pointerdown", came);
   stage.addEventListener("pointermove", moved);
   stage.addEventListener("pointerup", left);
   stage.addEventListener("pointercancel", left);
   stage.addEventListener("contextmenu", menu);
-  stage.addEventListener("touchend", ended, { passive: false });
+  stage.addEventListener("touchmove", ours, { passive: false });
+  stage.addEventListener("touchend", ours, { passive: false });
   return () => {
     clearTimeout(tapped?.timer);
     clearTimeout(landing);
@@ -223,6 +224,7 @@ export function followFingers(stage: HTMLElement, reel: HTMLElement, held: Held,
     stage.removeEventListener("pointerup", left);
     stage.removeEventListener("pointercancel", left);
     stage.removeEventListener("contextmenu", menu);
-    stage.removeEventListener("touchend", ended);
+    stage.removeEventListener("touchmove", ours);
+    stage.removeEventListener("touchend", ours);
   };
 }
