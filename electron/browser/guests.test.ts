@@ -93,7 +93,6 @@ vi.mock("electron", () => {
       getPath: (name: string) => (name === "userData" ? electron.userData : "/tmp"),
       getApplicationNameForProtocol: electron.appForProtocol,
     },
-    webFrameMain: { fromId: () => null },
     BrowserWindow: { fromWebContents: (contents: { destroy: () => void }) => ({ isFocused: () => true, destroy: () => contents.destroy() }) },
     clipboard: { writeText: electron.writeText },
     Menu: {
@@ -453,26 +452,27 @@ describe("popups and navigation", () => {
     expect(event.prevented).toBe(true);
   });
 
-  it("closes the person's own windows that a script in the page gets into, also by a frame, and leaves another site's", () => {
-    willAttach({ ...PAGE, src: "https://a.com" });
-    const guest = didAttach();
-    const window = (url: string, ...origins: string[]) => {
-      const popup = Object.assign(new FakeContents(), { url, mainFrame: { framesInSubtree: origins.map((origin) => ({ origin })) } });
-      guest.emit("did-create-window", popupWindow(popup));
+  it("closes every window a page opened, whoever had it and wherever they are, and none of another page's", () => {
+    const attached = () => {
+      willAttach({ ...PAGE, src: "https://a.com" });
+      return didAttach();
+    };
+    const [guest, other] = [attached(), attached()];
+    const window = (from: FakeContents, url: string) => {
+      const popup = Object.assign(new FakeContents(), { url });
+      from.emit("did-create-window", popupWindow(popup));
       return popup;
     };
-    const signIn = window("https://accounts.google.com/", "https://accounts.google.com");
-    const page = guest as unknown as Parameters<typeof guests.hasPopupsReached>[0];
-    const ran = new Set(["https://a.com"]);
-    expect(guests.hasPopupsReached(page, ran)).toBe(false);
-    const reached = [window("https://a.com/pop", "https://a.com"), window("about:blank", "https://a.com"), window("https://b.com/", "https://b.com", "https://a.com")];
-    const elsewhere = didAttach();
-    expect(guests.hasPopupsReached(elsewhere as unknown as typeof page, ran)).toBe(false);
-    expect(guests.hasPopupsReached(page, ran)).toBe(true);
-    guests.closePopupsReached(page, ran);
-    expect(reached.map((popup) => popup.destroyed)).toEqual([true, true, true]);
-    expect(signIn.destroyed).toBe(false);
-    expect(guests.hasPopupsReached(page, ran)).toBe(false);
+    const page = guest as unknown as Parameters<typeof guests.hasPopups>[0];
+    const theirs = window(other, "https://a.com/pop");
+    expect(guests.hasPopups(page)).toBe(false);
+    const signIn = window(guest, "https://accounts.google.com/");
+    const all = [signIn, window(guest, "about:blank"), window(signIn, "https://accounts.google.com/help")];
+    expect(guests.hasPopups(page)).toBe(true);
+    guests.closePopups(page);
+    expect(all.map((popup) => popup.destroyed)).toEqual([true, true, true]);
+    expect(theirs.destroyed).toBe(false);
+    expect(guests.hasPopups(page)).toBe(false);
   });
 
   it("opens no window for a page that is shut", () => {
@@ -480,24 +480,10 @@ describe("popups and navigation", () => {
     const guest = Object.assign(didAttach(), { isFocused: () => false });
     const pop = () => open(guest, "https://a.com/pop", "new-window", "width=300,height=200");
     expect(pop().action).toBe("allow");
-    guests.shutPage(guest as unknown as Parameters<typeof guests.shutPage>[0], new Set(["https://a.com"]));
+    guests.shutPage(guest as unknown as Parameters<typeof guests.shutPage>[0], true);
     expect(pop().action).toBe("deny");
-    guests.shutPage(guest as unknown as Parameters<typeof guests.shutPage>[0], null);
+    guests.shutPage(guest as unknown as Parameters<typeof guests.shutPage>[0], false);
     expect(pop().action).toBe("allow");
-  });
-
-  it("closes a window that a page that is shut brings back to where its script gets in", () => {
-    willAttach({ ...PAGE, src: "https://a.com" });
-    const guest = Object.assign(didAttach(), { isFocused: () => false });
-    const popup = Object.assign(new FakeContents(), { url: "https://b.com/", mainFrame: { framesInSubtree: [{ origin: "https://b.com" }] } });
-    guest.emit("did-create-window", popupWindow(popup));
-    const page = guest as unknown as Parameters<typeof guests.shutPage>[0];
-    guests.shutPage(page, new Set(["https://a.com"]));
-    popup.emit("did-frame-navigate", {}, "https://b.com/2", 200, "", true, 1, 1);
-    expect(popup.destroyed).toBe(false);
-    Object.assign(popup, { url: "about:blank", mainFrame: { framesInSubtree: [{ origin: "https://a.com" }] } });
-    popup.emit("did-frame-navigate", {}, "about:blank", 200, "", true, 1, 1);
-    expect(popup.destroyed).toBe(true);
   });
 
   it("holds mailto to the same budget as windows", () => {

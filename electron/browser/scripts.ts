@@ -14,17 +14,17 @@ type Options = {
   isTyped: (guest: WebContents) => boolean;
   /** Whether the page came of a form that was sent: asked for again as it was, the form would be sent again. */
   wasPosted: (guest: WebContents) => boolean;
-  /** The windows of the page a script that ran in these origins gets into, whoever opened them, and from there back into the page. */
-  hasPopups: (guest: WebContents, origins: ReadonlySet<string>) => boolean;
-  closePopups: (guest: WebContents, origins: ReadonlySet<string>) => void;
-  /** Keeps the person's keys, pointer and clipboard from the page, what the page would send, and its windows from where scripts ran, until it is let be. */
-  shut: (guest: WebContents, ran: ReadonlySet<string> | null) => void;
+  /** The windows the page opened, whoever had it then: a script gets into those, and from there back into the page. */
+  hasPopups: (guest: WebContents) => boolean;
+  closePopups: (guest: WebContents) => void;
+  /** Keeps the person's keys, pointer and clipboard from the page, what the page would send, and it from opening windows, until it is let be. */
+  shut: (guest: WebContents, on: boolean) => void;
   changed: () => void;
 };
 
 /** Who left one, and the site and workspace it had leave for. */
 export type Left = { machine: string; name: string; sessions: ReadonlySet<string>; workspaceId: string; site: string | null };
-type Ran = Left & { guest: WebContents; origins: ReadonlySet<string>; state: "runs" | Reload["state"] };
+type Ran = Left & { guest: WebContents; state: "runs" | Reload["state"] };
 
 /** Without its fragment, an address is a new document even when it is the page's own. */
 const plain = (url: string) => url.split("#")[0]!;
@@ -38,19 +38,14 @@ export function createScripts({ guestOf, isTyped, wasPosted, hasPopups, closePop
 
   const to = (one: Ran, state: Ran["state"]) => {
     one.state = state;
-    shut(one.guest, state === "asks" || state === "loads" ? one.origins : null);
+    shut(one.guest, state === "asks" || state === "loads");
     changed();
   };
   const gone = (guest: WebContents, whole = false) => {
     for (const [tab, one] of ran) {
       if (one.guest !== guest) continue;
-      // One came back to it as it went: it may be in the new document already.
-      if (!whole && one.state === "loads" && hasPopups(guest, one.origins)) {
-        load(one, true);
-        continue;
-      }
-      if (!guest.isDestroyed()) shut(guest, null);
-      if (!whole && (one.state === "runs" || one.state === "left") && hasPopups(guest, one.origins)) continue;
+      if (!guest.isDestroyed()) shut(guest, false);
+      if (!whole && (one.state === "runs" || one.state === "left") && hasPopups(guest)) continue;
       ran.delete(tab);
       changed();
     }
@@ -58,7 +53,7 @@ export function createScripts({ guestOf, isTyped, wasPosted, hasPopups, closePop
   const load = (one: Ran, whatever: boolean) => {
     const { guest } = one;
     to(one, "loads");
-    closePopups(guest, one.origins);
+    closePopups(guest);
     stayInstead(guest, whatever ? null : () => to(one, "asks"));
     if (wasPosted(guest)) void guest.loadURL(plain(guest.getURL())).catch(() => {});
     else guest.reload();
@@ -70,8 +65,7 @@ export function createScripts({ guestOf, isTyped, wasPosted, hasPopups, closePop
       const guest = guestOf(tab);
       if (!guest) return;
       const before = ran.get(tab);
-      const origins = new Set(before?.guest === guest ? before.origins : []).add(guest.mainFrame.origin);
-      ran.set(tab, { ...left, guest, origins, state: before?.guest === guest && before.state !== "left" ? before.state : "runs" });
+      ran.set(tab, { ...left, guest, state: before?.guest === guest && before.state !== "left" ? before.state : "runs" });
       if (watched.has(guest)) return;
       watched.add(guest);
       guest.on("did-navigate", () => gone(guest));
@@ -91,7 +85,7 @@ export function createScripts({ guestOf, isTyped, wasPosted, hasPopups, closePop
       if (!one || one.guest !== guestOf(tab) || one.state === "asks" || one.state === "loads") return;
       if (!isTyped(one.guest)) return load(one, false);
       to(one, "asks");
-      closePopups(one.guest, one.origins);
+      closePopups(one.guest);
     },
     /** The tabs these sessions left one in, held or not. */
     tabsOf: (machine: string, sessions: ReadonlySet<string>): string[] => [...ran].flatMap(([tab, one]) => (one.machine === machine && [...one.sessions].some((id) => sessions.has(id)) ? [tab] : [])),

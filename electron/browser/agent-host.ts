@@ -12,7 +12,7 @@ import { aliasOf } from "./aliases";
 import { importSiteCookies } from "./cookies";
 import { guardClipboard } from "./clipboard-guard";
 import { createGuard, type Guard } from "./guard";
-import { closeAgentPopups, closePopupsReached, hasPopupsReached, isAppWindow, isNear, isTyped, noticeOnPage, pageOfFrame, pageSession, setAgentRules, shutPage, wasPosted } from "./guests";
+import { closeAgentPopups, closePopups, hasPopups, isAppWindow, isNear, isTyped, noticeOnPage, pageOfFrame, pageSession, setAgentRules, shutPage, wasPosted } from "./guests";
 import type { DaemonInfo, HostLink } from "./host-link";
 import { startMachineHosts, type Machine, type ShownPage } from "./machine-hosts";
 import { createScripts } from "./scripts";
@@ -117,7 +117,7 @@ export function offerBrowser(hosts: Hosts): { stop(): void } {
     end: (tab, why) => tools.stopTab(tab, why),
     tell: (machine, method, params) => tell(machine, method, params),
     closePopups: closeAgentPopups,
-    scripts: (changed) => createScripts({ guestOf, isTyped, wasPosted, hasPopups: hasPopupsReached, closePopups: closePopupsReached, shut: shutPage, changed }),
+    scripts: (changed) => createScripts({ guestOf, isTyped, wasPosted, hasPopups, closePopups, shut: shutPage, changed }),
     onHolds: (list) => {
       const locked = list.flatMap(({ tab, acting, control }) => (acting && !control ? [tab] : []));
       const taken = list.flatMap(({ tab, control }) => (control ? [tab] : []));

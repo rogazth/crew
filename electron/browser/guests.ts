@@ -100,8 +100,8 @@ const popups = new Map<number, PromptTarget>();
 const popupPages = new Map<number, WebContents>();
 /** Those that were opened while an agent had their page. */
 const agentPopups = new Set<number>();
-/** Pages that hear nothing of the person's and send nothing, until another document is there (scripts.ts), and the origins a script ran in there. */
-const shut = new Map<number, ReadonlySet<string>>();
+/** Pages that hear nothing of the person's and send nothing, until another document is there (scripts.ts). */
+const shut = new Set<number>();
 /** Those of them whose old document is still the one that asks for things. */
 const silent = new Set<number>();
 /** Whose each frame is that there has been, by its own name for itself: the clipboard says it of a copy (clipboard-guard.ts). */
@@ -381,15 +381,15 @@ function strangersAt(id: number | undefined, origin: string, partition: string, 
 /** The pages and popups with a document of a site, also in a frame. */
 function pagesAt(origin: string, partition: string): number[] {
   const pages = [...[...guests.values()].map(({ guest }) => guest), ...popupPages.values()];
-  return pages.filter((page) => !page.isDestroyed() && partitionOf(page.session) === partition && isAt(page, new Set([origin]))).map(({ id }) => id);
+  return pages.filter((page) => !page.isDestroyed() && partitionOf(page.session) === partition && isAt(page, origin)).map(({ id }) => id);
 }
 
-/** Whether a page has a document of one of these origins, also in a frame. A blank one is of whoever opened it, which only the frame says. */
-function isAt(page: WebContents, origins: ReadonlySet<string>): boolean {
-  if (origins.has(originOf(page.getURL()) ?? "")) return true;
+/** Whether a page has a document of an origin, also in a frame. A blank one is of whoever opened it, which only the frame says. */
+function isAt(page: WebContents, origin: string): boolean {
+  if (originOf(page.getURL()) === origin) return true;
   return (page.mainFrame?.framesInSubtree ?? []).some((frame) => {
     try {
-      return origins.has(frame.origin);
+      return frame.origin === origin;
     } catch {
       // It went meanwhile.
       return false;
@@ -976,18 +976,17 @@ export function noteTyped(contents: WebContents): void {
 export const isTyped = (contents: WebContents): boolean => typedIn.has(contents.id);
 export const wasPosted = (contents: WebContents): boolean => posted.has(contents.id);
 
-/** The windows of a page that a script of an agent's can be in: those opened while an agent had it, and any with a document of where one ran. */
-const popupsReached = (contents: WebContents, origins: ReadonlySet<string>): WebContents[] =>
-  [...popupPages].filter(([id, popup]) => popups.get(id)?.pageId === contents.id && !popup.isDestroyed() && (agentPopups.has(id) || isAt(popup, origins))).map(([, popup]) => popup);
-export const hasPopupsReached = (contents: WebContents, origins: ReadonlySet<string>): boolean => popupsReached(contents, origins).length > 0;
-export const closePopupsReached = (contents: WebContents, origins: ReadonlySet<string>): void => popupsReached(contents, origins).forEach(closePopup);
+/** The windows a page opened, also those the person had before an agent came: a script sends one of another site to a blank page of its own, and is in it. */
+const popupsOf = (contents: WebContents): WebContents[] => [...popupPages].filter(([id, popup]) => popups.get(id)?.pageId === contents.id && !popup.isDestroyed()).map(([, popup]) => popup);
+export const hasPopups = (contents: WebContents): boolean => popupsOf(contents).length > 0;
+export const closePopups = (contents: WebContents): void => popupsOf(contents).forEach(closePopup);
 const closePopup = (popup: WebContents) => BrowserWindow.fromWebContents(popup)?.destroy();
 
 /** Keeps the person's keys, pointer and paste from a page, and what it would send, or lets it be again. */
-export function shutPage(contents: WebContents, ran: ReadonlySet<string> | null): void {
-  if (!ran) return [shut, silent].forEach((held) => held.delete(contents.id));
-  shut.set(contents.id, ran);
-  silent.add(contents.id);
+export function shutPage(contents: WebContents, on: boolean): void {
+  for (const held of [shut, silent]) if (on) held.add(contents.id);
+  else held.delete(contents.id);
+  if (!on) return;
   // The menu's paste goes to whoever has the keys, and asks no listener.
   const host = guests.get(contents.id)?.host;
   if (host && !host.isDestroyed() && contents.isFocused()) host.focus();
@@ -1183,11 +1182,6 @@ function guardPopup(
     if (details.isMainFrame && !details.isSameDocument) dropPrompts(id);
   });
   popup.on("did-navigate", () => forgetReach(id, partition));
-  // One that was elsewhere, which a page that is shut brings back to where its script gets in.
-  popup.on("did-frame-navigate", () => {
-    const ran = shut.get(openerId);
-    if (ran && isAt(popup, ran)) closePopup(popup);
-  });
   nameWindow(window);
   presses.watch(popup);
   guardNavigation(popup);
