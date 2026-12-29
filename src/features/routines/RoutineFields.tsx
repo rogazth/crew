@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { Field, TextField } from "../../kit/Field";
 import { Form, FormButtons, FormField, FormLine } from "../../kit/Form";
 import type { Plan } from "../../lib/schedule";
@@ -12,6 +12,8 @@ type RoutineFieldsProps = {
   zone: string | null;
   /** It is being made: the keys go to its name. */
   fresh?: boolean;
+  /** Its name, for who gives it the keys: a dialog does it only as it opens. */
+  nameRef?: Ref<HTMLInputElement>;
   locked: boolean;
   /** Where it does its work, beside its name. */
   chat: ReactNode;
@@ -21,12 +23,12 @@ type RoutineFieldsProps = {
 };
 
 /** What to do and when, whoever does it. */
-export function RoutineFields({ said, zone, fresh = false, locked, chat, children, onType }: RoutineFieldsProps) {
+export function RoutineFields({ said, zone, fresh = false, nameRef, locked, chat, children, onType }: RoutineFieldsProps) {
   return (
     <Form>
       <FormLine>
         <FormField name="Name">
-          <Field data-first={fresh || undefined} placeholder="Routine name" maxLength={80} value={said.name} readOnly={locked} onChange={(event) => onType({ name: event.target.value })} />
+          <Field ref={nameRef} data-first={fresh || undefined} placeholder="Routine name" maxLength={80} value={said.name} readOnly={locked} onChange={(event) => onType({ name: event.target.value })} />
         </FormField>
         {chat}
       </FormLine>

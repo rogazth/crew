@@ -4,6 +4,7 @@ import { EditPage } from "../../kit/EditPage";
 import { MenuItem } from "../../kit/Menu";
 import { More } from "../../kit/More";
 import { PagePart } from "../../kit/Page";
+import { useLanding } from "../../kit/useLanding";
 import { envOfSession } from "../../lib/client/registry";
 import type { Routine } from "../../lib/routines";
 import { newPlan, planOf, planProblem } from "../../lib/schedule";
@@ -135,6 +136,7 @@ export function RoutinePage({ id, workspaceId, ofBot = false, of, back, edit, as
 export function NewRoutinePage({ workspaceId, sessionId, off, back, edit, asking, type, onSaved, onStay, onDiscard }: Inside & { sessionId: string; off: boolean }) {
   const [blank] = useState((): RoutineForm => ({ name: "", prompt: "", bot: sessionId, plan: newPlan() }));
   const [draft] = useState(() => `${NEW} ${crypto.randomUUID()}`);
+  const first = useLanding<HTMLInputElement>(true);
   const problem = useRoutinesAsked((state) => state.problems[draft]);
   const zone = useZoneOf(envOfSession(sessionId));
   useEffect(() => () => leaveRoutineEdit(draft), [draft]);
@@ -155,7 +157,7 @@ export function NewRoutinePage({ workspaceId, sessionId, off, back, edit, asking
       onCancel={back.go}
       onStay={onStay}
       onDiscard={onDiscard}
-      form={<RoutineFields fresh said={form} zone={zoneSaid(zone)} locked={off} chat={null} onType={(typed) => type(blank, typed)} />}
+      form={<RoutineFields fresh nameRef={first} said={form} zone={zoneSaid(zone)} locked={off} chat={null} onType={(typed) => type(blank, typed)} />}
     />
   );
 }

@@ -270,7 +270,7 @@ describe("here", () => {
     const search = crew.window.getByRole("dialog", { name: "Search" });
     const actions = search.getByRole("option");
     await actions.first().waitFor();
-    assert.deepEqual((await actions.allInnerTexts()).slice(0, 2), ["New tab", "New bot"]);
+    assert.deepEqual((await actions.allInnerTexts()).slice(0, 2), ["Tab", "Bot"]);
     await search.getByRole("combobox").fill("new bot");
     await search.getByRole("option", { name: "New bot", exact: true }).first().waitFor();
     await press("Enter");
