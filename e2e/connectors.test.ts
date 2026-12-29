@@ -710,18 +710,38 @@ test("two accounts of an app are told apart in the chat, and one that is signed 
   await chip.click();
   await chip.getByText("+1", { exact: true }).waitFor();
   assert.equal(await logos.count(), 3);
-  // With no room they go one over another, and the word stays whole.
+  // Side by side while they fit. With no room, one that does not fit is left out, never cut, and +N goes with it.
   const seen = () =>
     chip.evaluate((one) => {
-      const [first, second] = [...one.querySelectorAll(".apps-logo")].map((logo) => logo.getBoundingClientRect().left);
-      return { apart: second! - first!, whole: one.scrollWidth <= one.clientWidth };
+      const row = one.querySelector(".apps-logos")!;
+      const clip = row.getBoundingClientRect();
+      const inside = (box: DOMRect) => box.width > 0 && box.left >= clip.left - 0.5 && box.right <= clip.right + 0.5 && box.top >= clip.top - 0.5 && box.bottom <= clip.bottom + 0.5;
+      const boxes = [...row.querySelectorAll(".apps-logo")].map((logo) => logo.getBoundingClientRect());
+      const drawn = boxes.filter(inside);
+      const cuts = (box: DOMRect) => {
+        const wide = Math.min(box.right, clip.right) - Math.max(box.left, clip.left);
+        const high = Math.min(box.bottom, clip.bottom) - Math.max(box.top, clip.top);
+        return wide > 0.5 && high > 0.5 && !inside(box);
+      };
+      const more = row.querySelector(".apps-more")?.getBoundingClientRect();
+      return {
+        apart: drawn.length >= 2 ? drawn[1]!.left - drawn[0]!.left : null,
+        cut: boxes.filter(cuts).length + (more && cuts(more) ? 1 : 0),
+        hidden: boxes.length - drawn.length,
+        more: Boolean(more && inside(more)),
+        whole: one.scrollWidth <= one.clientWidth,
+      };
     });
   await chip.evaluate((one) => (one.parentElement!.style.width = "300px"));
-  await waitFor(async () => (await seen()).apart === 23, { message: "they are side by side" });
-  assert.equal((await seen()).whole, true);
+  await waitFor(async () => {
+    const now = await seen();
+    return now.apart !== null && Math.abs(now.apart - 23) <= 0.5 && now.cut === 0 && now.whole && !(now.hidden > 0 && now.more);
+  }, { message: "they are side by side" });
   await chip.evaluate((one) => (one.parentElement!.style.width = "150px"));
-  await waitFor(async () => (await seen()).apart === 11, { message: "they are one over another" });
-  assert.equal((await seen()).whole, true);
+  await waitFor(async () => {
+    const now = await seen();
+    return now.cut === 0 && now.whole && (now.apart === null || Math.abs(now.apart - 23) <= 0.5) && !(now.hidden > 0 && now.more);
+  }, { message: "what does not fit is left out" });
   await chip.evaluate((one) => (one.parentElement!.style.width = ""));
   await settled();
   await pictures("apps-mas");

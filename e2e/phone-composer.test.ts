@@ -1,8 +1,10 @@
 // The composer on a phone: what is in it starts and ends on the same two lines, a finger has 44px of each thing, and nothing is past its edge
-// on a narrow one, with whoever works for the chat in its tray.
+// on a narrow one. Under it, the light through "working" is that word, and the logos of Apps sit side by side.
 import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
 import { after, before, test } from "node:test";
 import type { Page } from "playwright-core";
+import { agentAtWork } from "./agents.ts";
 import type { Session } from "../src/lib/types.ts";
 import { launchCrew, messageField, waitFor, wordsOf, type Crew } from "./harness.ts";
 import { openPhone, type Phone } from "./phone.ts";
@@ -107,4 +109,116 @@ test("Enter goes on with a list and leaves it from an empty item, by its key or 
   }
   assert.equal(await phone.locator(".win-main .talk-row").count(), 0, "none of it was sent");
   await field.fill("");
+});
+
+/** Where the logos and the light through "working" are, once the tray has settled. */
+const tray = () =>
+  phone.evaluate(() => {
+    const composer = document.querySelector(".win-main .composer")!;
+    const edge = composer.getBoundingClientRect().right;
+    const chip = document.querySelector(".win-main .apps-chip")!;
+    const row = chip.querySelector(".apps-logos");
+    const word = [...chip.querySelectorAll("span")].find((span) => span.childNodes.length === 1 && span.textContent === "Apps")!;
+    const wordBox = word.getBoundingClientRect();
+    const chipBox = chip.getBoundingClientRect();
+    const clip = row?.getBoundingClientRect();
+    const inside = (box: DOMRect, of: DOMRect) => box.width > 0 && box.left >= of.left - 0.5 && box.right <= of.right + 0.5 && box.top >= of.top - 0.5 && box.bottom <= of.bottom + 0.5;
+    const logos = row ? [...row.querySelectorAll(".apps-logo")].map((logo) => logo.getBoundingClientRect()) : [];
+    const drawn = clip ? logos.filter((box) => inside(box, clip)) : [];
+    const cuts = (box: DOMRect) => {
+      if (!clip) return false;
+      const wide = Math.min(box.right, clip.right) - Math.max(box.left, clip.left);
+      const high = Math.min(box.bottom, clip.bottom) - Math.max(box.top, clip.top);
+      return wide > 0.5 && high > 0.5 && !inside(box, clip);
+    };
+    let overlap = false;
+    for (let i = 0; i < drawn.length; i++)
+      for (let j = i + 1; j < drawn.length; j++) {
+        const wide = Math.min(drawn[i]!.right, drawn[j]!.right) - Math.max(drawn[i]!.left, drawn[j]!.left);
+        const high = Math.min(drawn[i]!.bottom, drawn[j]!.bottom) - Math.max(drawn[i]!.top, drawn[j]!.top);
+        if (wide > 0.5 && high > 0.5) overlap = true;
+      }
+    const more = row?.querySelector(".apps-more")?.getBoundingClientRect();
+    const lightEl = document.querySelector(".win-main .write-tray .talk-light");
+    let light: { box: number; word: number; shift: number } | null = null;
+    if (lightEl && getComputedStyle(lightEl).display !== "none" && lightEl.getClientRects().length > 0) {
+      const held = lightEl.querySelector(":scope > span > span")!;
+      const range = document.createRange();
+      range.selectNodeContents(held);
+      const text = range.getBoundingClientRect();
+      const box = lightEl.getBoundingClientRect();
+      light = { box: box.width, word: text.width, shift: text.left - box.left };
+    }
+    return {
+      apps: wordBox.width > 8 && wordBox.left >= chipBox.left - 0.5 && wordBox.right <= chipBox.right + 0.5,
+      drawn: drawn.length,
+      cut: logos.filter(cuts).length + (more && cuts(more) ? 1 : 0),
+      overlap,
+      apart: drawn.length >= 2 ? drawn[1]!.left - drawn[0]!.left : null,
+      hidden: logos.length - drawn.length,
+      more: Boolean(clip && more && inside(more, clip)),
+      light,
+      past: [...document.querySelectorAll(".win-main .write-tray *")].filter((each) => each.getBoundingClientRect().right > edge + 0.5).length,
+    };
+  });
+
+test("logos sit side by side under the composer, and the light is as wide as working", async () => {
+  await phone.setViewportSize({ width: 390, height: 844 });
+  const boss = await agentAtWork(crew, { name: "Planner", kind: "terminal", shown: false });
+  const children = async () => (await crew.request<Session[]>("session_list", { workspaceId: crew.workspaces[0]!.id })).filter(({ parentId }) => parentId === boss.session.id);
+  const start = async (name: string, text = `!while [ -d '${crew.root}' ]; do sleep 0.3; done`) => {
+    const said = await boss.crew("sessions", "delegate", "--model", "claude-sonnet-5-5", "--effort", "low", "--autonomy", "auto", "--name", name, "--", text);
+    assert.ok(said.ok, said.text);
+    return waitFor(async () => (await children()).find((row) => row.name === name), { message: `${name} is there` });
+  };
+  const ask = async (name: string) => {
+    const row = await start(name, "hello");
+    await waitFor(async () => !["starting", "working"].includes((await children()).find(({ id }) => id === row.id)!.status), { message: `${name} is done` });
+    await crew.request("turn_start", { sessionId: row.id, cwd: "", text: "ask", nonce: crypto.randomUUID() });
+  };
+  const open = async () => {
+    const listed = phone.getByRole("complementary", { name: "Sidebar" }).getByRole("button", { name: "Planner", exact: true });
+    if (!(await listed.isVisible())) await phone.locator("button.phone-back:not([inert] *)").filter({ visible: true }).tap();
+    await listed.tap();
+    await phone.locator(".win-main .deck-chip:not([data-gone])").waitFor();
+  };
+  await start("One");
+  await start("Two");
+  await open();
+  const chip = phone.locator(".win-main .apps-chip:not(.invisible)");
+  const says = (words: string) => waitFor(async () => (await phone.locator(".win-main .deck-chip:not([data-gone])").getAttribute("aria-label")) === words, { message: `the tray says "${words}"` });
+  const shots = process.env.BARRA_SHOTS;
+  if (shots) mkdirSync(shots, { recursive: true });
+  const at = async (width: number, phrase: string) => {
+    await says(phrase);
+    await phone.setViewportSize({ width, height: 844 });
+    await chip.waitFor();
+    await waitFor(async () => (await phone.locator(".win-main .apps-logo").count()) >= 2, { message: "the logos are there" });
+    const now = await tray();
+    assert.equal(now.past, 0, `at ${width}px nothing of the tray is past the composer (${phrase})`);
+    assert.equal(now.apps, true, `at ${width}px Apps stays whole (${phrase})`);
+    assert.equal(now.cut, 0, `at ${width}px a logo is cut (${phrase})`);
+    assert.equal(now.overlap, false, `at ${width}px two logos overlap (${phrase})`);
+    assert.equal(now.hidden > 0 && now.more, false, `at ${width}px +N counts short (${phrase})`);
+    if (now.apart !== null) assert.ok(Math.abs(now.apart - 23) <= 1, `at ${width}px the logos are ${now.apart}px apart (${phrase})`);
+    // Under 360px of the chat, and with three things in the tray, the words are put away. Where they are on screen, the light is the word.
+    if (width >= 1280) assert.ok(now.light, `at ${width}px working is on the tray (${phrase})`);
+    if (now.light) {
+      assert.ok(Math.abs(now.light.box - now.light.word) <= 1, `at ${width}px the light is the word: ${now.light.box} and ${now.light.word} (${phrase})`);
+      assert.ok(Math.abs(now.light.shift) <= 1, `at ${width}px the word stays in its box: ${now.light.shift} (${phrase})`);
+    }
+    if (shots && phrase === "2 agents working" && (width === 393 || width === 1280)) {
+      const bar = phone.locator(".win-main .composer");
+      for (const [scheme, name] of [["light", "claro"], ["dark", "oscuro"]] as const) {
+        await phone.emulateMedia({ colorScheme: scheme });
+        await bar.screenshot({ path: `${shots}/${width}-${name}.png` });
+      }
+      await phone.emulateMedia({ colorScheme: "light" });
+    }
+  };
+  for (const width of [320, 360, 393, 1280]) await at(width, "2 agents working");
+  await start("Three");
+  await ask("Four");
+  await ask("Five");
+  for (const width of [320, 360, 393, 1280]) await at(width, "3 working, 2 waiting");
 });

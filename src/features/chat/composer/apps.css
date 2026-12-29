@@ -1,46 +1,36 @@
-/* The logos of the button in the tray: side by side, or as close as its width asks for, each over the one before it. It gives way before a folder's name does. */
+/* The logos of the button in the tray, in one line: 16px, with the 7px a full row left between them. One that does not fit on it is not
+   drawn, and neither is +N once any of them is not, or it would be counting short. The word stays. It gives way before a folder's name does. */
 .apps-chip {
-  --over: transparent;
-
   flex-shrink: 99;
 }
-.apps-chip[aria-expanded="true"] {
-  --over: var(--on);
-}
-@media (hover: hover) and (pointer: fine) {
-  .apps-chip:hover {
-    --over: var(--on);
-  }
-}
 .apps-logos {
-  display: grid;
-  min-width: 0;
+  display: flex;
   flex: 1 1 auto;
-  justify-content: start;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  height: 16px;
+  min-width: 16px;
   margin-left: 4px;
+  column-gap: 7px;
+  /* The next line starts a logo below this one, so a sliver of it is never drawn. */
+  row-gap: 16px;
+  overflow: hidden;
 
   &[hidden] {
     display: none;
   }
 }
-.apps-logo {
-  position: relative;
-  width: 16px;
+.apps-logo,
+.apps-more {
+  flex: none;
   height: 16px;
-
-  > * {
-    position: relative;
-  }
-  /* What parts it from the one under it is what the button is on. */
-  &:not(:first-child)::before {
-    position: absolute;
-    inset: -1.5px;
-    border-radius: 8px;
-    background:
-      linear-gradient(var(--over), var(--over)),
-      color-mix(in srgb, var(--sheet), var(--t1) 4.5%);
-    content: "";
-  }
+}
+.apps-logo {
+  width: 16px;
+}
+.apps-more {
+  font-weight: 500;
+  line-height: 16px;
 }
 
 /* What adds an app, a button and not one of the lines over it. `--ground`: a menu is as light as a card, or darker. */

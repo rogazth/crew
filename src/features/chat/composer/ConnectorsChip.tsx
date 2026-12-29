@@ -18,10 +18,9 @@ import { useSessions } from "../../../state/sessions";
 import { goInSettings, openSettings } from "../../../state/settings";
 import { isIn, logoOf } from "./apps";
 import "./apps.css";
-import { followWidth } from "./logoRow";
 import { useTurns } from "./useTurns";
 
-/** How many logos the tray shows. */
+/** How many logos the tray puts on the line. What does not fit there is not drawn, and +N with it (apps.css). */
 const SHOWN = 3;
 /** Its words are never cut, on a phone either, where the buttons of the tray have a least width of their own. */
 const LOOK = { picture: null, "aria-label": "Apps", className: "apps-chip flex-initial", style: { minWidth: "min-content" } };
@@ -126,17 +125,17 @@ export function ConnectorsChip({ sessionId }: { sessionId: string }) {
 
 type SaidProps = { more: number; children: readonly { key: string; name: string; image: string | null }[] };
 
-/** The word, and the logos after it, if any: with no room for them side by side they go one over another (apps.css). */
+/** The word, and the logos after it, if any: side by side, and what does not fit on their line is not drawn (apps.css). */
 const Said = ({ more, children }: SaidProps) => (
   <>
     <span className="flex-none">Apps</span>
-    <span ref={followWidth} hidden={children.length === 0} className="apps-logos" style={{ gridTemplateColumns: `${"minmax(11px, 23px) ".repeat(Math.max(children.length - 1, 0))}16px auto` }}>
+    <span hidden={children.length === 0} className="apps-logos">
       {children.map(({ key, name, image }) => (
         <span key={key} className="apps-logo">
           <Logo name={name} image={image} size={16} />
         </span>
       ))}
-      {more > 0 && <span className="pl-1.5 text-label leading-4 font-medium">+{more}</span>}
+      {more > 0 && <span className="apps-more">+{more}</span>}
     </span>
   </>
 );
