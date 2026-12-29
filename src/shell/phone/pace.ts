@@ -34,7 +34,7 @@ const KEPT = 40;
 
 const round = (n: number) => Math.round(n * 10) / 10;
 
-type Move = { kind: Kind; ms: number; frames: number; mid: number; p95: number; worst: number; writing: 0 | 1 };
+type Move = { kind: Kind; ms: number; frames: number; mid: number; p95: number; worst: number; at: number; writing: 0 | 1 };
 
 type Open = {
   kind: Kind;
@@ -121,7 +121,7 @@ function remember(one: Open) {
   if (!stats || one.frames < 2) return;
   const ms = Math.round(one.last - one.t0);
   if (ms < 0) return;
-  pending.push({ kind: one.kind, ms, frames: one.frames, mid: round(stats.mid), p95: round(stats.p95), worst: round(stats.worst), writing: one.writing || agentWriting() ? 1 : 0 });
+  pending.push({ kind: one.kind, ms, frames: one.frames, mid: round(stats.mid), p95: round(stats.p95), worst: round(stats.worst), at: Math.round(stats.at), writing: one.writing || agentWriting() ? 1 : 0 });
   if (pending.length > KEPT) pending.splice(0, pending.length - KEPT);
 }
 

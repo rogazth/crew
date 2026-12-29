@@ -4,11 +4,15 @@ import { intervals, iosOf, releaseOf } from "./paceRead";
 describe("the gaps", () => {
   test("are the middle, the 95th and the worst", () => {
     const gaps = Float64Array.from([80, 8, 16, 40, 16, 16]);
-    expect(intervals(gaps, 6)).toEqual({ mid: 16, p95: 80, worst: 80 });
+    expect(intervals(gaps, 6)).toEqual({ mid: 16, p95: 80, worst: 80, at: 0 });
+  });
+
+  test("say how far in the worst began, the first of two as long", () => {
+    expect(intervals(Float64Array.from([16, 16, 40, 16, 40]), 5)?.at).toBe(32);
   });
 
   test("of one gap are that gap", () => {
-    expect(intervals(Float64Array.from([16.7]), 1)).toEqual({ mid: 16.7, p95: 16.7, worst: 16.7 });
+    expect(intervals(Float64Array.from([16.7]), 1)).toEqual({ mid: 16.7, p95: 16.7, worst: 16.7, at: 0 });
   });
 
   test("of none are nothing", () => {
@@ -17,7 +21,7 @@ describe("the gaps", () => {
 
   test("read only as many as were written", () => {
     const gaps = Float64Array.from([10, 30, 0, 0]);
-    expect(intervals(gaps, 2)).toEqual({ mid: 10, p95: 30, worst: 30 });
+    expect(intervals(gaps, 2)).toEqual({ mid: 10, p95: 30, worst: 30, at: 10 });
   });
 });
 

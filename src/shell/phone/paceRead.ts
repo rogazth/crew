@@ -7,7 +7,8 @@
 export const KINDS = ["chat", "list", "scroll", "pass", "drawer"] as const;
 export type Kind = (typeof KINDS)[number];
 
-export type Gaps = { mid: number; p95: number; worst: number };
+/** `at`: how long into the gaps the worst one began, of the first if there is more than one. */
+export type Gaps = { mid: number; p95: number; worst: number; at: number };
 
 /** The name `phone:publish` writes on a page. */
 const RELEASE = /^\d{8}-\d{6}$/;
@@ -16,9 +17,15 @@ const RELEASE = /^\d{8}-\d{6}$/;
 export function intervals(gaps: ArrayLike<number>, count: number): Gaps | null {
   if (count < 1) return null;
   const sorted: number[] = [];
-  for (let i = 0; i < count; i++) sorted.push(gaps[i] ?? 0);
+  let [sum, at, longest] = [0, 0, -1];
+  for (let i = 0; i < count; i++) {
+    const gap = gaps[i] ?? 0;
+    if (gap > longest) [at, longest] = [sum, gap];
+    sum += gap;
+    sorted.push(gap);
+  }
   sorted.sort((a, b) => a - b);
-  return { mid: rank(sorted, 0.5), p95: rank(sorted, 0.95), worst: sorted[count - 1] ?? 0 };
+  return { mid: rank(sorted, 0.5), p95: rank(sorted, 0.95), worst: sorted[count - 1] ?? 0, at };
 }
 
 function rank(sorted: readonly number[], p: number): number {

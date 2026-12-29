@@ -13,7 +13,7 @@ const PACE = "/__crew/pace";
 /** What pace.ts sends. A spare field would be a place for a name or a route, so anything else is refused. */
 const KINDS = new Set(["chat", "list", "scroll", "pass", "drawer"]);
 const TOP = new Set(["idle", "ios", "release", "moves"]);
-const MOVE = new Set(["kind", "ms", "frames", "mid", "p95", "worst", "writing"]);
+const MOVE = new Set(["kind", "ms", "frames", "mid", "p95", "worst", "at", "writing"]);
 const RELEASE = /^\d{8}-\d{6}$/;
 const MAX_BODY = 32 * 1024;
 /** The log is kept to this. Past it, the older half goes. */
@@ -34,7 +34,9 @@ export function readPace(body) {
     if (!Number.isInteger(one.frames) || one.frames < 2 || one.frames > 100_000) return null;
     if (!finite(one.ms) || !finite(one.mid) || !finite(one.p95) || !finite(one.worst)) return null;
     if (one.writing !== 0 && one.writing !== 1) return null;
-    moves.push({ kind: one.kind, ms: one.ms, frames: one.frames, mid: one.mid, p95: one.p95, worst: one.worst, writing: one.writing });
+    // A page from before it was sent is still open somewhere.
+    if ("at" in one && !finite(one.at)) return null;
+    moves.push({ kind: one.kind, ms: one.ms, frames: one.frames, mid: one.mid, p95: one.p95, worst: one.worst, ...("at" in one ? { at: one.at } : {}), writing: one.writing });
   }
   const kept = { moves };
   if ("idle" in body) {

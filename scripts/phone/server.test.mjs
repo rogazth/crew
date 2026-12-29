@@ -335,6 +335,14 @@ describe("pace", () => {
     expect(JSON.parse(lines.at(-1)).release).toBe("20261229-000039");
     expect(text).not.toContain("20261229-000000");
   });
+
+  it("takes where the worst gap began, which an older page does not send", async () => {
+    const sent = await post("/__crew/pace", { moves: [{ ...GOOD.moves[0], at: 33 }] });
+    const bad = await post("/__crew/pace", { moves: [{ ...GOOD.moves[0], at: "Design" }] });
+    const lines = readFileSync(join(home, "pace.jsonl"), "utf8").trim().split("\n");
+    expect([sent.status, bad.status]).toEqual([204, 400]);
+    expect(JSON.parse(lines.at(-1)).moves[0].at).toBe(33);
+  });
 });
 
 function release(name, files) {
