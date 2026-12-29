@@ -35,7 +35,7 @@ export function SessionList({ workspaceId, top, foot, over }: { workspaceId: str
   const pinned = (pins ?? []).filter((id) => bots.includes(id));
   const rest = bots.filter((id) => !pinned.includes(id));
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div className="win-hold relative flex min-h-0 flex-1 flex-col">
       <div ref={box} className="win-list" onPointerEnter={() => setUnder(true)} onPointerLeave={() => setUnder(false)}>
         {top}
         <Fragment key={workspaceId}>

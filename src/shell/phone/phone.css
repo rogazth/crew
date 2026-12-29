@@ -347,8 +347,22 @@
       padding-inline: 8px;
     }
   }
+  /* A mask on what scrolls is painted again every frame, on the main thread. On a phone there is none: the edge is a
+     gradient of the ground, over the scroller and not in it. A menu, a drawer and a wide line lose the fade. */
+  :is([data-fade], .win-tabs, .sides) {
+    mask: none;
+    animation: none;
+    /* Off. `auto` is the initial value and would leave the scroll timeline these already have. */
+    animation-timeline: none;
+  }
+  .win-tabs {
+    scroll-timeline: none;
+  }
+  :is(.win-tabs > [data-tab], .win-tabs-arrow) {
+    animation: none;
+  }
   .win-list {
-    mask-image: linear-gradient(transparent, #000 10px, #000 calc(100% - 14px), transparent);
+    mask: none;
 
     display: flex;
     flex-direction: column;
@@ -410,6 +424,27 @@
   }
   .phone-usage ~ div > button {
     margin-bottom: var(--usage-top);
+  }
+  /* Ten at the top and fourteen at the foot, which is where the mask was. At rest that is the list's own padding, so a row
+     there is whole. The use of the plans, and a pill of news, are above it, and a press goes through. */
+  .win-hold::before,
+  .win-hold::after {
+    position: absolute;
+    z-index: 0;
+    right: 0;
+    left: 0;
+    content: "";
+    pointer-events: none;
+  }
+  .win-hold::before {
+    top: 0;
+    height: 10px;
+    background: linear-gradient(var(--ground), transparent);
+  }
+  .win-hold::after {
+    bottom: 0;
+    height: 14px;
+    background: linear-gradient(transparent, var(--ground));
   }
 }
 
@@ -648,6 +683,26 @@
   }
   .talk-view {
     padding-inline: 16px;
+  }
+  /* The same over the talk, in the sheet's colour: twelve pixels, and the padding there is more, so the first line and the
+     last are whole. It stays under the head and clear of the composer. */
+  .talk::before,
+  .talk::after {
+    position: absolute;
+    z-index: 1;
+    right: 0;
+    left: 0;
+    height: 12px;
+    content: "";
+    pointer-events: none;
+  }
+  .talk::before {
+    top: 0;
+    background: linear-gradient(var(--sheet), transparent);
+  }
+  .talk::after {
+    bottom: 0;
+    background: linear-gradient(transparent, var(--sheet));
   }
   /* As high from the start as it is: taken for less until it is near, it pushes what is being read, and the finger goes faster than it is drawn. */
   .talk-row[data-far] {

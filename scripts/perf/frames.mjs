@@ -139,6 +139,14 @@ const PHONE = {
     for (const by of [500, 500, -500]) await cdp.send("Input.synthesizeScrollGesture", { x: 190, y: by > 0 ? 200 : 600, yDistance: by, speed: 1600, gestureSourceType: "touch" });
     await cdp.detach();
   },
+  /** The list, from its middle. The first time leaves the chat; a run that follows only scrolls. */
+  "phone: list": async (page) => {
+    if (await page.getByRole("button", { name: "Back", exact: true }).isVisible()) await button(page, "Back").tap();
+    await page.locator(".win-list").waitFor();
+    const cdp = await page.context().newCDPSession(page);
+    for (const by of [500, 500, -500]) await cdp.send("Input.synthesizeScrollGesture", { x: 190, y: by > 0 ? 280 : 640, yDistance: by, speed: 1600, gestureSourceType: "touch" });
+    await cdp.detach();
+  },
 };
 
 const CATEGORIES = ["toplevel", "devtools.timeline", "blink.user_timing"];

@@ -40,9 +40,11 @@ export function Sidebar({ workspaceId }: { workspaceId: string | null }) {
         <SessionList key={phone ? "" : workspaceId} workspaceId={workspaceId} {...(phone && { top, foot, over: <UsageButton workspaceId={workspaceId} look="pill" /> })} />
       ) : (
         phone && (
-          <div className="win-list">
-            {top}
-            {foot}
+          <div className="win-hold relative flex min-h-0 flex-1 flex-col">
+            <div className="win-list">
+              {top}
+              {foot}
+            </div>
           </div>
         )
       )}
