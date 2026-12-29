@@ -517,3 +517,100 @@ test("a bot's drawer keeps nothing still as it is scrolled, what is inside it ha
   assert.equal(await phone.getByRole("textbox", { name: "Memory", exact: true }).count(), 0);
   assert.deepEqual(opened.errors, []);
 });
+
+/** As an iPhone does: the window stays as high, and what is covered is said by the visual viewport. */
+const keyboard = (high: number) =>
+  phone.evaluate((covered) => {
+    const view = window.visualViewport!;
+    Object.defineProperty(view, "height", { configurable: true, get: () => window.innerHeight - covered });
+    view.dispatchEvent(new Event("resize"));
+  }, high);
+
+/** While the keyboard moves, and once it has, the question is not in the page: not seen, not hit, not focused, not read. */
+const questionGone = async (what: string) => {
+  const seen = await phone.evaluate(async () => {
+    const found: number[] = [];
+    const start = performance.now();
+    await new Promise<void>((done) => {
+      const look = () => {
+        const there = document.querySelector("[role=alertdialog]");
+        const hit = [0.35, 0.55, 0.75].some((part) => document.elementFromPoint(innerWidth / 2, innerHeight * part)?.closest("[role=alertdialog]"));
+        if (there || hit) found.push(Math.round(performance.now() - start));
+        if (performance.now() - start < 400) requestAnimationFrame(look);
+        else done();
+      };
+      look();
+    });
+    return { found, focus: document.activeElement?.closest("[role=alertdialog]") !== null };
+  });
+  assert.deepEqual(seen.found, [], `${what}: it is not there, nor under a finger`);
+  assert.equal(seen.focus, false, `${what}: it has not the focus`);
+  assert.equal(await phone.getByRole("alertdialog").count(), 0, `${what}: it is not there for what reads the screen`);
+};
+
+test("the question stays away until it is asked, and the keyboard does not bring it up", async () => {
+  const profile = phone.getByRole("dialog", { name: "Rita, settings" });
+  const adds = phone.getByRole("dialog", { name: "New memory" });
+  await button("Add to its memory", profile).tap();
+  const field = adds.getByRole("textbox", { name: "New memory" });
+  await field.waitFor();
+  await waitFor(() => field.evaluate((one) => one === document.activeElement), { message: "it is written in" });
+  await phone.waitForTimeout(700);
+  await questionGone("before the keyboard");
+  await keyboard(336);
+  await questionGone("as the keyboard comes");
+  await field.fill("Open on Tuesdays");
+  await phone.waitForTimeout(300);
+  await questionGone("with the keyboard up");
+  await shotOf(phone, "discard-hidden-keyboard-390");
+  await keyboard(0);
+  await questionGone("as the keyboard goes");
+
+  await adds.evaluate(() => {
+    const went: string[] = [];
+    (window as unknown as { went: string[] }).went = went;
+    document.addEventListener(
+      "transitionrun",
+      (event) => {
+        const card = event.target;
+        if (!(card instanceof HTMLElement) || card.getAttribute("role") !== "alertdialog") return;
+        if (event.propertyName !== "translate" && event.propertyName !== "opacity") return;
+        went.push(`${event.type} ${event.propertyName}`);
+      },
+      true,
+    );
+  });
+  await button("Close", adds).tap();
+  const question = phone.getByRole("alertdialog", { name: "Discard changes?" });
+  await question.waitFor();
+  // It is drawn down first, and the move is the frame after that: the event comes once it can be read.
+  const came = await phone.evaluate(async () => {
+    const went = (window as unknown as { went: string[] }).went;
+    const start = performance.now();
+    const up = () => went.some((line) => line.startsWith("transitionrun"));
+    while (!up() && performance.now() - start < 700) await new Promise((done) => requestAnimationFrame(done));
+    return went.join(" ");
+  });
+  assert.match(came, /transitionrun/, `it comes up as the other cards do (${came})`);
+  await shotOf(phone, "discard-asking-390");
+  await question.getByRole("button", { name: "Keep editing" }).tap();
+  const left = await phone.evaluate(async () => {
+    const went = (window as unknown as { went: string[] }).went;
+    const card = document.querySelector("[role=alertdialog]");
+    if (!card) return went.concat("gone at once").join(" ");
+    await new Promise<void>((done) => {
+      const see = () => {
+        if (!document.querySelector("[role=alertdialog]")) return done();
+        requestAnimationFrame(see);
+      };
+      see();
+    });
+    went.push("gone");
+    return went.join(" ");
+  });
+  assert.match(left, /(?:transitionrun \S+.*){2}gone$/, `it finishes going before it is dropped, saw ${left}`);
+  await field.fill("");
+  await button("Close", adds).tap();
+  await adds.waitFor({ state: "detached" });
+  await profile.getByRole("heading", { name: "Memory", level: 1 }).waitFor();
+});

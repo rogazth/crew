@@ -1,11 +1,13 @@
 import { Dialog as Base } from "@base-ui/react/dialog";
 import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { PHONE } from "../lib/media";
 import { Button } from "./Button";
 import { DrawerGrip } from "./DrawerHead";
 import { followHeight } from "./followHeight";
 import { IconButton } from "./IconButton";
 import { InDialog } from "./inDialog";
 import { useComes } from "./useComes";
+import { useMedia } from "./useMedia";
 
 type DialogProps = {
   open: boolean;
@@ -44,11 +46,60 @@ const AWAY = "scale-98 opacity-0 duration-150!";
  *  marked `data-first`. There is one at a time: what is asked on the way out takes its place, and it comes back as it was. */
 export function Dialog({ open, label, width, tall, steady = false, head, foot, onSubmit, onLeave, unmarked = false, asks, goesOn, children }: DialogProps) {
   const popup = useRef<HTMLDivElement>(null);
+  const asked = useRef<HTMLDivElement>(null);
   // It goes as what it was last.
   const [asking, setAsking] = useState(asks.on);
   if (open && asks.on !== asking) setAsking(asks.on);
-  const { stay, hold } = useTurns(asking);
+  const phone = useMedia(PHONE);
+  // On a phone it is not in the page until it is asked: drawn under the drawer, the keyboard brings it into sight. It comes up from the foot, and it is dropped once it has gone back down.
+  const [drawn, setDrawn] = useState(false);
+  const [down, setDown] = useState(false);
+  if (phone && asking && !drawn) {
+    setDrawn(true);
+    setDown(true);
+  }
+  if (phone && open && !asking && drawn && !down) setDown(true);
+  if (!phone && drawn) setDrawn(false);
+  const { stay, hold } = useTurns(asking, !phone || !down);
   const comes = useComes(open);
+  useLayoutEffect(() => {
+    if (!phone || !drawn || !down || !asking) return;
+    const card = asked.current;
+    // Just put in the page, one frame is still its first style: it is held down for the one after that, and then comes up.
+    if (card) void card.getBoundingClientRect();
+    let inner = 0;
+    const frame = requestAnimationFrame(() => {
+      inner = requestAnimationFrame(() => setDown(false));
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      cancelAnimationFrame(inner);
+    };
+  }, [phone, drawn, down, asking]);
+  useLayoutEffect(() => {
+    if (!phone || !drawn || !down || asking) return;
+    const card = asked.current;
+    if (!card) return;
+    let stopped = false;
+    let again = 0;
+    const hide = () => {
+      if (!stopped) setDrawn(false);
+    };
+    const leaving = () => card.getAnimations().filter((one): one is CSSTransition => one instanceof CSSTransition && (one.transitionProperty === "translate" || one.transitionProperty === "opacity"));
+    const wait = (left: number) => {
+      const going = leaving();
+      // Not `bottom`: the keyboard moves that, and it is not this card going.
+      if (going.length > 0) void Promise.all(going.map((one) => one.finished.then(() => {}, () => {}))).then(hide);
+      else if (left > 0) again = requestAnimationFrame(() => wait(left - 1));
+      else hide();
+    };
+    const frame = requestAnimationFrame(() => wait(1));
+    return () => {
+      stopped = true;
+      cancelAnimationFrame(frame);
+      cancelAnimationFrame(again);
+    };
+  }, [phone, drawn, down, asking]);
 
   const press = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== "Enter") return;
@@ -119,41 +170,44 @@ export function Dialog({ open, label, width, tall, steady = false, head, foot, o
             )}
             {foot}
           </div>
-          <div
-            role="alertdialog"
-            aria-modal
-            aria-label={asks.question}
-            data-open={(open && asking) || undefined}
-            inert={!asking}
-            aria-hidden={!asking || undefined}
-            className={`floats ${CARD} inset-y-0 my-auto h-fit w-[min(400px,calc(100%-32px))] ${asking ? "" : `translate-y-1.5 ${AWAY}`}`}
-          >
-            <h2 className="px-5 pt-5 text-name font-strong text-pretty text-t1">{asks.question}</h2>
-            <div className="flex justify-end gap-2 px-5 pt-5 pb-4">
-              <Button ref={stay} small onClick={asks.onStay}>
-                Keep editing
-              </Button>
-              {/* What closes a tab, pressed again, is this one (shell/shortcuts.ts). */}
-              <Button small data-discards="" onClick={(event) => event.detail < 2 && asks.onDiscard()}>
-                <span className="text-bad">Discard</span>
-              </Button>
+          {(!phone || drawn) && (
+            <div
+              ref={asked}
+              role="alertdialog"
+              aria-modal
+              aria-label={asks.question}
+              data-open={(open && asking) || undefined}
+              inert={!asking || (phone && down)}
+              aria-hidden={!asking || (phone && down) || undefined}
+              className={`floats ${CARD} inset-y-0 my-auto h-fit w-[min(400px,calc(100%-32px))] ${asking ? "" : `translate-y-1.5 ${AWAY}`}`}
+            >
+              <h2 className="px-5 pt-5 text-name font-strong text-pretty text-t1">{asks.question}</h2>
+              <div className="flex justify-end gap-2 px-5 pt-5 pb-4">
+                <Button ref={stay} small onClick={asks.onStay}>
+                  Keep editing
+                </Button>
+                {/* What closes a tab, pressed again, is this one (shell/shortcuts.ts). */}
+                <Button small data-discards="" onClick={(event) => event.detail < 2 && asks.onDiscard()}>
+                  <span className="text-bad">Discard</span>
+                </Button>
+              </div>
             </div>
-          </div>
+          )}
         </Base.Popup>
       </Base.Portal>
     </Base.Root>
   );
 }
 
-/** As it asks, the keys go to the answer that loses nothing, and back to what had them with it. `hold`: hears what has them. */
-function useTurns(asking: boolean) {
+/** As it asks, the keys go to the answer that loses nothing, and back to what had them with it. `ready`: it can take them, which on a phone it cannot while it is still at the foot. `hold`: hears what has them. */
+function useTurns(asking: boolean, ready: boolean) {
   const stay = useRef<HTMLButtonElement>(null);
   const held = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
-    if (!asking) return;
+    if (!asking || !ready) return;
     stay.current?.focus({ preventScroll: true });
     return () => held.current?.focus({ preventScroll: true });
-  }, [asking]);
+  }, [asking, ready]);
   const hold = ({ target }: { target: EventTarget }) => {
     // The way out is not what they were at.
     if (target instanceof HTMLElement && !target.closest("[data-leaves]")) held.current = target;
