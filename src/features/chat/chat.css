@@ -395,6 +395,7 @@ button.talk-work:hover {
   background: var(--on);
 }
 .talk-work:has(> .step-tile, > span > .step-tile) {
+  max-width: calc(100% + 13px); /* 3 out on the left and 10 on the right: more, and the chat goes sideways on a phone */
   padding-left: 3px;
   margin-left: -3px;
 }
