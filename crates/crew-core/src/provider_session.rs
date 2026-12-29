@@ -1,3 +1,4 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -216,6 +217,18 @@ pub fn codex_models() -> Vec<ListedModel> {
         Some((_, models)) => models,
         None => refresh_codex_models(),
     }
+}
+
+/// Whether the listing this account was given has Fast for `model` (blank: the
+/// configured one). False until it is read, without asking for it.
+pub fn codex_offers_fast(model: &str) -> bool {
+    let model = if model.is_empty() { codex_configured_model() } else { model.to_string() };
+    cached_codex_models().is_some_and(|(_, models)| lists_fast(&models, &model))
+}
+
+fn lists_fast(models: &[ListedModel], model: &str) -> bool {
+    let tiers = models.iter().find(|listed| listed.id == model).and_then(|listed| listed.tiers.as_ref());
+    tiers.is_some_and(|tiers| tiers.iter().any(|tier| tier.id == "fast"))
 }
 
 fn cached_codex_models() -> Option<(Instant, Vec<ListedModel>)> {
@@ -709,14 +722,29 @@ fn grok_default_effort(meta: Option<&Value>, efforts: Option<&[String]>) -> Opti
     marked.or(fallback).filter(|id| efforts.iter().any(|effort| effort == id))
 }
 
-static CLAUDE_FAST_MODE: Mutex<Option<(Instant, FastMode)>> = Mutex::new(None);
-static CLAUDE_FAST_MODE_REFRESHING: AtomicBool = AtomicBool::new(false);
-static CLAUDE_FAST_MODE_LISTENER: Mutex<Option<Arc<dyn Fn(&FastMode) + Send + Sync>>> = Mutex::new(None);
-/// An account's fast mode changes rarely; a reading is taken again after a day.
-const FAST_MODE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
-/// Reasons that say the account cannot use fast mode at all.
+/// A Claude account's fast mode as last read. `sure` is whether the CLI gave an
+/// answer that stands, or only ones that say nothing.
+struct FastReading {
+    at: Instant,
+    sure: bool,
+    mode: FastMode,
+}
+
+/// By the account's config folder; None is the CLI's own.
+type ClaudeDir = Option<PathBuf>;
+type FastModeListener = Arc<dyn Fn(Option<&Path>, &FastMode) + Send + Sync>;
+
+static CLAUDE_FAST_MODES: Mutex<BTreeMap<ClaudeDir, FastReading>> = Mutex::new(BTreeMap::new());
+static CLAUDE_FAST_MODE_REFRESHING: Mutex<BTreeSet<ClaudeDir>> = Mutex::new(BTreeSet::new());
+static CLAUDE_FAST_MODE_LISTENER: Mutex<Option<FastModeListener>> = Mutex::new(None);
+/// The user turns extra usage on or off on the web, and nothing tells Crew.
+const FAST_MODE_TTL: Duration = Duration::from_secs(60 * 60);
+const FAST_MODE_UNSURE_TTL: Duration = Duration::from_secs(10 * 60);
+/// Reasons that say fast mode cannot be used.
 const HIDING_REASONS: [&str; 6] =
-    ["free", "preference", "extra_usage_disabled", "not_first_party", "disabled_by_env", "model_not_allowed"];
+    ["free", "preference", "extra_usage_disabled", "not_first_party", "disabled_by_env", MODEL_REFUSED];
+/// The one that is about the model, and not the account.
+const MODEL_REFUSED: &str = "model_not_allowed";
 
 /// What to tell the user when Claude ran a turn asked to be fast at standard
 /// speed, which it does without a word: `reason` is its
@@ -735,128 +763,145 @@ pub fn claude_fast_refusal(reason: &str) -> Option<String> {
     Some(format!("Fast mode is not available: {why}."))
 }
 
-/// Asks Claude's CLI for the fast-mode state off the caller's thread when it is
-/// installed, so the Fast toggle has its answer by the first composer.
-pub fn prewarm_claude_fast_mode() {
-    refresh_claude_fast_mode_in_background();
+/// The fast mode of the account in config folder `dir` as last read. Asks again
+/// in the background once the reading is old, or when there is none yet; until
+/// then, Unknown.
+pub fn claude_fast_mode(dir: Option<&Path>) -> FastMode {
+    let (mode, old) = match CLAUDE_FAST_MODES.lock().unwrap_or_else(|e| e.into_inner()).get(&dir.map(Path::to_path_buf)) {
+        Some(read) => {
+            let ttl = if read.sure { FAST_MODE_TTL } else { FAST_MODE_UNSURE_TTL };
+            (read.mode.clone(), read.at.elapsed() >= ttl)
+        }
+        None => (UNKNOWN_FAST_MODE, true),
+    };
+    if old {
+        refresh_claude_fast_mode_in_background(dir);
+    }
+    mode
 }
 
-/// The account's fast mode as last read. Asks again in the background once the
-/// reading is a day old, or when there is none yet; until then, Unknown.
-pub fn claude_fast_mode() -> FastMode {
-    let cached = CLAUDE_FAST_MODE.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    match cached {
-        Some((at, mode)) => {
-            if at.elapsed() >= FAST_MODE_TTL {
-                refresh_claude_fast_mode_in_background();
-            }
-            mode
-        }
-        None => {
-            refresh_claude_fast_mode_in_background();
-            FastMode { availability: FastModeAvailability::Unknown, reason: None }
-        }
-    }
-}
+const UNKNOWN_FAST_MODE: FastMode = FastMode { availability: FastModeAvailability::Unknown, reason: None };
 
 /// The reading as it stands, without asking again: for what only wants to
 /// know whether the toggle shows, and would not start a CLI to find out.
-pub fn claude_fast_mode_cached() -> Option<FastMode> {
-    CLAUDE_FAST_MODE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(_, mode)| mode.clone())
+pub fn claude_offers_fast(dir: Option<&Path>) -> bool {
+    CLAUDE_FAST_MODES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&dir.map(Path::to_path_buf))
+        .is_some_and(|read| matches!(read.mode.availability, FastModeAvailability::Available | FastModeAvailability::Cooldown))
 }
 
-/// Feeds a reading Claude gave on a turn into the same cache. `state` and
-/// `reason` are its `fast_mode_state` and `fast_mode_disabled_reason`. A turn
-/// is asked once, so its bare `on` or `off` could be the CLI's stray answer:
-/// it does not show a toggle that is hidden, and one not yet known is left
-/// to the probe, asked again.
-pub fn note_claude_fast_mode(state: Option<&str>, reason: Option<&str>) {
-    let last = claude_fast_mode_cached();
-    if !turn_may_show_fast(state, reason, last.as_ref()) {
-        if last.is_none_or(|mode| mode.availability == FastModeAvailability::Unknown) {
-            refresh_claude_fast_mode_in_background();
-        }
-        return;
+/// Forgets what was read of an account, and what is being read: another may
+/// sign in to its folder.
+pub(crate) fn forget_claude_fast_mode(dir: Option<&Path>) {
+    let dir = dir.map(Path::to_path_buf);
+    CLAUDE_FAST_MODE_REFRESHING.lock().unwrap_or_else(|e| e.into_inner()).remove(&dir);
+    CLAUDE_FAST_MODES.lock().unwrap_or_else(|e| e.into_inner()).remove(&dir);
+}
+
+/// What a turn that asked to be fast said of it: `state` and `reason` are its
+/// `fast_mode_state` and `fast_mode_disabled_reason`. A refusal or a cooldown
+/// stands. An `on` only ends a cooldown: the CLI has given it by mistake, so it
+/// does not show a toggle that is not shown.
+pub fn note_claude_fast_turn(dir: Option<&Path>, state: Option<&str>, reason: Option<&str>) {
+    let Some(mode) = fast_mode_from(state, reason) else { return };
+    let cooling = || {
+        let modes = CLAUDE_FAST_MODES.lock().unwrap_or_else(|e| e.into_inner());
+        modes.get(&dir.map(Path::to_path_buf)).is_some_and(|read| read.mode.availability == FastModeAvailability::Cooldown)
+    };
+    if mode.availability != FastModeAvailability::Available || cooling() {
+        keep_claude_fast_mode(dir, Some(mode));
     }
-    note_probed_fast_mode(state, reason);
 }
 
-/// Whether a turn's reading may stand: anything but a bare `on` or `off`
-/// that would show a toggle the last reading does not.
-fn turn_may_show_fast(state: Option<&str>, reason: Option<&str>, last: Option<&FastMode>) -> bool {
-    let bare = state.is_some_and(|state| state != "cooldown") && reason.is_none();
-    let shown =
-        last.is_some_and(|mode| matches!(mode.availability, FastModeAvailability::Available | FastModeAvailability::Cooldown));
-    !bare || shown
-}
-
-/// Takes a reading as it stands into the cache, and tells the listener when
-/// it changes what Crew shows.
-fn note_probed_fast_mode(state: Option<&str>, reason: Option<&str>) {
+/// Keeps what an account answered, and tells the listener when it changes what
+/// Crew shows. None is an account that gave no answer that stands: what was
+/// known of it stays, and it is asked again soon.
+fn keep_claude_fast_mode(dir: Option<&Path>, answer: Option<FastMode>) {
+    let sure = answer.is_some();
     let (changed, mode) = {
-        let mut cache = CLAUDE_FAST_MODE.lock().unwrap_or_else(|e| e.into_inner());
-        let previous = cache.as_ref().map(|(_, mode)| mode.clone());
-        let mode = fast_mode_from(state, reason, previous.as_ref());
-        *cache = Some((Instant::now(), mode.clone()));
-        (previous.as_ref() != Some(&mode), mode)
+        let mut modes = CLAUDE_FAST_MODES.lock().unwrap_or_else(|e| e.into_inner());
+        let last = modes.get(&dir.map(Path::to_path_buf)).map(|read| read.mode.clone());
+        let mode = answer.or_else(|| last.clone()).unwrap_or(UNKNOWN_FAST_MODE);
+        modes.insert(dir.map(Path::to_path_buf), FastReading { at: Instant::now(), sure, mode: mode.clone() });
+        (last.unwrap_or(UNKNOWN_FAST_MODE) != mode, mode)
     };
     if changed {
         let listener = CLAUDE_FAST_MODE_LISTENER.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if let Some(listener) = listener {
-            listener(&mode);
+            listener(dir, &mode);
         }
     }
 }
 
-/// Told each reading that changes the fast mode, so every window can be pushed it.
-pub fn set_claude_fast_mode_listener(listener: impl Fn(&FastMode) + Send + Sync + 'static) {
+/// Told each reading that changes an account's fast mode, with the account's
+/// folder, so every window can be pushed it.
+pub fn set_claude_fast_mode_listener(listener: impl Fn(Option<&Path>, &FastMode) + Send + Sync + 'static) {
     *CLAUDE_FAST_MODE_LISTENER.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(listener));
 }
 
-/// One probe at a time: a caller that finds one running leaves it to answer.
-fn refresh_claude_fast_mode_in_background() {
-    if CLAUDE_FAST_MODE_REFRESHING.swap(true, Ordering::SeqCst) {
+/// One read of an account at a time: a caller that finds one running leaves it
+/// to answer.
+fn refresh_claude_fast_mode_in_background(dir: Option<&Path>) {
+    let dir = dir.map(Path::to_path_buf);
+    // A test does not start the machine's own Claude.
+    if cfg!(test) || !CLAUDE_FAST_MODE_REFRESHING.lock().unwrap_or_else(|e| e.into_inner()).insert(dir.clone()) {
         return;
     }
-    thread::spawn(|| {
-        refresh_claude_fast_mode();
-        CLAUDE_FAST_MODE_REFRESHING.store(false, Ordering::SeqCst);
+    thread::spawn(move || {
+        let answer = shell_path::resolve("claude")
+            .map(|binary| ask_until_it_stands(|settle| probe_claude_fast_mode(&binary, dir.as_deref(), settle)));
+        // Not if the account was forgotten meanwhile: the answer may be the last one's.
+        let wanted = CLAUDE_FAST_MODE_REFRESHING.lock().unwrap_or_else(|e| e.into_inner()).remove(&dir);
+        if let Some(answer) = answer.filter(|_| wanted) {
+            keep_claude_fast_mode(dir.as_deref(), answer);
+        }
     });
 }
 
-/// How many times the CLI is asked. It now and then answers `on` with no
-/// reason for an account that cannot use fast mode (2.1.306: one in twelve), so
-/// an `on` is only believed when every answer says so.
-const FAST_MODE_PROBES: usize = 3;
+type FastAnswer = (Option<String>, Option<String>);
 
-fn refresh_claude_fast_mode() {
-    let Some(binary) = shell_path::resolve("claude") else { return };
-    let mut answers = Vec::new();
-    for _ in 0..FAST_MODE_PROBES {
-        match probe_claude_fast_mode(&binary) {
-            Ok(answer) => answers.push(answer),
-            Err(err) => tracing::warn!(error = %crate::trace::error_text(&err.to_string()), "fast_mode.read_failed"),
+/// How long the CLI runs before it is asked, each time. It checks the account
+/// with Anthropic as it starts and answers before that is back, with an `off`
+/// and no reason, which is not an account that can use fast mode: asked at once,
+/// one without extra usage said so 12 times of 12, and four seconds in it gave
+/// `extra_usage_disabled` 10 times of 10 (2.1.357).
+const FAST_MODE_SETTLES: [Duration; 3] = [Duration::from_secs(4), Duration::from_secs(8), Duration::from_secs(8)];
+/// How many times in a row `on` is given before it is believed: the CLI now and
+/// then says so of an account that cannot (2.1.306: one in twelve).
+const FAST_MODE_CONFIRMS: usize = 2;
+
+/// Asks until an answer stands: a refusal at once, an `on` once it is given
+/// again. None when no answer did.
+fn ask_until_it_stands(mut ask: impl FnMut(Duration) -> Result<FastAnswer, String>) -> Option<FastMode> {
+    let mut on = 0;
+    for settle in FAST_MODE_SETTLES {
+        let answer = ask(settle).unwrap_or_else(|err| {
+            tracing::warn!(error = %crate::trace::error_text(&err), "fast_mode.read_failed");
+            (None, None)
+        });
+        match fast_mode_from(answer.0.as_deref(), answer.1.as_deref()) {
+            Some(mode) if mode.availability == FastModeAvailability::Available => {
+                on += 1;
+                if on == FAST_MODE_CONFIRMS {
+                    return Some(mode);
+                }
+            }
+            Some(mode) => return Some(mode),
+            None => on = 0,
         }
     }
-    if let Some((state, reason)) = believed_fast_mode(answers) {
-        note_probed_fast_mode(state.as_deref(), reason.as_deref());
-    }
-}
-
-/// The answer that stands among several: one that rules fast out wins, then
-/// one that gives any reason, then the first.
-fn believed_fast_mode(answers: Vec<(Option<String>, Option<String>)>) -> Option<(Option<String>, Option<String>)> {
-    let refused =
-        |answer: &(Option<String>, Option<String>)| answer.1.as_deref().is_some_and(|reason| HIDING_REASONS.contains(&reason));
-    let position = answers.iter().position(refused).or_else(|| answers.iter().position(|answer| answer.1.is_some())).unwrap_or(0);
-    answers.into_iter().nth(position)
+    None
 }
 
 /// Asks the CLI for the account's fast-mode state over its control channel: an
 /// initialize request, which starts no turn and costs nothing. The CLI only
-/// reports the state when fast mode is opted into, hence the setting. It is
-/// stopped once it has answered.
-fn probe_claude_fast_mode(binary: &Path) -> Result<(Option<String>, Option<String>), String> {
+/// reports the state when fast mode is opted into, hence the setting. It runs
+/// for `settle` before it is asked, in the account's folder `config`, and is
+/// stopped once it has answered, with time to write a sign-in it renewed.
+fn probe_claude_fast_mode(binary: &Path, config: Option<&Path>, settle: Duration) -> Result<FastAnswer, String> {
+    let _turn = crate::child_stop::claude_turn();
     let (mut child, mut stdin, lines) = spawn_claude_control(
         binary,
         &[
@@ -871,19 +916,17 @@ fn probe_claude_fast_mode(binary: &Path) -> Result<(Option<String>, Option<Strin
             r#"{"fastMode":true}"#,
         ],
         &home().unwrap_or_else(std::env::temp_dir),
-        None,
+        config,
         "claude fast mode",
     )?;
+    thread::sleep(settle);
     let outcome = initialize_for_fast_mode(&mut stdin, &lines);
-    let _ = child.kill();
-    let _ = child.wait();
+    drop(stdin);
+    crate::child_stop::stop(&mut child, Duration::from_secs(5));
     outcome
 }
 
-fn initialize_for_fast_mode(
-    stdin: &mut ChildStdin,
-    lines: &mpsc::Receiver<String>,
-) -> Result<(Option<String>, Option<String>), String> {
+fn initialize_for_fast_mode(stdin: &mut ChildStdin, lines: &mpsc::Receiver<String>) -> Result<FastAnswer, String> {
     let response = initialize_answer(stdin, lines, "claude fast mode")?;
     let text = |key: &str| response.get(key).and_then(Value::as_str).map(str::to_string);
     Ok((text("fast_mode_state"), text("fast_mode_disabled_reason")))
@@ -1032,6 +1075,7 @@ fn spawn_claude_control(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
+        .process_group(0)
         .spawn()
         .map_err(|e| format!("{what}: {e}"))?;
     let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
@@ -1117,21 +1161,19 @@ fn ask_claude_menu(stdin: &mut ChildStdin, lines: &mpsc::Receiver<String>) -> Re
     Ok(ClaudeMenu { commands: commands.unwrap_or_default(), skills: skills.unwrap_or_default() })
 }
 
-/// What Crew shows for a reading. A reason that rules the account out hides the
-/// toggle; a cooldown after a rate limit shows it; any other reason (pending, a
-/// network error, one Crew does not know) keeps the last reading, so an answer
-/// that says nothing yet never flips the toggle. No reason means available, and
-/// a reply with neither field keeps the last reading as well.
-fn fast_mode_from(state: Option<&str>, reason: Option<&str>, last: Option<&FastMode>) -> FastMode {
-    let keep = last.cloned().unwrap_or(FastMode { availability: FastModeAvailability::Unknown, reason: None });
+/// What an answer says of the account. A reason that rules it out hides the
+/// toggle, a cooldown after a rate limit shows it, and so does `on`. Anything
+/// else says nothing: `off` with no reason is a check not back yet, and the
+/// other reasons (pending, a network error, one Crew does not know) are not
+/// about what the account can use.
+fn fast_mode_from(state: Option<&str>, reason: Option<&str>) -> Option<FastMode> {
     match (state, reason) {
-        (_, Some(reason)) if HIDING_REASONS.contains(&reason) => {
-            FastMode { availability: FastModeAvailability::Hidden, reason: Some(reason.to_string()) }
+        (_, Some(reason)) if reason != MODEL_REFUSED && HIDING_REASONS.contains(&reason) => {
+            Some(FastMode { availability: FastModeAvailability::Hidden, reason: Some(reason.to_string()) })
         }
-        (Some("cooldown"), _) => FastMode { availability: FastModeAvailability::Cooldown, reason: None },
-        (_, Some(_)) => keep,
-        (Some(_), None) => FastMode { availability: FastModeAvailability::Available, reason: None },
-        (None, None) => keep,
+        (Some("cooldown"), _) => Some(FastMode { availability: FastModeAvailability::Cooldown, reason: None }),
+        (Some("on"), None) => Some(FastMode { availability: FastModeAvailability::Available, reason: None }),
+        _ => None,
     }
 }
 
@@ -1799,57 +1841,108 @@ note
         assert_eq!(grok_model_from(None, "[cli]\nauto_update = true\n", "grok-4.7"), "grok-4.7");
     }
 
-    /// The CLI's reasons, as Crew shows them: the ones that rule the account
-    /// out hide the toggle, a cooldown is shown, and the rest keep the last.
-    #[test]
-    fn a_claude_fast_mode_reading_becomes_what_crew_shows() {
-        let available = FastMode { availability: FastModeAvailability::Available, reason: None };
-        let cooldown = FastMode { availability: FastModeAvailability::Cooldown, reason: None };
-        let unknown = FastMode { availability: FastModeAvailability::Unknown, reason: None };
-        let hidden = |reason: &str| FastMode { availability: FastModeAvailability::Hidden, reason: Some(reason.into()) };
-        let rule_out = ["free", "preference", "extra_usage_disabled", "not_first_party", "disabled_by_env", "model_not_allowed"];
-        for reason in rule_out {
-            assert_eq!(fast_mode_from(Some("off"), Some(reason), Some(&available)), hidden(reason), "{reason}");
-        }
-        assert_eq!(fast_mode_from(Some("off"), None, None), available);
-        assert_eq!(fast_mode_from(Some("on"), None, Some(&hidden("free"))), available);
-        assert_eq!(fast_mode_from(Some("cooldown"), None, Some(&available)), cooldown);
-        assert_eq!(fast_mode_from(Some("cooldown"), None, None), cooldown);
-        for reason in ["network_error", "pending", "unknown", "sdk_opt_in_required"] {
-            assert_eq!(fast_mode_from(Some("off"), Some(reason), Some(&cooldown)), cooldown, "{reason}");
-            assert_eq!(fast_mode_from(None, Some(reason), None), unknown, "{reason}");
-        }
-        assert_eq!(fast_mode_from(None, None, Some(&hidden("free"))), hidden("free"));
-        assert_eq!(fast_mode_from(None, None, None), unknown);
+    fn fast(availability: FastModeAvailability) -> FastMode {
+        FastMode { availability, reason: None }
     }
 
-    /// A turn's bare `on` or `off` keeps a hidden or unknown toggle as it is;
-    /// a refusal, a cooldown, or one over a toggle already shown stands.
-    #[test]
-    fn a_turns_bare_state_does_not_show_a_hidden_toggle() {
-        let available = FastMode { availability: FastModeAvailability::Available, reason: None };
-        let unknown = FastMode { availability: FastModeAvailability::Unknown, reason: None };
-        let hidden = FastMode { availability: FastModeAvailability::Hidden, reason: Some("extra_usage_disabled".into()) };
-        for state in ["on", "off"] {
-            assert!(!turn_may_show_fast(Some(state), None, Some(&hidden)), "{state}");
-            assert!(!turn_may_show_fast(Some(state), None, Some(&unknown)), "{state}");
-            assert!(!turn_may_show_fast(Some(state), None, None), "{state}");
-            assert!(turn_may_show_fast(Some(state), None, Some(&available)), "{state}");
-        }
-        assert!(turn_may_show_fast(Some("cooldown"), None, Some(&hidden)));
-        assert!(turn_may_show_fast(Some("off"), Some("extra_usage_disabled"), Some(&available)));
-        assert!(turn_may_show_fast(Some("off"), Some("sdk_opt_in_required"), Some(&hidden)));
+    fn no_fast(reason: &str) -> FastMode {
+        FastMode { availability: FastModeAvailability::Hidden, reason: Some(reason.into()) }
     }
 
-    /// An `on` the CLI gave by mistake does not outweigh a refusal.
+    /// The CLI's reasons, as Crew shows them: only `on` and a cooldown say an
+    /// account has it, and an `off` with no reason says nothing.
     #[test]
-    fn a_refusal_outweighs_a_stray_on() {
-        let answer = |state: &str, reason: Option<&str>| (Some(state.to_string()), reason.map(str::to_string));
-        let refused = answer("off", Some("extra_usage_disabled"));
-        assert_eq!(believed_fast_mode(vec![answer("on", None), refused.clone()]), Some(refused.clone()));
-        assert_eq!(believed_fast_mode(vec![refused.clone(), answer("on", None)]), Some(refused));
-        assert_eq!(believed_fast_mode(vec![answer("on", None), answer("on", None)]), Some(answer("on", None)));
-        assert_eq!(believed_fast_mode(Vec::new()), None);
+    fn a_claude_fast_mode_answer_becomes_what_crew_shows() {
+        for reason in ["free", "preference", "extra_usage_disabled", "not_first_party", "disabled_by_env"] {
+            assert_eq!(fast_mode_from(Some("off"), Some(reason)), Some(no_fast(reason)), "{reason}");
+        }
+        assert_eq!(fast_mode_from(Some("on"), None), Some(fast(FastModeAvailability::Available)));
+        assert_eq!(fast_mode_from(Some("cooldown"), None), Some(fast(FastModeAvailability::Cooldown)));
+        assert_eq!(fast_mode_from(Some("off"), None), None, "the check is not back yet");
+        for reason in ["network_error", "pending", "unknown", "sdk_opt_in_required", "model_not_allowed"] {
+            assert_eq!(fast_mode_from(Some("off"), Some(reason)), None, "{reason}");
+            assert_eq!(fast_mode_from(None, Some(reason)), None, "{reason}");
+        }
+        assert_eq!(fast_mode_from(None, None), None);
+    }
+
+    /// A refusal stands at once, an `on` once it is repeated, and an `off` that
+    /// says no more never does.
+    #[test]
+    fn an_account_is_asked_until_an_answer_stands() {
+        let asked = |answers: &[(&str, Option<&str>)]| {
+            let mut left = answers.iter();
+            let mode = ask_until_it_stands(|_| match left.next() {
+                Some((state, reason)) => Ok((Some(state.to_string()), reason.map(str::to_string))),
+                None => Err("no answer".into()),
+            });
+            (mode, left.count())
+        };
+        let refused = ("off", Some("extra_usage_disabled"));
+        let refusal = Some(no_fast("extra_usage_disabled"));
+        let available = Some(fast(FastModeAvailability::Available));
+        assert_eq!(asked(&[refused, refused]), (refusal.clone(), 1));
+        assert_eq!(asked(&[("off", None), refused]), (refusal.clone(), 0));
+        assert_eq!(asked(&[("on", None), refused]), (refusal, 0));
+        assert_eq!(asked(&[("on", None), ("on", None), ("on", None)]), (available.clone(), 1));
+        assert_eq!(asked(&[("off", None), ("on", None), ("on", None)]), (available, 0));
+        assert_eq!(asked(&[("off", None), ("off", None), ("off", None)]), (None, 0));
+        assert_eq!(asked(&[("on", None), ("off", None), ("on", None)]), (None, 0));
+        assert_eq!(asked(&[]), (None, 0));
+    }
+
+    /// What one account says is its own: a turn refused in one takes Fast from
+    /// it alone, and no turn's `on` gives it to one that was not known to have it.
+    #[test]
+    fn each_account_keeps_its_own_fast_mode() {
+        let (a, b) = (PathBuf::from("/fast-test/a"), PathBuf::from("/fast-test/b"));
+        let (a, b) = (Some(a.as_path()), Some(b.as_path()));
+        assert_eq!(claude_fast_mode(a), fast(FastModeAvailability::Unknown));
+        note_claude_fast_turn(a, Some("on"), None);
+        assert!(!claude_offers_fast(a), "a turn's on alone");
+        for dir in [a, b] {
+            keep_claude_fast_mode(dir, Some(fast(FastModeAvailability::Available)));
+            assert!(claude_offers_fast(dir));
+        }
+        note_claude_fast_turn(a, Some("off"), None);
+        note_claude_fast_turn(a, Some("off"), Some("model_not_allowed"));
+        assert!(claude_offers_fast(a), "neither says a thing of the account");
+        note_claude_fast_turn(a, Some("off"), Some("extra_usage_disabled"));
+        assert_eq!(claude_fast_mode(a), no_fast("extra_usage_disabled"));
+        assert!(!claude_offers_fast(a) && claude_offers_fast(b));
+        note_claude_fast_turn(b, Some("cooldown"), None);
+        assert_eq!(claude_fast_mode(b), fast(FastModeAvailability::Cooldown));
+        note_claude_fast_turn(b, Some("on"), None);
+        assert_eq!(claude_fast_mode(b), fast(FastModeAvailability::Available));
+        // Asked with no answer that stands: what was known stays.
+        keep_claude_fast_mode(a, None);
+        assert_eq!(claude_fast_mode(a), no_fast("extra_usage_disabled"));
+        forget_claude_fast_mode(a);
+        assert_eq!(claude_fast_mode(a), fast(FastModeAvailability::Unknown));
+    }
+
+    #[test]
+    fn codex_has_fast_where_its_listing_says_so() {
+        let listed = |id: &str, tiers: Option<Vec<&str>>| ListedModel {
+            id: id.into(),
+            tiers: tiers.map(|ids| ids.iter().map(|id| ListedTier { id: id.to_string(), label: String::new() }).collect()),
+            ..Default::default()
+        };
+        let models = [listed("a", Some(vec!["fast"])), listed("b", Some(vec!["ultrafast"])), listed("c", None)];
+        assert!(lists_fast(&models, "a"));
+        for model in ["b", "c", "absent", ""] {
+            assert!(!lists_fast(&models, model), "{model}");
+        }
+    }
+
+    /// The installed Claude, asked as Crew asks it, with no model turn.
+    #[test]
+    #[ignore = "starts the installed claude"]
+    fn the_installed_claude_says_whether_the_account_has_fast() {
+        let binary = shell_path::resolve("claude").expect("claude on the PATH");
+        let mode = ask_until_it_stands(|settle| probe_claude_fast_mode(&binary, None, settle));
+        println!("{mode:?}");
+        assert!(mode.is_some());
     }
 
     /// A reason that rules fast out is told to the user; one that only says
@@ -1877,12 +1970,15 @@ import json, sys, time
 request = json.loads(sys.stdin.readline())
 print(json.dumps({"type": "system", "subtype": "init"}), flush=True)
 print(json.dumps({"type": "control_response", "response": {"subtype": "success", "request_id": request["request_id"], "response": {"fast_mode_state": "off", "fast_mode_disabled_reason": "extra_usage_disabled"}}}), flush=True)
-time.sleep(600)
+sys.stdin.read()
 "#,
         )
         .expect("write fake");
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-        assert_eq!(probe_claude_fast_mode(&path), Ok((Some("off".into()), Some("extra_usage_disabled".into()))));
+        assert_eq!(
+            probe_claude_fast_mode(&path, None, Duration::ZERO),
+            Ok((Some("off".into()), Some("extra_usage_disabled".into())))
+        );
     }
 
     /// A Claude that answers `initialize` and then `reload_skills`, and writes

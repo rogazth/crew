@@ -144,16 +144,7 @@ pub fn wake_me(store: &Store, caller: &Caller, args: &Value) -> Result<Value, St
         return Err(format!("note is at most {NOTE_CHARS} characters: this conversation is still yours then."));
     }
     wakes::ask(store, me, &Wake { at, note })?;
-    let mut out = json!({ "wakes_at": stamp(at), "in": span(at - now), "note": "End your turn: this one starts by itself." });
-    let left = crate::session::PAUSE_AFTER - crate::session::auto_turns(store, me);
-    if left <= 5 {
-        out["warning"] = json!(format!(
-            "You pause after {} turns in a row without the user, and {} are left: past them this waits for the user to write.",
-            crate::session::PAUSE_AFTER,
-            left.max(0)
-        ));
-    }
-    Ok(out)
+    Ok(json!({ "wakes_at": stamp(at), "in": span(at - now), "note": "End your turn: this one starts by itself." }))
 }
 
 /// `HH:MM`, the next time the clock reads it, or a date and time.

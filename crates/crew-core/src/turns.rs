@@ -90,19 +90,6 @@ const TITLE_TIMEOUT: Duration = Duration::from_secs(30);
 /// What a control request that waited out its timeout fails with.
 const NO_ANSWER: &str = "Claude Code did not answer in time.";
 
-/// Whether the `/` menu lists `/fast` for this provider. Claude's depends on
-/// the account, as the reading last taken of it says: this does not ask again,
-/// which would start a CLI for a menu.
-fn offers_fast(provider: &str) -> bool {
-    use crew_protocol::FastModeAvailability::{Available, Cooldown};
-    match provider {
-        "claude" => crate::provider_session::claude_fast_mode_cached()
-            .is_some_and(|mode| matches!(mode.availability, Available | Cooldown)),
-        "codex" => true,
-        _ => false,
-    }
-}
-
 /// How long the answer to this control request is waited for.
 fn control_timeout(request: &Value) -> Duration {
     match request.get("subtype").and_then(Value::as_str) {
@@ -953,7 +940,8 @@ pub struct TurnHost {
     exiting: Arc<Mutex<HashMap<String, String>>>,
     /// Sessions whose provider died mid-turn with nobody asking it to: the
     /// turn carries on in the same conversation instead of failing (`carry_on`).
-    lost: Arc<Mutex<HashSet<String>>>,
+    /// Whether it died before the provider was handed the turn's message.
+    lost: Arc<Mutex<HashMap<String, bool>>>,
     /// When each session's turns were last carried on after a loss, for the
     /// cap ([`CARRY_ON_MAX`] within [`CARRY_ON_WINDOW`]).
     carried_on: Arc<Mutex<HashMap<String, Vec<Instant>>>>,
@@ -2322,11 +2310,34 @@ impl TurnHost {
     /// The catalog as the session's window shows it now, without reading
     /// anything.
     fn menu_of(&self, session: &session::Session, cwd: &str) -> crew_protocol::CommandCatalog {
-        self.menu_in(&session.provider, cwd, session::runs_as_bot(session))
+        self.menu_in(&session.provider, cwd, self.offers_fast(session), session::runs_as_bot(session))
     }
 
-    fn menu_in(&self, provider: &str, cwd: &str, bot: bool) -> crew_protocol::CommandCatalog {
-        self.commands.menu(provider, cwd, offers_fast(provider), bot, crate::store::now_millis())
+    fn menu_in(&self, provider: &str, cwd: &str, fast: bool, bot: bool) -> crew_protocol::CommandCatalog {
+        self.commands.menu(provider, cwd, fast, bot, crate::store::now_millis())
+    }
+
+    /// Whether the `/` menu lists `/fast` in this session: only where its
+    /// account is known to have it, as last read. This does not ask again,
+    /// which would start a CLI for a menu.
+    fn offers_fast(&self, session: &session::Session) -> bool {
+        match session.provider.as_str() {
+            "claude" => crate::provider_session::claude_offers_fast(self.workspace_claude_dir(session).as_deref()),
+            "codex" => crate::provider_session::codex_offers_fast(&session.model),
+            _ => false,
+        }
+    }
+
+    /// Whether a session set to Fast asks its account for it: unless it is
+    /// known not to have it, as a turn that asks is what finds out.
+    fn asks_for_fast(&self, session: &session::Session) -> bool {
+        crate::provider_session::claude_fast_mode(self.workspace_claude_dir(session).as_deref()).availability
+            != crew_protocol::FastModeAvailability::Hidden
+    }
+
+    /// The folder of the account this session's workspace runs Claude on.
+    fn workspace_claude_dir(&self, session: &session::Session) -> Option<std::path::PathBuf> {
+        crate::agent_accounts::workspace_claude(&self.store, &session.workspace_id).ok().flatten()
     }
 
     fn is_bot(&self, session_id: &str) -> bool {
@@ -2534,7 +2545,9 @@ impl TurnHost {
         skills: Option<HashSet<String>>,
     ) {
         let bot = self.is_bot(session_id);
-        self.commands.learn_for_session(session_id, provider, cwd, entries, skills, offers_fast(provider), bot);
+        let fast =
+            session::get(&self.store, session_id.to_string()).ok().flatten().is_some_and(|session| self.offers_fast(&session));
+        self.commands.learn_for_session(session_id, provider, cwd, entries, skills, fast, bot);
     }
 
     /// The context a session holds (`used`), as the bot reads it: only a
@@ -2947,13 +2960,11 @@ impl TurnHost {
         Ok(())
     }
 
-    /// Whether letters no longer start a turn in `session_id`: it has had its
-    /// automatic turns, its last turn failed before reading them, or it waits
-    /// for its plan's limit to reset.
+    /// Whether no letter but the user's starts a turn in `session_id`: its last
+    /// turn failed before reading them, or it waits for its plan's limit to
+    /// reset. A paused one is not: its own subagents still wake it.
     fn is_stalled(&self, session_id: &str) -> bool {
-        session::paused(&self.store, session_id)
-            || self.waits_for_limit(session_id)
-            || self.held.lock().unwrap_or_else(|e| e.into_inner()).contains(session_id)
+        self.waits_for_limit(session_id) || self.held.lock().unwrap_or_else(|e| e.into_inner()).contains(session_id)
     }
 
     /// The autonomy a session effectively runs with, for a tool deciding
@@ -3074,7 +3085,7 @@ impl TurnHost {
                 if mid && !cancelled {
                     drop(map);
                     self.transcripts.apply(session_id, HarnessEvent::SessionEnded { code });
-                    self.mark_lost(session_id);
+                    self.mark_lost(session_id, false);
                     self.signal(session_id, TurnOutcome::Failed(exit_message(provider, code, &stderr)));
                 } else if !mid && row.initialized {
                     // No turn is running: a kept process died while idle (or
@@ -3095,7 +3106,9 @@ impl TurnHost {
                 }
             }
             Live::Codex(row) => {
-                // Whatever waited on an answer gets none.
+                // Whatever waited on an answer gets none. The turn may be one of them, so its calls
+                // go last, once it is marked lost: it looks for that as soon as it wakes.
+                let calls = std::mem::take(&mut row.calls);
                 row.release();
                 // No turn is running: a process a child kept died while idle.
                 // Its entry goes, so the next message spawns one and resumes
@@ -3110,12 +3123,22 @@ impl TurnHost {
                     return;
                 }
                 let stderr = row.stderr.clone();
+                let unread = row.turn_id.is_none();
+                // Ended here and not with `signal`: by then the entry may be the next process's.
+                row.active = false;
+                row.settled = true;
+                let turn_tx = row.turn_tx.take();
                 drop(map);
                 self.transcripts.apply(session_id, HarnessEvent::SessionEnded { code });
-                self.mark_lost(session_id);
-                self.signal(session_id, TurnOutcome::Failed(exit_message(provider, code, &stderr)));
+                self.mark_lost(session_id, unread);
+                if let Some(tx) = turn_tx {
+                    let _ = tx.send(TurnOutcome::Failed(exit_message(provider, code, &stderr)));
+                }
+                drop(calls);
             }
             Live::Grok(row) => {
+                // The turn's calls go last, as with Codex.
+                let calls = std::mem::take(&mut row.calls);
                 row.release();
                 if !row.active {
                     drop(map);
@@ -3126,10 +3149,18 @@ impl TurnHost {
                     return;
                 }
                 let stderr = row.stderr.clone();
+                let unread = row.prompt_id.is_none();
+                // Ended here and not with `signal`: by then the entry may be the next process's.
+                row.active = false;
+                row.settled = true;
+                let turn_tx = row.turn_tx.take();
                 drop(map);
                 self.transcripts.apply(session_id, HarnessEvent::SessionEnded { code });
-                self.mark_lost(session_id);
-                self.signal(session_id, TurnOutcome::Failed(exit_message(provider, code, &stderr)));
+                self.mark_lost(session_id, unread);
+                if let Some(tx) = turn_tx {
+                    let _ = tx.send(TurnOutcome::Failed(exit_message(provider, code, &stderr)));
+                }
+                drop(calls);
             }
             // Its server's exit is the server's (`on_opencode_server_exit`).
             Live::Opencode(_) => {}
@@ -3471,9 +3502,9 @@ impl TurnHost {
         let _in_turn = span.enter();
         let started = Instant::now();
         tracing::info!(kind = %row.kind, letters = carried.len(), "turn.start");
-        let original = (params.clone(), history.clone());
         let (mut session, mut params, mut history) = (session, params, history);
         let outcome = loop {
+            let sent = (params.clone(), history.clone());
             let outcome = match session.provider.as_str() {
                 "claude" => self.run_claude(session.clone(), params, history),
                 "codex" => self.run_codex(session.clone(), params, history),
@@ -3481,7 +3512,7 @@ impl TurnHost {
                 "opencode" => self.run_opencode(session.clone(), params, history),
                 other => TurnOutcome::Failed(unavailable_provider(other)),
             };
-            match self.carry_on(&session.id, &outcome, &original) {
+            match self.carry_on(&session.id, &outcome, &sent) {
                 Some(next) => (session, params, history) = next,
                 None => break outcome,
             }
@@ -3561,8 +3592,9 @@ impl TurnHost {
     }
 
     /// A provider that died mid-turn with nobody asking (`on_agent_exit`).
-    fn mark_lost(&self, session_id: &str) {
-        self.lost.lock().unwrap_or_else(|e| e.into_inner()).insert(session_id.to_string());
+    /// `unread`: before it was handed the turn's message.
+    fn mark_lost(&self, session_id: &str, unread: bool) {
+        self.lost.lock().unwrap_or_else(|e| e.into_inner()).insert(session_id.to_string(), unread);
     }
 
     /// A turn whose provider died under it with nobody asking is not over: it
@@ -3579,12 +3611,10 @@ impl TurnHost {
         &self,
         session_id: &str,
         outcome: &TurnOutcome,
-        original: &(TurnStart, Option<Memory>),
+        sent: &(TurnStart, Option<Memory>),
     ) -> Option<(crate::session::Session, TurnStart, Option<Memory>)> {
         let lost = self.lost.lock().unwrap_or_else(|e| e.into_inner()).remove(session_id);
-        if !lost || !matches!(outcome, TurnOutcome::Failed(_)) {
-            return None;
-        }
+        let unread = lost.filter(|_| matches!(outcome, TurnOutcome::Failed(_)))?;
         if self.stop_requested(session_id) || self.exiting.lock().unwrap_or_else(|e| e.into_inner()).contains_key(session_id) {
             return None;
         }
@@ -3601,18 +3631,19 @@ impl TurnHost {
             times.len()
         };
         let row = session::get(&self.store, session_id.to_string()).ok().flatten()?;
-        let unread = self.carrying.lock().unwrap_or_else(|e| e.into_inner()).get(session_id).is_some_and(|ids| !ids.is_empty());
+        let unread =
+            unread || self.carrying.lock().unwrap_or_else(|e| e.into_inner()).get(session_id).is_some_and(|ids| !ids.is_empty());
         let resumed = !unread && conversation_to_resume(&row).is_some();
         tracing::info!(session_id, attempt, resumed, "turn.carry_on");
         if !resumed {
-            let (params, history) = original.clone();
+            let (params, history) = sent.clone();
             return Some((row, params, history));
         }
         let text = carry_on_text(&row, CUT_BY_LOSS);
         self.transcripts.append_user(session_id, &text, true, None, None);
         let params = TurnStart {
             session_id: session_id.to_string(),
-            cwd: original.0.cwd.clone(),
+            cwd: sent.0.cwd.clone(),
             text,
             files: None,
             mentions: None,
@@ -3809,10 +3840,16 @@ impl TurnHost {
             return if ahead.is_some() { Err(ALREADY_RUNNING.into()) } else { Ok(false) };
         }
         let user_wrote = |letters: &[mailbox::Letter]| letters.iter().any(|letter| letter.from.kind.as_deref() == Some("user"));
-        // A paused session, or one whose last turn failed before reading its
-        // letters, is started by the user alone.
-        let stalled =
-            self.is_stalled(session_id) && !mailbox::waiting(&self.store, session_id).is_ok_and(|waiting| user_wrote(&waiting));
+        // A session whose last turn failed before reading its letters is
+        // started by the user alone; a paused one, by all but its peers.
+        let other_than_peers = |letters: &[mailbox::Letter]| {
+            letters.iter().any(|letter| !session::counts_toward_pause(&self.store, session_id, &letter.from))
+        };
+        let held_back = self.is_stalled(session_id);
+        let paused = ahead.is_none() && session::paused(&self.store, session_id);
+        let stalled = (held_back || paused)
+            && !mailbox::waiting(&self.store, session_id)
+                .is_ok_and(|waiting| (!held_back || user_wrote(&waiting)) && (!paused || other_than_peers(&waiting)));
         let put_back = |letters: &[mailbox::Letter]| {
             for letter in letters {
                 let _ = mailbox::release(&self.store, &letter.id);
@@ -3848,6 +3885,7 @@ impl TurnHost {
             .filter_map(|letter| letter.event_cursor.map(|cursor| (letter.from.id.clone(), cursor)))
             .collect();
         let first = letters.first();
+        let hidden_ahead = ahead.is_some();
         // What the user attached to the letters goes to the turn as its files.
         let files: Vec<AttachedFile> = letters.iter().flat_map(|letter| letter.files.clone()).collect();
         let started = self.begin(
@@ -3880,25 +3918,22 @@ impl TurnHost {
         for (child, cursor) in reported {
             let _ = crate::session_events::mark_seen(&self.store, &child, cursor);
         }
-        // A turn the user's letter started is the user writing: the count
-        // starts over. One that only sessions' letters started is one more in
-        // a row (plan decision 27), unless all of them come from its own
-        // subagents.
-        if user_wrote(&letters) {
-            session::set_auto_turns(&self.store, session_id, 0);
-        } else if letters.iter().any(|letter| session::counts_toward_pause(&self.store, session_id, &letter.from)) {
+        // One more in a row that only other sessions' letters started. The
+        // user, its own subagents or Crew's text behind it start the count
+        // over, as does the first tool it uses to do anything but answer.
+        if hidden_ahead || other_than_peers(&letters) {
+            session::worked(&self.store, session_id);
+        } else {
             session::set_auto_turns(&self.store, session_id, session::auto_turns(&self.store, session_id) + 1);
         }
         Ok(true)
     }
 
-    /// The user writes to a session: it is theirs again, however many turns
-    /// letters had started in it.
+    /// The user writes to a session: it is theirs again, however long it had
+    /// only answered letters.
     fn user_wrote(&self, session_id: &str) {
         self.held.lock().unwrap_or_else(|e| e.into_inner()).remove(session_id);
-        if session::auto_turns(&self.store, session_id) > 0 {
-            session::set_auto_turns(&self.store, session_id, 0);
-        }
+        session::worked(&self.store, session_id);
     }
 
     /// The user resumes a paused session without writing to it: the count
@@ -3977,8 +4012,8 @@ impl TurnHost {
     }
 
     /// A letter has landed in `session_id`'s box: start the turn it asks for,
-    /// or steer it into the one that runs. A session that has had [`session::PAUSE_AFTER`] automatic turns in a row
-    /// is not woken (27). Letters from sessions wait for the next to come
+    /// or steer it into the one that runs. A paused session is not woken by other
+    /// sessions' letters ([`session::PAUSE_AFTER`]). Letters from sessions wait for the next to come
     /// close behind them (17); a question, an approval and anything the user
     /// wrote do not. Returns whether a turn started.
     pub fn wake(&self, session_id: &str) -> bool {
@@ -4005,7 +4040,9 @@ impl TurnHost {
         else {
             return false;
         };
-        if !pending.iter().any(from_user) && session::paused(&self.store, session_id) {
+        if session::paused(&self.store, session_id)
+            && pending.iter().all(|letter| session::counts_toward_pause(&self.store, session_id, &letter.from))
+        {
             return false;
         }
         let urgent = pending.iter().any(|letter| {
@@ -4304,7 +4341,7 @@ impl TurnHost {
     }
 
     /// Whether what a subagent waits on goes to its parent: one with turns to
-    /// wake, not paused, that can decide it. A question is the parent's
+    /// wake, not held, that can decide it. A question is the parent's
     /// whatever its autonomy, since it wrote the task; an approval only when
     /// it would do the same without asking. The rest is the user's.
     fn asks_parent(&self, parent: &crate::session::Session, request: &Value) -> bool {
@@ -5109,8 +5146,7 @@ impl TurnHost {
         // Asked before the lock: a process that died while idle without its
         // exit being heard (it was killed under us) is not one to write to.
         let alive = self.agents.running().iter().any(|id| id == session_id);
-        let fast_allowed =
-            crate::provider_session::claude_fast_mode().availability != crew_protocol::FastModeAvailability::Hidden;
+        let fast_allowed = applied.service_tier.as_deref() != Some("fast") || self.asks_for_fast(session);
         let plan = match self.lock().get(session_id) {
             // A turn the CLI started by itself, that this one takes over: the
             // settings wait for the next turn, as nothing changes mid-turn.
@@ -5298,8 +5334,7 @@ impl TurnHost {
             user_settings: !crate::session::runs_as_bot(session),
             // A tier carried over from another provider must not ask an
             // account that cannot use fast mode for it.
-            fast: session.service_tier == "fast"
-                && crate::provider_session::claude_fast_mode().availability != crew_protocol::FastModeAvailability::Hidden,
+            fast: session.service_tier == "fast" && self.asks_for_fast(session),
             add_dirs: self.folders_of(session, &params.cwd),
             denied_mcp: crate::provider_servers::spawn_off(&self.store, "claude", &kept_servers(&connectors)),
             compact_hook,
@@ -5570,11 +5605,17 @@ impl TurnHost {
 
         // A turn's `init` and `result` say what became of fast mode: a turn
         // asked to be fast that the account cannot run fast goes at standard
-        // speed without an error, and this is how the Fast toggle learns.
+        // speed without an error, and this is how the Fast toggle learns. One
+        // that did not ask says nothing of the account.
         let fast_state = string_field(Some(&rec), "fast_mode_state");
         let fast_reason = string_field(Some(&rec), "fast_mode_disabled_reason");
-        if fast_state.is_some() || fast_reason.is_some() {
-            crate::provider_session::note_claude_fast_mode(fast_state.as_deref(), fast_reason.as_deref());
+        let asked_fast = || match self.lock().get(session_id) {
+            Some(Live::Claude(live)) => live.applied.service_tier.as_deref() == Some("fast"),
+            _ => false,
+        };
+        if (fast_state.is_some() || fast_reason.is_some()) && asked_fast() {
+            let dir = crate::agent_accounts::session_claude_dir(&self.store, session_id);
+            crate::provider_session::note_claude_fast_turn(dir.as_deref(), fast_state.as_deref(), fast_reason.as_deref());
         }
 
         // A steer echoed with no turn running: the CLI took it into a turn of
@@ -9456,8 +9497,8 @@ mod mailbox_tests {
         assert_eq!(mailbox::waiting_count(store, &row.id).unwrap(), 0);
     }
 
-    /// A session woken at the time it asked for reads its own note, once, and one that is paused or waits for a
-    /// limit is not woken.
+    /// A session woken at the time it asked for reads its own note, once, though it is
+    /// paused; one that waits for a limit is not woken.
     #[test]
     fn a_session_wakes_when_it_asked_to() {
         let world = world();
@@ -9471,8 +9512,6 @@ mod mailbox_tests {
         assert_eq!(row_of(&world, &row.id).wakes_at, Some(5_000));
 
         crate::session::set_auto_turns(store, &row.id, crate::session::PAUSE_AFTER);
-        world.host.wake_due(5_000);
-        crate::session::set_auto_turns(store, &row.id, 0);
         crate::wakes::set_limit(store, &row.id, 9_000);
         world.host.wake_due(5_000);
         crate::wakes::clear_limit(store, &row.id);
@@ -9484,7 +9523,7 @@ mod mailbox_tests {
         assert_eq!(ran.len(), before + 1);
         assert!(ran.last().unwrap()["prompt"].as_str().unwrap().contains("Your note: look at the build"));
         let row = row_of(&world, &row.id);
-        assert_eq!((row.wakes_at, row.auto_turns), (None, 1), "counted, so a session cannot wake itself forever");
+        assert_eq!((row.wakes_at, row.auto_turns), (None, 0), "what it asked for starts its count over");
         world.host.wake_due(6_000);
         assert_eq!(launches(&world).len(), before + 1);
     }

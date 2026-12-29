@@ -462,6 +462,7 @@ impl TranscriptHub {
             &event,
             HarnessEvent::UserMessage { hidden, from_bot: None, .. } if *hidden != Some(true)
         );
+        let mut worked = false;
         let (seq, emit_event, turn) = self.with_row(session_id, |row| {
             let mut event = event;
             if let HarnessEvent::SessionNote { message, kind } = &mut event {
@@ -475,8 +476,12 @@ impl TranscriptHub {
             row.seq += 1;
             row.dirty = true;
             let turn = if row.child { self.step_on(session_id, &row.blocks, &event) } else { None };
+            worked = does_work(&row.blocks, &event);
             (row.seq, event, turn)
         });
+        if worked {
+            session::worked(&self.store, session_id);
+        }
         if let Some(events) = self.events() {
             events.apply(session_id, seq, &emit_event);
             if let Some(turn) = turn {
@@ -747,6 +752,26 @@ fn time_tool(blocks: &mut [Block], event: &HarnessEvent, now: i64) {
             }
         }
         _ => {}
+    }
+}
+
+/// Whether `event` is a session doing something other than writing to another:
+/// a tool that starts, or ends, and is not one of Crew's message tools. One that
+/// ends counts too, for the messages that came in while it ran.
+fn does_work(blocks: &[Block], event: &HarnessEvent) -> bool {
+    let writes = |name: &str| {
+        let verb = crate::providers::crew_tool(name).unwrap_or(name);
+        crate::providers::is_message_tool(verb)
+    };
+    match event {
+        HarnessEvent::ToolStarted { name, .. } => !writes(name),
+        HarnessEvent::ToolUpdated { call_id, status: Some(status), .. } if *status != ToolStatus::Pending => blocks
+            .iter()
+            .rev()
+            .filter_map(|block| block.tool.as_ref())
+            .find(|tool| tool.call_id == *call_id)
+            .is_some_and(|tool| !writes(&tool.name)),
+        _ => false,
     }
 }
 

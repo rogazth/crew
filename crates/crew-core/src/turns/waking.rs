@@ -94,7 +94,7 @@ impl TurnHost {
             };
             if self.waits_for_limit(&id) {
                 self.carry_on_after_limit(&row, now);
-            } else if !session::paused(&self.store, &id) {
+            } else {
                 self.wake_as_asked(&row, now);
             }
         }
@@ -152,9 +152,6 @@ impl TurnHost {
         if started.as_ref().is_err_and(|error| error == ALREADY_RUNNING) {
             let _ = wakes::ask(&self.store, &row.id, &wake);
             return;
-        }
-        if started.is_ok() {
-            session::set_auto_turns(&self.store, &row.id, session::auto_turns(&self.store, &row.id) + 1);
         }
         self.say_not_started(row, started);
     }

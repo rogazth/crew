@@ -58,8 +58,8 @@ pub(super) struct GrokLive {
     cwd: String,
     autonomy: crate::providers::Autonomy,
     next_id: u64,
-    calls: HashMap<u64, mpsc::Sender<Result<Value, String>>>,
-    prompt_id: Option<u64>,
+    pub(super) calls: HashMap<u64, mpsc::Sender<Result<Value, String>>>,
+    pub(super) prompt_id: Option<u64>,
     /// The id Crew put on that prompt. A completion notice names it.
     prompt_wire: Option<String>,
     /// Notices already applied, newest last.
@@ -1232,6 +1232,10 @@ for line in sys.stdin:
             update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": turn["agent"]}})
         out({"id": rid, "result": {}})
     elif method == "session/set_config_option":
+        dies = os.path.join(HERE, "die-on-config")
+        if os.path.exists(dies):
+            os.remove(dies)
+            os._exit(143)
         out({"id": rid, "result": {"configOptions": [{"id": params.get("configId"), "currentValue": params.get("value")}]}})
     elif method == "session/prompt":
         if state["turn"]:
@@ -1505,6 +1509,44 @@ mod tests {
             .map(|line| line["params"]["value"].as_str().unwrap_or_default().to_string())
             .collect();
         assert!(models.contains(&"grok-4.5".to_string()) && models.contains(&"grok-4.6".to_string()), "{models:?}");
+    }
+
+    /// A kept process that goes as the next turn is setting its model never read the message: a new
+    /// one loads the conversation and is given it, and nobody is told.
+    #[test]
+    fn a_grok_that_dies_before_the_prompt_is_replaced_and_given_the_message() {
+        let k = Kept::child();
+        k.say("one");
+        std::fs::write(std::path::Path::new(&k.cwd).join("die-on-config"), "").expect("die-on-config");
+        k.say("two");
+        assert_eq!(k.launches().len(), 2, "{:?}", k.log());
+        assert_eq!((k.count("session/new"), k.count("session/load"), k.count("session/prompt")), (1, 1, 2));
+        let blocks = k.host.transcripts().since(&k.session, 0).0;
+        assert!(blocks.iter().any(|block| block.text.contains("report: two")), "{blocks:?}");
+        for told in ["could not set the model", "exited with code", "Your process stopped"] {
+            assert!(!blocks.iter().any(|block| block.text.contains(told)), "{told}: {blocks:?}");
+        }
+        let row = crate::session::get(k.host.test_store(), k.session.clone()).expect("row").expect("session");
+        assert_ne!(row.status, "error");
+    }
+
+    /// One lost after it read the message, whose next process dies before it is told to carry on: that is what the
+    /// third is told, not the message again.
+    #[test]
+    fn a_message_grok_read_is_not_given_twice() {
+        let k = Kept::child();
+        k.say("one");
+        k.send("SLEEP 30");
+        k.until("the prompt", || k.count("session/prompt") == 2);
+        std::fs::write(std::path::Path::new(&k.cwd).join("die-on-config"), "").expect("die-on-config");
+        let pid = k.host.test_agents().pid_of(&k.session).expect("pid") as i32;
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+        k.settle();
+        assert_eq!(k.launches().len(), 3, "{:?}", k.log());
+        let prompts: Vec<String> =
+            k.log().iter().filter(|line| line["method"] == "session/prompt").map(|line| line["params"].to_string()).collect();
+        assert_eq!(prompts.len(), 3, "{prompts:?}");
+        assert!(prompts[2].contains("Your process stopped") && !prompts[2].contains("SLEEP"), "{}", prompts[2]);
     }
 
     #[test]

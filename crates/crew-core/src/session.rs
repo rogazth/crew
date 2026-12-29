@@ -64,12 +64,13 @@ pub struct Session {
     /// Its event at `cursor`: the last one it had.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_event: Option<LastEvent>,
-    /// Turns in a row that letters started (plan decision 27); the user
-    /// writing sets it back to 0.
+    /// Turns in a row that other sessions' letters started and that did
+    /// nothing but answer them (see [`PAUSE_AFTER`]).
     #[serde(default)]
     pub auto_turns: i64,
-    /// Whether it has had [`PAUSE_AFTER`] of them: letters keep landing in
-    /// its mailbox but no longer wake it, until the user writes.
+    /// Whether it has had [`PAUSE_AFTER`] of them: other sessions' letters
+    /// keep landing in its mailbox but no longer wake it, until something
+    /// else does.
     #[serde(default)]
     pub paused: bool,
     /// How many changes it asked for wait on the user's confirmation.
@@ -98,14 +99,17 @@ pub struct Session {
     pub tokens: Option<u64>,
 }
 
-/// How many turns in a row letters may start in a session before it waits for
-/// the user (plan decision 27).
-pub const PAUSE_AFTER: i64 = 20;
+/// How many turns in a row other sessions' letters may start in a session that
+/// does nothing but answer them: past these, two agents are talking in a loop,
+/// and only something else wakes it. Work has no limit: any tool that does not
+/// write to a session starts the count over (see [`worked`]), as do the user, a
+/// wake it asked for and its own subagents.
+pub const PAUSE_AFTER: i64 = 30;
 
-/// Where a session's count of automatic turns is kept.
+/// Where a session's count of those turns is kept.
 const AUTO_TURNS_KEY: &str = "auto_turns:";
 
-/// How many turns in a row letters have started in `session_id`.
+/// How many turns in a row have only answered letters in `session_id`.
 pub fn auto_turns(store: &Store, session_id: &str) -> i64 {
     crate::store::get(store, format!("{AUTO_TURNS_KEY}{session_id}"))
         .ok()
@@ -121,21 +125,31 @@ pub fn set_auto_turns(store: &Store, session_id: &str, count: i64) {
     store.session_changed(session_id);
 }
 
-/// Whether letters no longer wake `session_id`.
+/// `session_id` did something other than write to a session, or something other
+/// than another session's letter woke it.
+pub fn worked(store: &Store, session_id: &str) {
+    if auto_turns(store, session_id) > 0 {
+        set_auto_turns(store, session_id, 0);
+    }
+}
+
+/// Whether other sessions' letters no longer wake `session_id`.
 pub fn paused(store: &Store, session_id: &str) -> bool {
     auto_turns(store, session_id) >= PAUSE_AFTER
 }
 
 /// Whether a turn a letter from `from` starts in `session_id` counts toward
-/// its pause. One from its own subagent does not: that is the work it handed
-/// out coming back, not two sessions answering each other. A subagent and its
-/// parent that keep answering each other still stop, as the parent's letters
-/// count on the subagent's side.
+/// its pause, and waits while it is paused. The user's does not, nor one from
+/// its own subagent: that is the work it handed out coming back, not two
+/// sessions answering each other. A subagent and its parent that keep
+/// answering each other still stop, as the parent's letters count on the
+/// subagent's side.
 pub fn counts_toward_pause(store: &Store, session_id: &str, from: &crew_protocol::BotRef) -> bool {
     // Another machine's says whose subagent it is, and is not believed.
-    from.machine.is_some()
-        || from.id.is_empty()
-        || !get(store, from.id.clone()).ok().flatten().is_some_and(|sender| sender.parent_id.as_deref() == Some(session_id))
+    from.kind.as_deref() != Some("user")
+        && (from.machine.is_some()
+            || from.id.is_empty()
+            || !get(store, from.id.clone()).ok().flatten().is_some_and(|sender| sender.parent_id.as_deref() == Some(session_id)))
 }
 
 /// A session's last event as a chip reads it (see [`LastEvent::kind`]).

@@ -170,13 +170,13 @@ pub(super) struct CodexLive {
     cwd: String,
     /// The turn that is running. `turn/start` on a busy thread would steer
     /// it without a word, so this is what says whether one is.
-    turn_id: Option<String>,
+    pub(super) turn_id: Option<String>,
     /// The turn that ended last. What Codex still says of it, once the next
     /// one has begun, is not the next one's.
     last_turn: Option<String>,
     next_id: u64,
     /// Requests Crew sent, waiting for their answer.
-    calls: HashMap<u64, mpsc::Sender<Result<Value, String>>>,
+    pub(super) calls: HashMap<u64, mpsc::Sender<Result<Value, String>>>,
     pub(super) approvals: HashMap<u64, Pending<ApprovalResolution>>,
     pub(super) questions: HashMap<u64, Pending<QuestionReply>>,
     next_ui: u64,

@@ -1031,9 +1031,18 @@ pub fn serve_on(mut config: Config, listen: Listen) -> Result<Handle, String> {
     // change: it is short.
     let inventory = hub.clone();
     turns.provider_servers().set_listener(Arc::new(move |lists| inventory.emit("provider-servers", lists)));
-    // Claude's fast mode is the account's, so every window hears a change.
-    let fast_mode = hub.clone();
-    provider_session::set_claude_fast_mode_listener(move |mode| fast_mode.emit("fast-mode-changed", mode));
+    // Claude's fast mode is the account's, so every window hears a change. One
+    // from before accounts had their own takes any for the machine's: it hears
+    // the default's alone.
+    let (fast_mode, accounts) = (hub.clone(), config.store.clone());
+    provider_session::set_claude_fast_mode_listener(move |dir, mode| {
+        if crew_core::agent_accounts::workspace_claude(&accounts, "").is_ok_and(|default| default.as_deref() == dir) {
+            fast_mode.emit("fast-mode-changed", mode);
+        }
+        if let Ok(account_id) = crew_core::agent_accounts::account_of(&accounts, "claude", dir) {
+            fast_mode.emit("account-fast-mode-changed", proto::AccountFastMode { account_id, mode: mode.clone() });
+        }
+    });
     let leases = Leases::new();
     let browser = BrowserTools::new(config.store.clone(), BrowserRelay::new(), leases.clone());
     // Chrome's group goes on the list a sweep reads after a crash.
@@ -3216,7 +3225,19 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
                 .await?,
             )
         }
-        "agent_fast_mode" => json(block(|| Ok::<_, String>(provider_session::claude_fast_mode())).await?),
+        "agent_fast_mode" => {
+            let workspace = parse::<Option<proto::AgentFastMode>>(params)?.and_then(|p| p.workspace_id).unwrap_or_default();
+            let store = hosts.store.clone();
+            json(
+                block(move || {
+                    let dir = crew_core::agent_accounts::workspace_claude(&store, &workspace)?;
+                    let account_id = crew_core::agent_accounts::account_of(&store, "claude", dir.as_deref())?;
+                    let mode = provider_session::claude_fast_mode(dir.as_deref());
+                    Ok::<_, String>(proto::AccountFastMode { account_id, mode })
+                })
+                .await?,
+            )
+        }
         "turn_start" => {
             let p: TurnStart = parse(params)?;
             let turns = hosts.turns.clone();
@@ -3339,7 +3360,7 @@ async fn dispatch(hosts: &Hosts, method: &str, params: Value) -> Result<Value, S
             let SessionId { session_id } = parse(params)?;
             json(hosts.turns.context(&session_id))
         }
-        // Paused after too many automatic turns: it listens to its letters again.
+        // Paused after too many turns that only answered letters: it listens to them again.
         "session_resume" => {
             let SessionId { session_id } = parse(params)?;
             let turns = hosts.turns.clone();
@@ -3885,6 +3906,19 @@ mod tests {
         let dir = crew_core::test_dir::root().join(format!("crewd-{name}-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         dir
+    }
+
+    /// A window from before accounts had their own fast mode asks with no
+    /// params, and reads the answer as it did.
+    #[test]
+    fn a_fast_mode_is_asked_for_with_a_workspace_or_with_nothing() {
+        let workspace = |params| parse::<Option<proto::AgentFastMode>>(params).unwrap().and_then(|p| p.workspace_id);
+        assert_eq!(workspace(Value::Null), None);
+        assert_eq!(workspace(serde_json::json!({})), None);
+        assert_eq!(workspace(serde_json::json!({ "workspaceId": "w" })).as_deref(), Some("w"));
+        let mode = proto::FastMode { availability: proto::FastModeAvailability::Available, reason: None };
+        let answer = serde_json::to_value(proto::AccountFastMode { account_id: "own".into(), mode }).unwrap();
+        assert_eq!(answer, serde_json::json!({ "accountId": "own", "availability": "available" }));
     }
 
     fn test_serve(dir: &std::path::Path) -> Handle {

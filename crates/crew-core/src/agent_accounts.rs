@@ -295,6 +295,7 @@ fn already(store: &Store, provider: &str, dir: &Path) -> Result<Option<(String, 
 }
 
 pub(crate) fn forget_status(dir: Option<&Path>) {
+    crate::provider_session::forget_claude_fast_mode(dir);
     if let Some(cache) = STATUS.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
         cache.remove(&dir.map(Path::to_path_buf));
     }
@@ -544,6 +545,14 @@ pub fn workspace_claude(store: &Store, workspace_id: &str) -> Result<Option<Path
     })
 }
 
+/// The account whose config folder is `dir`: None is the CLI's own.
+pub fn account_of(store: &Store, provider: &str, dir: Option<&Path>) -> Result<String, String> {
+    let Some(dir) = dir else { return Ok(OWN.to_string()) };
+    let rows = store.with(|conn| read_rows(conn, provider))?;
+    let row = rows.into_iter().find(|row| Path::new(&row.dir) == dir);
+    row.map(|row| row.id).ok_or_else(|| "no such account".to_string())
+}
+
 /// The folder session `id`'s Claude conversation is in; None for the default's.
 pub fn session_claude_dir(store: &Store, id: &str) -> Option<PathBuf> {
     store
@@ -672,6 +681,10 @@ mod tests {
         assert_eq!(set_default(&store, "claude", "acct").unwrap(), vec![ws.id.clone()], "it moves with the default");
         assert_eq!(workspace_claude(&store, &ws.id).unwrap(), Some(PathBuf::from("/x/.claude-acct")));
         assert_eq!(workspace_account(&store, &ws.id, "claude").unwrap().as_deref(), Some("acct"));
+        assert_eq!(workspace_claude(&store, "").unwrap(), Some(PathBuf::from("/x/.claude-acct")), "no workspace: the default");
+        assert_eq!(account_of(&store, "claude", Some(Path::new("/x/.claude-acct"))).unwrap(), "acct");
+        assert_eq!(account_of(&store, "claude", None).unwrap(), OWN);
+        assert!(account_of(&store, "claude", Some(Path::new("/x/.claude-gone"))).is_err());
         set_workspace(&store, &ws.id, "claude", Some(OWN)).unwrap();
         assert_eq!(workspace_claude(&store, &ws.id).unwrap(), None, "its own pick stands");
         assert_eq!(workspace_account(&store, &ws.id, "claude").unwrap(), None);

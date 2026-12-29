@@ -448,7 +448,6 @@ fn start(dir: &Path, bridge: &Bridge, listen: Listen) -> Result<(PtyHost, AgentH
     crew_core::provider_session::prewarm_codex_models();
     crew_core::provider_session::prewarm_opencode_models();
     crew_core::provider_session::prewarm_grok_models();
-    crew_core::provider_session::prewarm_claude_fast_mode();
     // Before the hosts: what a crashed `crewd` left running goes first, and
     // they then start a fresh list, one they share. The name is from when only
     // agents were in it.
@@ -461,6 +460,10 @@ fn start(dir: &Path, bridge: &Bridge, listen: Listen) -> Result<(PtyHost, AgentH
     let step = Instant::now();
     let store = Store::open(dir.join("crew.sqlite3")).map_err(Failure::Database)?;
     tracing::info!(target: "daemon", took_ms = crew_core::trace::ms(step.elapsed()), "daemon.store_opened");
+    // Read here to be known by the time a window asks.
+    if let Ok(dir) = crew_core::agent_accounts::workspace_claude(&store, "") {
+        crew_core::provider_session::claude_fast_mode(dir.as_deref());
+    }
     // Before anything reads a transcript: a session from before migration 38
     // has its history only in its CLI's files.
     let step = Instant::now();

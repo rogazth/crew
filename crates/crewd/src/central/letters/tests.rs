@@ -143,7 +143,7 @@ impl Machine {
         ask(self.handle(), "session_create", params).await.unwrap()["id"].as_str().unwrap().to_string()
     }
 
-    /// Keeps what it gets in its box, as after many turns with nobody looking.
+    /// Keeps what it gets in its box, as after many turns that only answered letters.
     fn pause(&self, session: &str) {
         session::set_auto_turns(&self.store, session, session::PAUSE_AFTER);
     }
@@ -719,7 +719,7 @@ async fn large_messages_and_reads_cross_without_waiting_for_each_other() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_agent_with_nobody_looking_stops_at_twenty_turns() {
+async fn an_agent_that_only_answers_another_machine_stops_waking() {
     let n = net().await;
     session::set_auto_turns(&n.b.store, &n.on_b, session::PAUSE_AFTER - 1);
     n.a.write(&n.on_a, &n.on_b, "the last").await.unwrap();

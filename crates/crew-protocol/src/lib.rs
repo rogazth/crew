@@ -1716,8 +1716,8 @@ pub struct Session {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub last_event: Option<SessionLastEvent>,
-    /// Whether letters no longer wake it: 20 turns in a row were started by
-    /// letters, and the user's next message resumes it.
+    /// Whether other sessions' letters no longer wake it: many turns in a row
+    /// did nothing but answer them, as in a loop. Anything else resumes it.
     #[serde(default)]
     pub paused: bool,
     /// Changes it asked for that wait on the user's confirmation in its chat.
@@ -1903,7 +1903,30 @@ pub struct FastMode {
     pub reason: Option<String>,
 }
 
-/// `hidden` leaves the toggle out; `cooldown` keeps it, after a rate limit.
+/// `agent_fast_mode`: the account a workspace runs on; the default one when no
+/// workspace is named, or with no params, as a window from before it sends.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct AgentFastMode {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub workspace_id: Option<String>,
+}
+
+/// What `agent_fast_mode` answers, and `account-fast-mode-changed` carries for
+/// every account. `fast-mode-changed` carries only the default account's.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "camelCase")]
+pub struct AccountFastMode {
+    pub account_id: String,
+    #[serde(flatten)]
+    pub mode: FastMode,
+}
+
+/// `hidden` leaves the toggle out; `cooldown` keeps it, after a rate limit, and
+/// `unknown` is not yet known: only `available` and `cooldown` show it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, TS)]
 #[serde(rename_all = "lowercase")]
 #[ts(export, export_to = "../../../src/lib/protocol.ts", rename_all = "lowercase")]

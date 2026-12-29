@@ -1319,7 +1319,7 @@ impl TurnHost {
                 ids.push(id.to_string());
             }
             for id in ids {
-                let catalog = self.menu_in("opencode", cwd, self.is_bot(&id));
+                let catalog = self.menu_in("opencode", cwd, false, self.is_bot(&id));
                 self.commands.notify(crew_protocol::CommandsChanged { session_id: id, catalog });
             }
         }
